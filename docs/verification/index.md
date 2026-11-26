@@ -99,3 +99,5 @@
 - [旧C11送信モデルのC++統合](f446-c-scheduler-migration.md)
 
 - [独立単軸試運転のC++統合](f446-motor-bench-cpp.md)
+
+- [#77〜#79の統合検証](f446-consolidated-legacy.md)
