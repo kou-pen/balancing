@@ -639,4 +639,17 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     str(ROOT / "tests/test_pi_can_peer.cpp"),
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
+# Pi状態鮮度と要求照合。期限はテスト内の人工設定。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_pi_peer_state{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(pi_can / "include"), "-I", str(F446_APP / "Inc"),
+                    str(pi_can / "src/CanPeer.cpp"), str(pi_can / "src/PeerState.cpp"),
+                    *[str(app_source / ("communication/can/" + name)) for name in
+                      ("PowerBoardCodec.cpp", "RemoteControlCodec.cpp", "DiagnosticsCodec.cpp",
+                       "ProtocolId.cpp", "ProtocolPayload.cpp")],
+                    str(ROOT / "tests/test_pi_peer_state.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")
