@@ -6,6 +6,7 @@ find_package(ament_cmake REQUIRED)
 set(SHARED_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/f446/balancing_f446/App")
 add_library(balancing_pi_can_peer STATIC
     src/CanPeer.cpp
+    src/PeerState.cpp
     ${SHARED_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
