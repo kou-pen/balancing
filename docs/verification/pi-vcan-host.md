@@ -19,7 +19,7 @@
 | 通常・UBSan全回帰 | PASS（892abbcf05274f8c） |
 | 既存ROS受信・操作試験 | PASS（825bdb7ebae346c2） |
 | 仕様整合・Doxygen | PASS（13仕様、7 TODO、137 Markdown、599 API参照、文書リンク確認） |
-| vcan本結合試験 | 4試験群 PASS（2026-12-07 ユーザー実行ログ） |
+| vcan本結合試験 | PASS（2026-12-07、全4試験群を2回確認、2回目は最終成功メッセージあり） |
 
 カーネルvcanモジュールはmodinfoで確認済み。初回準備時のVMでは既存can0がUPでありgs_usbがロードされていた。MCPの実行環境はNoNewPrivs=1、sudo -n trueとunshare -Urn trueが失敗。権限制限を解除せず、ユーザーがVM通常端末で実行した。物理CANは開いていない。
 
@@ -41,3 +41,7 @@ PASS no response / stale status / no automatic CAN retransmission
 ## master追従後の回帰
 
 master 3111512 を取り込んだ後、CTest 95/95、仕様整合（13仕様・7 TODO・143 Markdown・600 API参照）、Doxygen生成、差分検査に合格。Pi製品ソースはmasterと同一。
+
+## 再実行（2026-12-07 20:33 JST）
+
+master追従後のHEAD 46bb6863d4ecc85d4a7425d31a599d1e4643291fでユーザー実行ログを再確認。前記4試験群がすべてPASS、ZenohとROS子プロセスの終了処理後に最終成功メッセージ `VCAN integration PASS` が出力された。したがって、試験本体は全項目と終了処理を通過した。シェルの終了コードそのものは貼付ログに含まれない。実CAN・実機は未検証のまま。
