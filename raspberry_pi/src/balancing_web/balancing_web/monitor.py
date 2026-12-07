@@ -1,0 +1,145 @@
+"""ROS購読・HTTP・記録受付。機体操作は別工程。"""
+import argparse
+import threading
+import secrets
+from pathlib import Path
+
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
+from balancing_interfaces import msg
+from flask import Flask, jsonify, render_template, request, abort
+from werkzeug.serving import make_server
+
+from .state import MonitorState
+from .recorder import Recorder
+
+
+class MonitorNode(Node):
+    """ROS側の型・QoSを受信ノードと揃える。publisher/service/clientなし。"""
+
+    def __init__(self, state, recorder):
+        super().__init__("balancing_web_monitor")
+        reliable = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                              durability=DurabilityPolicy.VOLATILE)
+        best_effort = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT,
+                                 durability=DurabilityPolicy.VOLATILE)
+        for key, topic, typ in (
+            ("power", "power/status", msg.PowerStatus),
+            ("robot", "robot/status", msg.RobotStatus),
+            ("attitude", "robot/attitude", msg.AttitudeAngle),
+            ("attitude_rate", "robot/attitude_rate", msg.AttitudeRate),
+            ("yaw_rate", "robot/yaw_rate", msg.YawRate),
+            ("chassis", "robot/chassis", msg.ChassisState),
+            ("wheel_state", "robot/wheel_state", msg.WheelState),
+            ("leg_left", "robot/leg_left", msg.LegState),
+            ("leg_right", "robot/leg_right", msg.LegState),
+            ("control_target", "robot/control_target", msg.ControlTarget),
+        ):
+            self.create_subscription(typ, topic, lambda m, k=key: state.update(k, m),
+                                     reliable if key in ("power", "robot") else best_effort)
+
+        self.create_timer(0.5, lambda: recorder.update_graph({
+            name: types for name, types in self.get_topic_names_and_types()
+            if self.count_publishers(name) > 0}))
+
+
+def create_app(state, recorder):
+    """状態取得と記録受付。機体へのROS書込み経路はない。"""
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 65536
+    token = secrets.token_urlsafe(32)
+
+    @app.before_request
+    def local_only():
+        # loopback固定に加えてHostを検査しDNS rebindingを避ける。
+        if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
+            abort(403)
+        if request.method == "POST" and request.path.startswith("/api/recording/"):
+            origin = request.headers.get("Origin")
+            if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
+                    request.headers.get("X-Recording-Token", ""), token):
+                abort(403)
+
+
+    @app.after_request
+    def headers(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+        return response
+
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    @app.get("/api/state")
+    def status():
+        return jsonify(state.snapshot())
+
+    @app.get("/api/recording")
+    def recording():
+        return jsonify(**recorder.snapshot(), token=token)
+
+    @app.post("/api/recording/start")
+    def recording_start():
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"mode", "topics"}:
+            return jsonify(error="invalid request"), 400
+        try:
+            recorder.start(body["mode"], body["topics"])
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(accepted=True), 202
+
+    @app.post("/api/recording/stop")
+    def recording_stop():
+        try:
+            recorder.stop()
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(accepted=True), 202
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Balancing monitor and recording (loopback only)")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
+    # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
+    import sys
+    from rclpy.utilities import remove_ros_args
+    args = parser.parse_args(remove_ros_args(sys.argv)[1:])
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be 1..65535")
+    rclpy.init(args=sys.argv)
+    node = None
+    server = None
+    worker = None
+    recorder = None
+    try:
+        state = MonitorState()
+        recorder = Recorder(args.bag_dir)
+        node = MonitorNode(state, recorder)
+        # 未認証の初期監視UIをLANへ公開しない。外部公開はアクセス制御を決めてから。
+        server = make_server("127.0.0.1", args.port, create_app(state, recorder), threaded=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        node.get_logger().info(f"Monitor and recording: http://127.0.0.1:{args.port}")
+        rclpy.spin(node)
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        if server is not None:
+            if worker is not None and worker.is_alive():
+                server.shutdown()
+                worker.join()
+            server.server_close()
+        if recorder is not None:
+            recorder.close()
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()

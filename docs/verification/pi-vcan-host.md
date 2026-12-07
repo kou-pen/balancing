@@ -19,8 +19,21 @@
 | 通常・UBSan全回帰 | PASS（892abbcf05274f8c） |
 | 既存ROS受信・操作試験 | PASS（825bdb7ebae346c2） |
 | 仕様整合・Doxygen | PASS（13仕様、7 TODO、137 Markdown、599 API参照、文書リンク確認） |
-| vcan本結合試験 | NOT_RUN（管理者操作待ち） |
+| vcan本結合試験 | 4試験群 PASS（2026-12-07 ユーザー実行ログ） |
 
-カーネルvcanモジュールはmodinfoで確認済み。VMの既存can0はUPでありgs_usbがロードされている。MCPの実行環境はNoNewPrivs=1、sudo -n trueとunshare -Urn trueが失敗。権限制限を解除せず、VM通常端末で[実行手順](../development/pi-vcan-test.md)を実行して結果を確認する。物理CANは開いていない。vcan本試験合格まではレビュー可能状態にしない。
+カーネルvcanモジュールはmodinfoで確認済み。初回準備時のVMでは既存can0がUPでありgs_usbがロードされていた。MCPの実行環境はNoNewPrivs=1、sudo -n trueとunshare -Urn trueが失敗。権限制限を解除せず、ユーザーがVM通常端末で実行した。物理CANは開いていない。
 
 今回の試験手順・期限・名前空間構成は検証用の実装判断。実機通信や3機器のファームウェア統合試験の代用ではない。
+
+## ユーザー実行ログ（2026-12-07 20:28 JST）
+
+試験ブランチ HEAD 413d353142016eebdb3fb2287cec48fbb1ebb76a をVMで確認。master 3111512 とCANノード・型定義に差分なし。
+
+```text
+PASS vcan -> kernel timestamp -> ros2_socketcan -> status and attitude
+PASS service -> sender -> vcan -> matching response; accepted != ON
+PASS stop cancellation / late response rejection / DLC0 ESTOP on vcan
+PASS no response / stale status / no automatic CAN retransmission
+```
+
+受信・送信ともinterface=vcanbaltest、use bus time=1、Classic CAN、sender loopback=true。Zenoh session closeと各ROS子プロセスのSIGINT/SIGTERMを確認。貼付ログに最終行VCAN integration PASSとシェル終了コードは含まれていないため、4群の合格を記録し、終了コードは未確認とする。試験後の通常名前空間にvcanbaltestは存在しない。実機動作・3機器実ファームウェア結合は未検証。

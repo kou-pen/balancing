@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>balancing_bringup</name>
+  <version>0.0.1</version>
+  <description>Balancing robot ROS 2 launch and manual command selection.</description>
+  <maintainer email="maintainer@example.invalid">kou-pen</maintainer>
+  <license>License not yet specified</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>geometry_msgs</depend>
+  <exec_depend>twist_mux</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

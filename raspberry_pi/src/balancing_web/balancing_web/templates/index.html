@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Balancing Monitor</title><link rel="stylesheet" href="/static/monitor.css"><script src="/static/monitor.js" defer></script></head>
+<body><main>
+<header><div><p class="eyebrow">BALANCING / ROS 2</p><h1>機体モニター</h1><p>状態監視・データ記録・実機操作なし</p></div><span id="connection" role="status">接続確認中</span></header>
+<section aria-label="基板状態" class="boards" id="boards"></section>
+<h2>機体の観測値</h2><section aria-label="観測値" class="measurements" id="measurements"></section>
+<h2>rosbag2 記録</h2>
+<section class="panel" id="recording">
+<p id="bag-status" role="status">記録状態未確認</p>
+<p id="bag-path"></p><p id="bag-detail"></p>
+<label><input type="radio" name="bag-mode" value="selected" checked> 選択したトピック</label>
+<label><input type="radio" name="bag-mode" value="all"> 全公開トピック（同一ROS domain）</label>
+<div id="bag-topics"></div>
+<button id="bag-start" disabled>記録開始</button>
+<button id="bag-stop" disabled>記録停止</button>
+<p id="bag-error" role="alert"></p>
+</section><footer>表示値は受信報告に基づきます。未取得・期限切れの値は表示しません。安全判定には使用しないでください。</footer>
+</main></body></html>

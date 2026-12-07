@@ -307,4 +307,21 @@ flowchart TD
 
 [操作受付・試験用送信候補](design/pi-ros-operation.md)に、通常起動と試験モードの区別、実CANに接続しない候補受付・照合のシーケンスを掲載する。
 
-[隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（本試験待ち）。
+## Raspberry Piの手動速度指令（CAN未接続）
+
+<pre class="mermaid">
+flowchart LR
+    MAN["cmd_vel_manual / TwistStamped"] --> MUX["twist_mux / 手動のみ"]
+    MUX --> RAW["cmd_vel_mux"]
+    RAW --> GUARD["manual_command_guard"]
+    GUARD --> OUT["cmd_vel / stamp保持"]
+    OUT -.-> CAN["CAN送信境界（未接続）"]
+</pre>
+
+[手動mux設計](design/pi-manual-mux.md)を参照。自律入力は登録しない。
+
+## Raspberry PiのWeb状態監視
+
+[Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。機体操作は未接続。[rosbag2記録管理](design/pi-web-recording.md)に独立記録プロセスの処理図を掲載する。
+
+[隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（4試験群PASS）。
