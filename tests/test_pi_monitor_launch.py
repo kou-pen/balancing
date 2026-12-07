@@ -126,7 +126,43 @@ def run(directory):
                 print(log.read()[-4000:])
 
 
+def unavailable_interface(directory):
+    # 存在しないインターフェースを明示し、物理CANを開かずconfigure失敗を検証する。
+    name = "balnone" + str(os.getpid())[-6:]
+    assert name not in {n for _, n in socket.if_nameindex()}
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = os.environ.copy()
+    # Launch自体がpeer設定を行えることも確認する。
+    for key in ("RMW_IMPLEMENTATION", "ZENOH_CONFIG_OVERRIDE", "ZENOH_ROUTER_CHECK_ATTEMPTS",
+                "ZENOH_ROUTER_CONFIG_URI", "ZENOH_SESSION_CONFIG_URI"):
+        env.pop(key, None)
+    env["ROS_DOMAIN_ID"] = "179"
+    with (directory / "missing.log").open("w+") as log:
+        launch = subprocess.Popen(["ros2", "launch", "balancing_bringup", "monitor.launch.py",
+                                   f"can_interface:={name}", "web_host:=127.0.0.1",
+                                   f"web_port:={port}", f"bag_dir:={directory}/bags"],
+                                  env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            launch.wait(timeout=20)
+            log.seek(0)
+            output = log.read()
+            print(output[-4000:])
+            assert "SocketCAN configure failed" in output or "SocketCAN receiver exited" in output
+            assert "socket_can_sender" not in output
+            assert "Caught exception in launch" not in output
+            assert "Error opening CAN receiver" in output
+            with socket.socket() as sock:
+                assert sock.connect_ex(("127.0.0.1", port)) != 0
+        finally:
+            stop(launch)
+    print("PASS unavailable CAN interface terminates monitor launch; no sender", flush=True)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="balancing-monitor-launch-") as directory:
         run(Path(directory))
+    with tempfile.TemporaryDirectory(prefix="balancing-monitor-missing-") as directory:
+        unavailable_interface(Path(directory))
     print("Monitor launch integration PASS")
