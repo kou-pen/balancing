@@ -306,3 +306,5 @@ flowchart TD
 [ROS 2インターフェース設計](design/pi-ros-interfaces.md) に、サービス受付、CAN応答と状態報告の分離を示すシーケンス図を掲載する。
 
 [操作受付・試験用送信候補](design/pi-ros-operation.md)に、通常起動と試験モードの区別、実CANに接続しない候補受付・照合のシーケンスを掲載する。
+
+[隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（本試験待ち）。

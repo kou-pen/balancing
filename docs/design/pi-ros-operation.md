@@ -45,4 +45,4 @@ sequenceDiagram
 - MATCHEDは既存CodecとPeerStateによる照合済み応答（拒否応答も含む）。応答でONやBALANCINGを作らない。TIMEOUT、CANCELLED（停止・エラー通知・他基板ESTOP・時計不連続）、TRANSPORT_ERROR（試験consumer消失等）は終端。終端は一度だけ発行し、終端後の古い状態を次の非停止操作の許可に使わない。新規状態報告が必要。自動再送なし。
 - response_max_age_msは試験モードでのみ宣言し、既定500 ms、1〜60000 msの読取専用。試験は800 ms。結果トピックはreliable/volatile/depth16、候補はreliable/volatile/depth1。実機用期限・送信滞留・優先順・送信完了確認・認証は未確定。ROS publish例外は失効と拒否、既に引渡した非停止候補の照合登録に失敗した場合はSUBMITTEDとTRANSPORT_ERRORを通知する。プロセス停止や通信断で終端を受信できない場合はクライアント側で不明扱い。停止候補送信を物理非常停止と同一視しない。
 
-[検証記録](../verification/pi-ros-operation-host.md)。次は物理CANに接続しない隔離環境でのSocketCAN結合、送信滞留・受信欠落・再起動境界の検証。実機操作の有効化は別承認。
+[検証記録](../verification/pi-ros-operation-host.md)。[隔離vcan結合試験](../development/pi-vcan-test.md)を準備（本試験未実施）。残る送信境界の課題は送信滞留・受信欠落・再起動境界の検証。実機操作の有効化は別承認。

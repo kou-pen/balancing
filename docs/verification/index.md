@@ -28,6 +28,7 @@
 - [Pi環境構築スクリプト](pi-setup-host.md)（APT・実導入・colcon）
 - [Pi ROS 2受信ノード](pi-ros-receive-host.md)（colcon・loopback Zenoh）
 - [Pi ROS 2操作受付](pi-ros-operation-host.md)（人工フレーム・候補・応答照合）
+- [Pi SocketCAN/vcan結合試験](pi-vcan-host.md)（隔離条件確認、本試験待ち）
 
 ## 機能別の記録
 

@@ -95,6 +95,7 @@
 | [github-governance.md](../development/github-governance.md) | Issue、PR、タグ、レビュー、マージの運用規約 |
 | [github-setup.md](../development/github-setup.md) | GitHubの初期設定と設定確認 |
 | [pi-ros-setup.md](../development/pi-ros-setup.md) | Ubuntu/Jazzy環境構築スクリプトの実行 |
+| [pi-vcan-test.md](../development/pi-vcan-test.md) | 隔離vcan結合試験の実行 |
 */
 
 /** @page folder_docs_specs specs/
@@ -223,6 +224,7 @@
 | [pi-setup-host.md](../verification/pi-setup-host.md) | Pi環境構築の検証 |
 | [pi-ros-receive-host.md](../verification/pi-ros-receive-host.md) | CAN受信ノード・Zenoh通信の検証 |
 | [pi-ros-operation-host.md](../verification/pi-ros-operation-host.md) | 操作受付と人工フレームによる照合試験 |
+| [pi-vcan-host.md](../verification/pi-vcan-host.md) | 隔離vcan結合試験の検証記録 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |

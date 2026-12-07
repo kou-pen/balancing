@@ -1,0 +1,45 @@
+# Pi SocketCAN / vcan 結合試験
+
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。#116統合後の製品コードを変更せずに、既存ROS受信・操作受付とros2_socketcan 1.4.0の実送受信境界を検証する。
+
+## 実行手順
+
+Balancing VM（Ubuntu 24.04 / ROS 2 Jazzy）の通常ユーザー端末で、Piパッケージをビルド済みの状態から実行する。
+
+```bash
+cd ~/chatgpt-workspace/balancing-bench-operation
+bash tools/run_pi_vcan_test.sh
+```
+
+sudoパスワードは必要に応じ端末で入力する。スクリプト全体をsudoで実行しない。管理者操作はvcanカーネルモジュールの読込みと、新規ネットワーク名前空間内のlo・vcanbaltestの作成/UPに限定。既存のcan0・NICは変更も移動もしない。unshareに失敗したら後続処理を実行しない。試験プロセスは元の通常ユーザーで起動し、終了後に名前空間を破棄する。vcanモジュールは残ることがある。
+
+試験本体はipのJSON情報で、インターフェースがUPのloとカーネルvcan型のvcanbaltestの2個のみであることを確認する。root実行、物理CAN、追加NIC、未起動vcan、任意のインターフェース指定を拒否する。通常のVM名前空間でPython本体を直接実行しない。
+
+## 接続
+
+<pre class="mermaid">
+flowchart LR
+    C["Python試験クライアント"] -->|"robot/operate"| P["Piノード（試験モード）"]
+    P -->|"operation_frame_candidate"| S["ros2_socketcan sender"]
+    S --> V["vcanbaltest"]
+    V --> R["ros2_socketcan receiver"]
+    R -->|"from_can_bus / bus time"| P
+    V <-->|"人工応答・送信観測"| E["Python RAW CAN socket"]
+    P -->|"状態・観測・応答結果"| C
+</pre>
+
+すべて新規の名前空間内で実行。Zenohは専用loopbackポート、ROS domain 177、プロセス固有の名前空間。ros2_socketcanはLifecycleサービスでconfigure/activate。receiverはuse_bus_time=true、senderは仮想バス観測用loopback=true、Classic CANのみ。候補のremapはこの試験内だけ。通常起動は受信専用のまま。F303/F446の代わりに人工フレームを送信するため、実ファームウェア3機器のSILではない。
+
+## 合格条件
+
+| 項目 | 確認内容 |
+|---|---|
+| 受信 | F303/F446状態・姿勢、カーネル受信stamp |
+| 送信 | 操作サービスから実vcan上の拡張CAN ID・DLC・要求番号を観測 |
+| 応答 | 不一致拒否、照合済み受理と状態成立の分離 |
+| 停止 | DISARMで旧ARMを取消し、遅延応答拒否、DLC0 ESTOP |
+| 欠落 | 応答期限切れ、状態失効、自動再送なし |
+
+試験用状態期限1200 ms・応答期限1000 msを使用。実機の確定値ではない。実送信滞留の最悪時間、物理CANの送信完了通知、バスオフ、番号枯渇/再起動、物理機構安全はこの試験の対象外。実CAN送信の有効化は別承認。
+
+[検証記録](../verification/pi-vcan-host.md)。
