@@ -503,6 +503,7 @@ set(PI_CAN raspberry_pi/src/balancing_can)
 add_library(balancing_pi_can_peer STATIC
     ${PI_CAN}/src/CanPeer.cpp
     ${PI_CAN}/src/PeerState.cpp
+    ${PI_CAN}/src/OperationGate.cpp
     ${F446_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
