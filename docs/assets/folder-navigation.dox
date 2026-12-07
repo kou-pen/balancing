@@ -211,7 +211,7 @@
 | [f303-application-host.md](../verification/f303-application-host.md) | F303全論理モジュールの周期統合とF446対向試験 |
 | [f303-f446-power-sil.md](../verification/f303-f446-power-sil.md) | F303 1 kHz・F446 500 Hzの電源連携SIL |
 | [pi-can-peer-host.md](../verification/pi-can-peer-host.md) | Pi CAN受信境界のホスト検証 |
-| [pi-peer-state-host.md](../verification/pi-peer-state-host.md) | 状態鮮度・要求照合（試験待ち） |
+| [pi-peer-state-host.md](../verification/pi-peer-state-host.md) | 状態鮮度・要求照合のホスト検証 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |

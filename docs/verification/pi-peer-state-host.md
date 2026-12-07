@@ -1,8 +1,8 @@
-# Pi 状態鮮度・要求照合（試験待ち、2026-12-05）
+# Pi 状態鮮度・要求照合（ホスト検証、2026-12-07）
 
 対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001。Issue #110。
 
-#111 を master 56aaac4 に統合した。Balancing VMのトンネルが切断され、RDCも全端末offline、SentinelXにも稼働ホストがなかった。GitHub上で実装・試験コード・文書の候補を分離コミットした。ホスト試験・ROS 2試験は**未実施**。今回の差分はSTM32製品コード・CAN契約を変更しない。
+#111 を master 56aaac4 に統合した。Balancing VMのトンネルが切断され、RDCも全端末offline、SentinelXにも稼働ホストがなかった。GitHub上で実装・試験コード・文書の候補を分離コミットした。2026-12-07にBalancing VMへの接続が復旧し、PR #112の実装候補 d8155a3 を取得。通常・UBSan単体、CTest全体89/89（job 62485c5363854765）、仕様整合、Doxygenを実行して合格した。ROS 2試験は未実施。今回の差分はSTM32製品コード・CAN契約を変更しない。
 
 ## 処理の範囲
 
@@ -15,17 +15,19 @@
 
 ## 試験
 
-tests/test_pi_peer_state.cpp を作成し、ルートCMakeとtools/run_host_tests.pyに登録。次の項目のテストコードを追加したが、実行結果は未取得。
+tests/test_pi_peer_state.cpp を作成し、ルートCMakeとtools/run_host_tests.pyに登録。次の項目を検証した。期限値は人工設定であり、実機値ではない。
 
 | 試験 | 結果 |
 |---|---|
-| 未設定期限、状態の独立更新、期限等号、未来・逆順報告 | NOT_RUN |
-| 要求番号・種別・宛先・受信時刻の照合、重複・期限超過 | NOT_RUN |
-| 受理応答と状態報告の分離、欠落・時刻逆行 | NOT_RUN |
-| OFF/DISARM/ESTOPによる待ちの取消し、番号再利用・周回、時刻上限 | NOT_RUN |
-| CTest全体、通常・UBSan回帰、仕様整合・Doxygen | NOT_RUN |
+| 未設定期限、状態の独立更新、期限等号、未来・逆順報告 | PASS（通常・UBSan単体） |
+| 要求番号・種別・宛先・受信時刻の照合、重複・期限超過 | PASS（通常・UBSan単体） |
+| 受理応答と状態報告の分離、欠落・時刻逆行 | PASS（通常・UBSan単体） |
+| OFF/DISARM/ESTOPによる待ちの取消し、番号再利用・周回、時刻上限 | PASS（通常・UBSan単体） |
+| CTest全体 | PASS 89/89 |
+| 通常・UBSan全回帰 | PASS（job 9f4f038012ac49ac、CubeIDE設定25/25、CAN監査19/19） |
+| 仕様整合・Doxygen・差分検査 | PASS（13仕様、7 TODO、127 Markdown、586 API参照） |
 | ROS 2 / Zenoh / vcan / 実機 | NOT_RUN |
 
-再開時はクリーンな作業ツリーで当該ブランチを取得し、CMake/CTest、tools/run_host_tests.py、tools/validate_specs.py、Doxygen生成を実行する。試験結果を記録してからレビュー可能状態に変更する。Doxygenリンクの生成結果も未確認。
+Doxygenは既知の日本語翻訳警告のみ。PeerState.hpp/.cppのソースリンクとフォルダページの生成を確認した。ROS 2はVMに未導入のためament/colcon、Zenoh、vcan、実機通信は未検証。
 
 前回の88/88合格は#111時点の証拠であり、今回の変更後の合格ではない。
