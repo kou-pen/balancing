@@ -216,4 +216,6 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 
 ## Raspberry Pi — Web状態モニター
 
-[monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py)：ROS購読とHTTP。[state.py](../../raspberry_pi/src/balancing_web/balancing_web/state.py)：表示用鮮度。ブラウザ資産と起動手順は[Web設計](pi-web-monitor.md)。読み取り専用。
+[monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py)：ROS購読とHTTP。[state.py](../../raspberry_pi/src/balancing_web/balancing_web/state.py)：表示用鮮度。ブラウザ資産と起動手順は[Web設計](pi-web-monitor.md)。状態表示は読み取り専用。
+
+[recorder.py](../../raspberry_pi/src/balancing_web/balancing_web/recorder.py)：ROS graph一覧と記録子プロセスの管理。[記録設計](pi-web-recording.md)。機体操作とは独立。

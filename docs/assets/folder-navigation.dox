@@ -85,7 +85,9 @@
 
 [pi-manual-mux.md](../design/pi-manual-mux.md) — 手動mux・指令鮮度検査。
 
-[pi-web-monitor.md](../design/pi-web-monitor.md) — 読み取り専用Web状態表示。
+[pi-web-monitor.md](../design/pi-web-monitor.md) — Web状態表示。
+
+[pi-web-recording.md](../design/pi-web-recording.md) — rosbag2記録管理。
 */
 
 /** @page folder_docs_development development/
@@ -229,6 +231,7 @@
 | [pi-ros-operation-host.md](../verification/pi-ros-operation-host.md) | 操作受付と人工フレームによる照合試験 |
 | [pi-manual-mux-host.md](../verification/pi-manual-mux-host.md) | 手動mux・指令鮮度検査 |
 | [pi-web-monitor-host.md](../verification/pi-web-monitor-host.md) | Web状態キャッシュ・ROS購読・HTTP検証 |
+| [pi-web-recording-host.md](../verification/pi-web-recording-host.md) | 記録管理・MCAP読戻し検証 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -801,7 +804,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | @subpage folder_raspberry_pi_src_balancing_can "balancing_can/" | CAN v1受信・ROS状態/観測発行、送信候補 |
 | @subpage folder_pi_interfaces "balancing_interfaces/" | ROS 2の状態・観測・操作型定義 |
 | @subpage folder_pi_bringup "balancing_bringup/" | 手動mux・入力境界・部分Launch |
-| @subpage folder_pi_web "balancing_web/" | 読み取り専用Webモニター |
+| @subpage folder_pi_web "balancing_web/" | Web状態モニター・記録管理 |
 */
 
 /** @page folder_raspberry_pi_src_balancing_can balancing_can/
@@ -969,7 +972,8 @@ manual_command.launch.py — muxとguardの部分起動。CANは起動しない�
 | ファイル・フォルダ | 内容 |
 |---|---|
 | __init__.py | パッケージ |
-| monitor.py | ROS購読とHTTPサーバー |
+| monitor.py | ROS購読とHTTPサーバー・記録受付 |
+| recorder.py | rosbag2子プロセス・容量・記録状態管理 |
 | state.py | 表示状態のキャッシュと期限 |
 | @subpage folder_pi_web_templates "templates/" | ページ |
 | @subpage folder_pi_web_static "static/" | 表示処理・スタイル |

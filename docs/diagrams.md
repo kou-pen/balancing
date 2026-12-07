@@ -322,4 +322,4 @@ flowchart LR
 
 ## Raspberry PiのWeb状態監視
 
-[Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。操作と記録管理は未接続。
+[Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。機体操作は未接続。[rosbag2記録管理](design/pi-web-recording.md)に独立記録プロセスの処理図を掲載する。
