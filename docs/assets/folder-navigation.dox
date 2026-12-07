@@ -82,6 +82,8 @@
 [pi-ros-receive.md](../design/pi-ros-receive.md) — CAN受信ROSノード。
 
 [pi-ros-operation.md](../design/pi-ros-operation.md) — 操作受付・試験用送信候補。
+
+[pi-manual-mux.md](../design/pi-manual-mux.md) — 手動mux・指令鮮度検査。
 */
 
 /** @page folder_docs_development development/
@@ -223,6 +225,7 @@
 | [pi-setup-host.md](../verification/pi-setup-host.md) | Pi環境構築の検証 |
 | [pi-ros-receive-host.md](../verification/pi-ros-receive-host.md) | CAN受信ノード・Zenoh通信の検証 |
 | [pi-ros-operation-host.md](../verification/pi-ros-operation-host.md) | 操作受付と人工フレームによる照合試験 |
+| [pi-manual-mux-host.md](../verification/pi-manual-mux-host.md) | 手動mux・指令鮮度検査 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -794,6 +797,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 |---|---|
 | @subpage folder_raspberry_pi_src_balancing_can "balancing_can/" | CAN v1受信・ROS状態/観測発行、送信候補 |
 | @subpage folder_pi_interfaces "balancing_interfaces/" | ROS 2の状態・観測・操作型定義 |
+| @subpage folder_pi_bringup "balancing_bringup/" | 手動mux・入力境界・部分Launch |
 */
 
 /** @page folder_raspberry_pi_src_balancing_can balancing_can/
@@ -900,4 +904,42 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 ### Operate.srv
 
 @verbinclude Operate.srv
+*/
+
+/** @page folder_pi_bringup balancing_bringup/
+
+@ref folder_raspberry_pi_src "src/" / balancing_bringup/
+
+| ファイル・フォルダ | 内容 |
+|---|---|
+| @subpage folder_pi_bringup_src "src/" | 速度指令入力境界 |
+| @subpage folder_pi_bringup_config "config/" | 手動mux設定 |
+| @subpage folder_pi_bringup_launch "launch/" | 部分起動 |
+| CMakeLists.txt | C++ノード生成・設定とLaunchの配置 |
+| package.xml | ROS 2依存情報 |
+
+[手動mux設計](../design/pi-manual-mux.md)・[検証記録](../verification/pi-manual-mux-host.md)
+*/
+
+/** @page folder_pi_bringup_src src/
+
+@ref folder_pi_bringup "balancing_bringup/" / src/
+
+| ファイル | 内容 |
+|---|---|
+| <a href="ManualCommandGuard_8cpp_source.html">ManualCommandGuard.cpp</a> | 生成時刻・平面速度・非有限検査 |
+*/
+
+/** @page folder_pi_bringup_config config/
+
+@ref folder_pi_bringup "balancing_bringup/" / config/
+
+manual_twist_mux.yaml — 初期手動入力だけを登録する設定。
+*/
+
+/** @page folder_pi_bringup_launch launch/
+
+@ref folder_pi_bringup "balancing_bringup/" / launch/
+
+manual_command.launch.py — muxとguardの部分起動。CANは起動しない。
 */

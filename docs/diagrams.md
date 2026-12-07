@@ -306,3 +306,16 @@ flowchart TD
 [ROS 2インターフェース設計](design/pi-ros-interfaces.md) に、サービス受付、CAN応答と状態報告の分離を示すシーケンス図を掲載する。
 
 [操作受付・試験用送信候補](design/pi-ros-operation.md)に、通常起動と試験モードの区別、実CANに接続しない候補受付・照合のシーケンスを掲載する。
+
+## Raspberry Piの手動速度指令（CAN未接続）
+
+<pre class="mermaid">
+flowchart LR
+    MAN["cmd_vel_manual / TwistStamped"] --> MUX["twist_mux / 手動のみ"]
+    MUX --> RAW["cmd_vel_mux"]
+    RAW --> GUARD["manual_command_guard"]
+    GUARD --> OUT["cmd_vel / stamp保持"]
+    OUT -.-> CAN["CAN送信境界（未接続）"]
+</pre>
+
+[手動mux設計](design/pi-manual-mux.md)を参照。自律入力は登録しない。
