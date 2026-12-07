@@ -124,9 +124,11 @@ fi
 [[ -z "${ROS_DISTRO:-}" || "$ROS_DISTRO" == jazzy ]] ||
   die "Use a fresh shell without another ROS distribution sourced"
 sudo -v
-sudo apt-get update
-sudo apt-get install -y --no-remove "${SYSTEM_PACKAGES[@]}"
+sudo apt-get update -o APT::Update::Error-Mode=any
+sudo apt-get install -y --no-remove software-properties-common
 sudo add-apt-repository -y --no-update universe
+sudo apt-get update -o APT::Update::Error-Mode=any
+sudo apt-get install -y --no-remove "${SYSTEM_PACKAGES[@]}"
 
 if ! installed ros2-apt-source; then
   # 外部配布のAPT設定パッケージは固定版を取得し、ハッシュ・パッケージ名を検査する。
