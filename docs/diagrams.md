@@ -319,3 +319,7 @@ flowchart LR
 </pre>
 
 [手動mux設計](design/pi-manual-mux.md)を参照。自律入力は登録しない。
+
+## Raspberry PiのWeb状態監視
+
+[Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。操作と記録管理は未接続。

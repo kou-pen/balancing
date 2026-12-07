@@ -213,3 +213,7 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 ## Raspberry Pi — 手動速度指令
 
 [ManualCommandGuard.cpp](../../raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp)：twist_mux出力のstampと平面速度を検査。[設計・設定・Launch](pi-manual-mux.md)。CAN接続なし。
+
+## Raspberry Pi — Web状態モニター
+
+[monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py)：ROS購読とHTTP。[state.py](../../raspberry_pi/src/balancing_web/balancing_web/state.py)：表示用鮮度。ブラウザ資産と起動手順は[Web設計](pi-web-monitor.md)。読み取り専用。

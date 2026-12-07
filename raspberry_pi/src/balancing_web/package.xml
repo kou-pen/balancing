@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>balancing_web</name>
+  <version>0.0.1</version>
+  <description>Read-only web monitoring for balancing robot ROS 2 topics.</description>
+  <maintainer email="maintainer@example.invalid">kou-pen</maintainer>
+  <license>License not yet specified</license>
+  <buildtool_depend>ament_python</buildtool_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>balancing_interfaces</exec_depend>
+  <exec_depend>python3-flask</exec_depend>
+  <exec_depend>python3-werkzeug</exec_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

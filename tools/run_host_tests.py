@@ -670,4 +670,7 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_ros_interfaces.py")],
 # Pi環境構築のplan/checkとsudo失敗時停止を実機・管理者権限なしで検証。
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_setup.py")],
                check=True, cwd=ROOT, timeout=30)
+# Web表示キャッシュを人工時計で検証する。
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_web_state.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")
