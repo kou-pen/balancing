@@ -72,6 +72,9 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 |---|---|
 | bash構文、systemd-analyze verify | PASS |
 | 通常ユーザーの要求・重複拒否・最終成功判定・失敗返却 | PASS 2/2（人工service結果、3ケース） |
-| 実systemd登録・netns内の自動本試験 | NOT_RUN（通常端末での初回登録待ち） |
+| 実systemd登録 | PASS（path active/enabled、設定ファイル一致、status idle） |
+| MCPからの自動本試験 | NOT_RUN（start_jobで要求スクリプトを起動できず、サービス未起動） |
 
 製品ソース変更なし。rootの固定コマンドはモジュール・隔離netns準備のみで、リポジトリのスクリプトは通常ユーザーで実行する。実機・物理CANは使用しない。[自動実行手順](../development/pi-vcan-test.md)。
+
+#129はmaster d9de7b9へ統合済み。VM上で登録済みのユニットを確認した。要求スクリプトのMCP起動はINVALID_ARGUMENTで終了し、要求ファイル未作成・status idle・service inactiveのままである。許可リストを持つMCP側の起動方法は別途確認が必要であり、迂回しない。通常端末での要求実行は未確認。
