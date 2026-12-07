@@ -664,6 +664,17 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     str(ROOT / "tests/test_pi_operation_gate.cpp"),
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+# 速度指令候補はROS/実CANに接続せず、既存ワイヤCodecと独立した鮮度・上限を検証。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_pi_motion_candidate{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(pi_can / "include"), "-I", str(F446_APP / "Inc"),
+                    str(pi_can / "src/MotionCandidate.cpp"),
+                    *[str(app_source / ("communication/can/" + name)) for name in
+                      ("RemoteControlCodec.cpp", "ProtocolId.cpp", "ProtocolPayload.cpp")],
+                    str(ROOT / "tests/test_pi_motion_candidate.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 # ROS 2インターフェースの契約を標準Pythonだけで検証する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_ros_interfaces.py")],
                check=True, cwd=ROOT, timeout=30)

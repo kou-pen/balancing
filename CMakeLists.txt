@@ -524,6 +524,11 @@ target_link_libraries(balancing_pi_operation_gate_tests PRIVATE balancing_pi_can
 target_compile_options(balancing_pi_operation_gate_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_pi_operation_gate_tests COMMAND balancing_pi_operation_gate_tests)
 
+add_executable(balancing_pi_motion_candidate_tests tests/test_pi_motion_candidate.cpp)
+target_link_libraries(balancing_pi_motion_candidate_tests PRIVATE balancing_pi_can_peer)
+target_compile_options(balancing_pi_motion_candidate_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_pi_motion_candidate_tests COMMAND balancing_pi_motion_candidate_tests)
+
 add_executable(balancing_pi_peer_state_tests tests/test_pi_peer_state.cpp)
 target_link_libraries(balancing_pi_peer_state_tests PRIVATE balancing_pi_can_peer)
 target_compile_options(balancing_pi_peer_state_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
