@@ -74,14 +74,18 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 | 通常ユーザーの要求・重複拒否・最終成功判定・失敗返却 | PASS 2/2（人工service結果、3ケース） |
 | 実systemd登録 | PASS（path active/enabled、設定ファイル一致、status idle） |
 | 通常端末からの自動本試験 | PASS（22:54 JST、systemd Result=success、ExecMainStatus=0、status pass） |
-| MCPからの自動本試験 | NOT_RUN（start_jobで要求スクリプトを起動できず） |
+| MCPからの自動本試験 | PASS（2026-12-08 00:04 JST、job d4c95c3591be46f2、exit 0） |
 
 製品ソース変更なし。rootの固定コマンドはモジュール・隔離netns準備のみで、リポジトリのスクリプトは通常ユーザーで実行する。実機・物理CANは使用しない。[自動実行手順](../development/pi-vcan-test.md)。
 
-#129はmaster d9de7b9へ統合済み。VM上で登録済みのユニットを確認した。要求スクリプトのMCP起動はINVALID_ARGUMENTで終了し、要求ファイル未作成・status idle・service inactiveのままである。許可リストを持つMCP側の起動方法は別途確認が必要であり、迂回しない。通常端末での要求実行は未確認。
+#129はmaster d9de7b9へ統合済み。VM上で登録済みのユニットを確認した。要求スクリプトのMCP起動はINVALID_ARGUMENTで終了し、要求ファイル未作成・status idle・service inactiveのままである。許可リストを持つMCP側の起動方法は別途確認が必要であり、迂回しない。当時は通常端末での要求実行も未確認だった。後述の再試験で合格した。
 
 ## systemdによる自動本試験（2026-12-07 22:54 JST）
 
 ユーザーが通常端末で bash tools/request_pi_vcan_test.sh を実行。試験HEAD 67764c8f1fd3e0853268bf82ed5215a351c8988c。VM保存ログと貼付ログで全7試験群と最終 VCAN integration PASS を確認。systemctl show の Result=success、ExecMainStatus=0、ActiveState=inactive、要求監視path active、status pass、要求ファイル消費済みを確認。通常名前空間のインターフェースはloとens33のみで、vcanbaltestは残っていない。
 
-今回はLaunchの全3ノードがSIGINTで正常終了し、SIGTERMへの切替えはなかった。これは今回の観測結果であり、すべての起動条件での終了保証ではない。MCPからの要求実行は引き続き未検証。実機・物理CANは未使用。
+今回はLaunchの全3ノードがSIGINTで正常終了し、SIGTERMへの切替えはなかった。これは今回の観測結果であり、すべての起動条件での終了保証ではない。この時点ではMCPからの要求実行は未検証だった。実機・物理CANは未使用。
+
+## MCPからの自動本試験（2026-12-08 00:04 JST）
+
+ユーザーが専用コマンド balancing-vcan-test の登録とWorkerの許可リストへの追加・再起動を実施。MCP ping成功、start_jobで専用コマンドを引数なしで起動。試験HEAD 6d1c9a78076ef4117bb32bff62d70801fb343cf4、job d4c95c3591be46f2。全7試験群と最終 VCAN integration PASS、MCP終了コード0、systemd Result=success/ExecMainStatus=0、status pass、要求ファイル消費済みを確認。全3ノードはSIGINTで正常終了し、通常名前空間にvcanbaltestは残らなかった。終了時にZenoh session close後のpublish警告が2件あったが、試験の合否・MCAP読戻しには影響しなかった。実機・物理CANは未使用。VM固有の専用コマンド登録とWorker設定はリポジトリ外の設定であり、新規VMでの再現には別途設定が必要。

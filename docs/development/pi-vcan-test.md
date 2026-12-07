@@ -31,7 +31,7 @@ bash tools/request_pi_vcan_test.sh
 
 systemd pathが空の要求ファイルの存在を検出し、固定のoneshot serviceを起動する。管理者処理はvcanモジュール読込みと新規netns内のlo/vcanbaltest作成だけ。リポジトリのスクリプト・ROS環境・Python試験はすべてdev-adminに権限を落として実行する。要求にコマンドやインターフェースを指定できない。MCPの権限制約、sudoers、既存CAN・NICの設定は変更しない。定期実行ではなく明示要求時だけ起動する。
 
-`build/pi-vcan-runner/status` に状態、`build/pi-vcan-runner/latest.log` に最新試験ログを保存。service成功と最終VCAN integration PASSの両方で要求コマンドが終了コード0を返す。未確認・失敗は非0。サービスの起動上限は150秒、要求側待機は180秒。次の要求で最新ログを置き換える。runnerを含むブランチで使用する。VMでサービス登録済み（path active/enabled）。通常端末からsudoなしの要求実行と自動本試験に合格（2026-12-07）。MCPのstart_jobでは要求スクリプトを起動できなかったため、エージェントからの実行入口は別途確認する。
+`build/pi-vcan-runner/status` に状態、`build/pi-vcan-runner/latest.log` に最新試験ログを保存。service成功と最終VCAN integration PASSの両方で要求コマンドが終了コード0を返す。未確認・失敗は非0。サービスの起動上限は150秒、要求側待機は180秒。次の要求で最新ログを置き換える。runnerを含むブランチで使用する。VMでサービス登録済み（path active/enabled）。通常端末からsudoなしの要求実行と自動本試験に合格（2026-12-07）。2026-12-08にVM管理者が専用コマンド balancing-vcan-test を /usr/local/bin に登録し、Workerのallowed_executablesへ追加して再起動した。MCPのstart_jobから引数なしの balancing-vcan-test を指定する自動本試験に合格。bash・sudoの全面許可は行わない。
 
 管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path` を実行する。通常の手動試験も残す。
 
