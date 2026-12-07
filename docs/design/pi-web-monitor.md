@@ -1,6 +1,6 @@
 # Pi Web状態モニター
 
-対象：BOARD-PI-001（PI-01、PI-02、PI-06）、Issue #110。Python/rclpyとFlaskによる初期UI。状態表示は#119統合済み。[rosbag2記録管理](pi-web-recording.md)を#120で統合。[試験用Web操作](pi-web-operation.md)をレビュー版で追加。実機操作・速度入力はまだ提供しない。
+対象：BOARD-PI-001（PI-01、PI-02、PI-06）、Issue #110。Python/rclpyとFlaskによる初期UI。状態表示は#119統合済み。[rosbag2記録管理](pi-web-recording.md)を#120で統合。[試験用Web操作](pi-web-operation.md)を#121で統合。監視・記録だけの[部分起動](../development/pi-monitor-launch.md)を追加。実機操作・速度入力はまだ提供しない。
 
 ## 構成
 

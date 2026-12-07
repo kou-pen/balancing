@@ -33,6 +33,7 @@
 - [Pi Web状態モニター](pi-web-monitor-host.md)（ROS購読・HTTP・鮮度）
 - [Pi Web rosbag2記録](pi-web-recording-host.md)（選択/全公開トピック・実MCAP読戻し）
 - [Pi Web明示操作](pi-web-operation-host.md)（人工フレームによるHTTP・ROSサービス結合）
+- [Pi 監視・記録Launch](pi-monitor-launch-host.md)（実Launch・HTTP・終了時MCAP確定）
 
 ## 機能別の記録
 
