@@ -1,6 +1,6 @@
 # 初期仕様 PI-04: 手動だけを選択。自律入力は登録しない。
 # timeoutは受信途絶の試験値。生成時刻の検査は後段のguardが行う。
-twist_mux:
+/**/twist_mux:
   ros__parameters:
     use_sim_time: false
     use_stamped: true

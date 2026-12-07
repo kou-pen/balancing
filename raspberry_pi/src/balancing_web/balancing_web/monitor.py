@@ -165,6 +165,7 @@ def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording")
     parser.add_argument("--enable-operation-test", action="store_true")
     parser.add_argument("--enable-input-test", action="store_true")
+    parser.add_argument("--enable-input-ros-test", action="store_true")
     parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
@@ -172,6 +173,8 @@ def main():
     import sys
     from rclpy.utilities import remove_ros_args
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
+    if args.enable_input_ros_test and not args.enable_input_test:
+        parser.error("ROS input test requires --enable-input-test")
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     try:
@@ -193,6 +196,23 @@ def main():
         operation = OperationTest(node) if args.enable_operation_test else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
+        if args.enable_input_ros_test:
+            from geometry_msgs.msg import TwistStamped
+            if node.get_parameter("use_sim_time").value:
+                raise ValueError("ROS input test requires system time")
+            publisher = node.create_publisher(TwistStamped, "cmd_vel_manual", 1)
+
+            def publish_input(stamp, forward, turn):
+                # 人工試験のみ：正規化入力に1 m/s・2 rad/sの試験倍率を適用。
+                # 実機上限ではなく、旧値の再送も行わない。
+                message = TwistStamped()
+                message.header.stamp.sec, message.header.stamp.nanosec = divmod(stamp, 10**9)
+                message.header.frame_id = "base_link"
+                message.twist.linear.x = forward
+                message.twist.angular.z = turn * 2.0
+                publisher.publish(message)
+
+            node.create_timer(.01, lambda: manual_input.publish_pending(publish_input))
         server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan), threaded=True)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
