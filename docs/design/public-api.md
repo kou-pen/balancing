@@ -209,3 +209,7 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 ## Raspberry Pi — ROS 2型定義
 
 [balancing_interfaces](pi-ros-interfaces.md) の msg/・srv/ の一覧、単位、状態鮮度、操作受付と応答の対応を参照。受信ノードは#115統合済み。操作受付は試験モードで接続、実CAN送信は未接続。
+
+## Raspberry Pi — 手動速度指令
+
+[ManualCommandGuard.cpp](../../raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp)：twist_mux出力のstampと平面速度を検査。[設計・設定・Launch](pi-manual-mux.md)。CAN接続なし。
