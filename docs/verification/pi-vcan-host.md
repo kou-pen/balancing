@@ -37,3 +37,7 @@ PASS no response / stale status / no automatic CAN retransmission
 ```
 
 受信・送信ともinterface=vcanbaltest、use bus time=1、Classic CAN、sender loopback=true。Zenoh session closeと各ROS子プロセスのSIGINT/SIGTERMを確認。貼付ログに最終行VCAN integration PASSとシェル終了コードは含まれていないため、4群の合格を記録し、終了コードは未確認とする。試験後の通常名前空間にvcanbaltestは存在しない。実機動作・3機器実ファームウェア結合は未検証。
+
+## master追従後の回帰
+
+master 3111512 を取り込んだ後、CTest 95/95、仕様整合（13仕様・7 TODO・143 Markdown・600 API参照）、Doxygen生成、差分検査に合格。Pi製品ソースはmasterと同一。
