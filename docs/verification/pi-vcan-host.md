@@ -89,3 +89,7 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 ## MCPからの自動本試験（2026-12-08 00:04 JST）
 
 ユーザーが専用コマンド balancing-vcan-test の登録とWorkerの許可リストへの追加・再起動を実施。MCP ping成功、start_jobで専用コマンドを引数なしで起動。試験HEAD 6d1c9a78076ef4117bb32bff62d70801fb343cf4、job d4c95c3591be46f2。全7試験群と最終 VCAN integration PASS、MCP終了コード0、systemd Result=success/ExecMainStatus=0、status pass、要求ファイル消費済みを確認。全3ノードはSIGINTで正常終了し、通常名前空間にvcanbaltestは残らなかった。終了時にZenoh session close後のpublish警告が2件あったが、試験の合否・MCAP読戻しには影響しなかった。実機・物理CANは未使用。VM固有の専用コマンド登録とWorker設定はリポジトリ外の設定であり、新規VMでの再現には別途設定が必要。
+
+## #130統合後の回帰（2026-12-08）
+
+master dc65fa90bdfc37221b31dabba8f3a41216950799。MCPの専用コマンドで再実行（job 382728139c97483e、終了コード0）。全7試験群・最終VCAN integration PASS、systemd Result=success/ExecMainStatus=0、全3ノード正常終了を確認。今回SIGTERMへの切替え・Zenoh session close後のpublish警告は観測されなかった。実機・物理CANは対象外。今回のPRは回帰手順と現状説明の文書更新のみであり、製品コード・閾値は変更しない。

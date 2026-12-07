@@ -1,6 +1,6 @@
 # docs/
 
-2026-12-07、master b317479（#127まで統合）を基準に整理。
+2026-12-08、master dc65fa9（#130まで統合）を基準に整理。
 
 現行コードを調べる入口は、[architecture.md](architecture.md)（全体）→ [design/public-api.md](design/public-api.md)（フォルダ別）→ [diagrams.md](diagrams.md)（処理順序）です。Doxygenでは左側の実フォルダ名から各ソースの宣言・実装へ移動できます。
 
