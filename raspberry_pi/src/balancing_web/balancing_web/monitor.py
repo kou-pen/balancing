@@ -54,7 +54,12 @@ def create_app(state, recorder, operation=None, manual_input=None):
 
     @app.before_request
     def local_only():
-        # loopback固定に加えてHostを検査しDNS rebindingを避ける。
+        # SSHのローカル転送でもWebサーバーから見たTCP接続元は127.0.0.1。
+        # bindの設定だけに依存せず接続元とHostの両方を検査する。
+        # Forwarded系ヘッダーで接続元を上書きしない。HTTPプロキシ公開は対象外。
+        if request.remote_addr != "127.0.0.1":
+            abort(403)
+        # 転送元ポートとWebのlistenポートは異なってもよい。
         if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
             abort(403)
         if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/", "/api/input-test/")):
