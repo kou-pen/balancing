@@ -2,7 +2,7 @@
 
 **仕様ID:** BOARD-PI-001  
 **更新日:** 2026-11-27  
-**状態:** PI-01〜07設計承認済み。初期CAN受信境界を#111で統合。状態鮮度・要求照合はホスト検証済み（レビュー版）。ROS接続・UI・実機は未実装。
+**状態:** PI-01〜07設計承認済み。初期CAN受信境界を#111で統合。状態鮮度・要求照合を#112で統合。ROS型の初期定義をレビュー版で追加。ノード接続・UI・実機は未実装。
 
 根拠：[Issue #110](https://github.com/kou-pen/balancing/issues/110)。ワイヤ契約は[操作CAN](../protocols/remote_can2.md)・[電源CAN](../protocols/power_can2.md)、運転保護は[動作仕様](../behavior/robot_operation.md)を変更しない。
 
@@ -39,12 +39,12 @@ ROSノード間はZenohを使用する。安全機構はSTM32側で独立し、P
 
 | パッケージ | 責務 | 現在 |
 |---|---|---|
-| balancing_interfaces | 状態・操作要求/結果のROSインターフェース | 未実装 |
-| balancing_can | CAN v1変換、鮮度・操作応答照合、指令送信 | 受信境界は統合済み、状態鮮度・要求照合はホスト検証済み（レビュー版） |
+| balancing_interfaces | 状態・操作要求/結果のROSインターフェース | 初期型定義（レビュー版） |
+| balancing_can | CAN v1変換、鮮度・操作応答照合、指令送信 | 受信境界・状態鮮度・要求照合を統合済み |
 | balancing_web | ブラウザUI、ROS接続、記録管理 | 未実装 |
 | balancing_bringup | Launch、Zenoh、twist_mux、SocketCAN接続設定 | 未実装 |
 
-トピック・サービス名、Twist/TwistStamped選択、QoSは実装段階で決める。ROSの通信時刻とローカル単調時計を混同しない。CAN v1には指令生成時刻がなく、滞留・再送・切断後旧指令を避けること。運動20 ms/期限100 msは既存試験候補で実機値ではない。
+初期トピック・サービス名と型は[ROSインターフェース設計](../../design/pi-ros-interfaces.md)を参照。Twist/TwistStamped選択、QoSはノード接続段階で決める。ROSの通信時刻とローカル単調時計を混同しない。CAN v1には指令生成時刻がなく、滞留・再送・切断後旧指令を避けること。運動20 ms/期限100 msは既存試験候補で実機値ではない。
 
 rosbag2の記録プロセスは操作経路から分離し、ROS graphのトピック一覧から選択記録・全記録を扱う。任意シェル実行、無断削除は禁止。ストレージ容量不足・記録異常をUIで表示し、操作処理をブロックしない。電源/運転状態、操作元、FAULT、既存物理観測を対象とし、追加診断・設定書込み・追加IDは保留。
 

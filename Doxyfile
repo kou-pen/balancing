@@ -35,3 +35,7 @@ ALIASES               += "spec{1}=\xrefitem spec \"関連仕様\" \"仕様への
 
 # C ABI bridge headers also declare their C++ observation configuration APIs.
 PREDEFINED             = __cplusplus
+
+# ROSIDLの定義を実フォルダの文書ページに掲載する。
+EXAMPLE_PATH = raspberry_pi/src/balancing_interfaces/msg raspberry_pi/src/balancing_interfaces/srv
+EXAMPLE_PATTERNS = *.msg *.srv
