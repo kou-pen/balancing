@@ -652,4 +652,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     str(ROOT / "tests/test_pi_peer_state.cpp"),
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+# ROS 2インターフェースの契約を標準Pythonだけで検証する。
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_ros_interfaces.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

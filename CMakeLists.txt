@@ -521,3 +521,8 @@ add_executable(balancing_pi_peer_state_tests tests/test_pi_peer_state.cpp)
 target_link_libraries(balancing_pi_peer_state_tests PRIVATE balancing_pi_can_peer)
 target_compile_options(balancing_pi_peer_state_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_pi_peer_state_tests COMMAND balancing_pi_peer_state_tests)
+
+# ROS 2未導入のホストでメッセージ契約とパッケージ定義を静的に検証する。
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME balancing_pi_ros_interfaces_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_ros_interfaces.py)
