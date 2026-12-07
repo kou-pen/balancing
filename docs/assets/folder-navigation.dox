@@ -106,6 +106,7 @@
 | [github-setup.md](../development/github-setup.md) | GitHubの初期設定と設定確認 |
 | [pi-ros-setup.md](../development/pi-ros-setup.md) | Ubuntu/Jazzy環境構築スクリプトの実行 |
 | [pi-monitor-launch.md](../development/pi-monitor-launch.md) | 監視・記録ノードの部分起動 |
+| [pi-remote-monitor.md](../development/pi-remote-monitor.md) | LAN直接接続の手順 |
 | [pi-vcan-test.md](../development/pi-vcan-test.md) | 隔離vcan結合試験の実行 |
 */
 
@@ -242,6 +243,7 @@
 | [pi-web-operation-host.md](../verification/pi-web-operation-host.md) | Web操作受付・人工CAN応答照合 |
 | [pi-monitor-launch-host.md](../verification/pi-monitor-launch-host.md) | 監視Launch・記録確定検証 |
 | [pi-web-input-test-host.md](../verification/pi-web-input-test-host.md) | 非駆動入力・HTTP期限検証 |
+| [pi-remote-monitor-host.md](../verification/pi-remote-monitor-host.md) | 外部監視HTTP境界 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |

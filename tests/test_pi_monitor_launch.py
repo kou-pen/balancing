@@ -43,7 +43,7 @@ def run(directory):
                     time.sleep(.05)
             bag_dir = directory / "bags"
             launch = subprocess.Popen(["ros2", "launch", "balancing_bringup", "monitor.launch.py",
-                                       f"namespace:={ns}", f"web_port:={http_port}", f"bag_dir:={bag_dir}"],
+                                       f"namespace:={ns}", "web_host:=127.0.0.1", f"web_port:={http_port}", f"bag_dir:={bag_dir}"],
                                       stdout=launch_log, stderr=subprocess.STDOUT)
             rclpy.init()
             node = rclpy.create_node("launch_test", namespace=ns)

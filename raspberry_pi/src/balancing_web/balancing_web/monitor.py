@@ -1,5 +1,6 @@
 """ROS購読・HTTP・記録受付。操作は人工フレーム試験限定。"""
 import argparse
+import ipaddress
 import threading
 import secrets
 from pathlib import Path
@@ -46,17 +47,28 @@ class MonitorNode(Node):
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder, operation=None, manual_input=None):
+def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False):
     """状態取得・記録受付・明示試験モードの操作受付。"""
+    if allow_lan and (operation is not None or manual_input is not None):
+        raise ValueError("test controls require loopback")
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
     token = secrets.token_urlsafe(32)
 
     @app.before_request
     def local_only():
-        # loopback固定に加えてHostを検査しDNS rebindingを避ける。
-        if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
-            abort(403)
+        # 通常監視は同一LANのIPアドレスから直接利用する。
+        # 試験操作だけは従来のloopbackに限定し、LANへ公開しない。
+        host = request.host.split(":")[0]
+        if not allow_lan:
+            if request.remote_addr != "127.0.0.1" or host not in ("127.0.0.1", "localhost"):
+                abort(403)
+        elif host != "localhost":
+            # IPアドレスでの接続に絞り、任意の外部DNS名は受け付けない。
+            try:
+                ipaddress.IPv4Address(host)
+            except ValueError:
+                abort(403)
         if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/", "/api/input-test/")):
             origin = request.headers.get("Origin")
             if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
@@ -150,9 +162,10 @@ def create_app(state, recorder, operation=None, manual_input=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Balancing monitor and recording (loopback only)")
+    parser = argparse.ArgumentParser(description="Balancing monitor and recording")
     parser.add_argument("--enable-operation-test", action="store_true")
     parser.add_argument("--enable-input-test", action="store_true")
+    parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
@@ -161,6 +174,13 @@ def main():
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
+    try:
+        ipaddress.IPv4Address(args.host)
+    except ValueError:
+        parser.error("--host must be an IPv4 address")
+    allow_lan = args.host != "127.0.0.1"
+    if allow_lan and (args.enable_operation_test or args.enable_input_test):
+        parser.error("test controls require --host 127.0.0.1")
     rclpy.init(args=sys.argv)
     node = None
     server = None
@@ -171,12 +191,12 @@ def main():
         recorder = Recorder(args.bag_dir)
         node = MonitorNode(state, recorder)
         operation = OperationTest(node) if args.enable_operation_test else None
-        # 未認証の初期監視UIをLANへ公開しない。外部公開はアクセス制御を決めてから。
+        # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
-        server = make_server("127.0.0.1", args.port, create_app(state, recorder, operation, manual_input), threaded=True)
+        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan), threaded=True)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        node.get_logger().info(f"Monitor and recording: http://127.0.0.1:{args.port}")
+        node.get_logger().info(f"Monitor and recording: http://{args.host}:{args.port}")
         rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
         pass
