@@ -16,17 +16,11 @@ import rosbag2_py
 from can_msgs.msg import Frame
 from rclpy.serialization import deserialize_message
 from balancing_interfaces.msg import PowerStatus
-from test_pi_ros_receive import stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    os.environ["RMW_IMPLEMENTATION"] = "rmw_zenoh_cpp"
-    os.environ["ROS_DOMAIN_ID"] = "177"
-    os.environ["ZENOH_ROUTER_CHECK_ATTEMPTS"] = "-1"
-    os.environ.pop("ZENOH_SESSION_CONFIG_URI", None)
-    os.environ["ZENOH_CONFIG_OVERRIDE"] = (
-        'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
-        'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"')
+    peer_config()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         http_port = sock.getsockname()[1]

@@ -43,6 +43,18 @@ def loopback_configs(directory):
     return port
 
 
+def peer_config(domain=177):
+    """製品Launchと同一のrouterなしRMW設定。試験のdomainと名前空間は分離する。"""
+    for key in ("ZENOH_ROUTER_CONFIG_URI", "ZENOH_SESSION_CONFIG_URI"):
+        os.environ.pop(key, None)
+    os.environ["RMW_IMPLEMENTATION"] = "rmw_zenoh_cpp"
+    os.environ["ROS_DOMAIN_ID"] = str(domain)
+    os.environ["ZENOH_ROUTER_CHECK_ATTEMPTS"] = "-1"
+    os.environ["ZENOH_CONFIG_OVERRIDE"] = (
+        'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
+        'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"')
+
+
 def stop(process):
     if process is not None and process.poll() is None:
         process.send_signal(signal.SIGINT)
@@ -54,25 +66,11 @@ def stop(process):
 
 
 def run(directory):
-    port = loopback_configs(directory)
-    router = None
+    peer_config()
     receiver = None
     node = None
-    with (directory / "router.log").open("w+") as router_log, \
-            (directory / "receiver.log").open("w+") as receiver_log:
+    with (directory / "receiver.log").open("w+") as receiver_log:
         try:
-            router = subprocess.Popen(
-                [str(Path(get_package_prefix("rmw_zenoh_cpp")) / "lib/rmw_zenoh_cpp/rmw_zenohd")],
-                stdout=router_log, stderr=subprocess.STDOUT)
-            end = time.monotonic() + 8
-            while True:
-                if router.poll() is not None or time.monotonic() > end:
-                    raise RuntimeError("Isolated router failed to start")
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                        break
-                except OSError:
-                    time.sleep(0.05)
             ns = f"/balancing_rx_test_{os.getpid()}"
             receiver = subprocess.Popen(
                 [str(Path(get_package_prefix("balancing_can")) / "lib/balancing_can/balancing_can_receive"),
@@ -235,8 +233,7 @@ def run(directory):
             if rclpy.ok():
                 rclpy.shutdown()
             stop(receiver)
-            stop(router)
-            for log in (receiver_log, router_log):
+            for log in (receiver_log,):
                 log.seek(0)
                 print(log.read()[-2500:])
 

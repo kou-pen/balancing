@@ -15,11 +15,11 @@ import rclpy
 from ament_index_python.packages import get_package_prefix
 from can_msgs.msg import Frame
 from balancing_interfaces.srv import Operate
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
+    peer_config()
     processes, logs = [], []
     node = None
 
@@ -70,11 +70,6 @@ def run(directory):
         raise AssertionError(label)
 
     try:
-        start("rmw_zenoh_cpp","rmw_zenohd",[])
-        def router_ready():
-            with socket.create_connection(("127.0.0.1",port),timeout=.1):
-                return True
-        until(router_ready,"router")
         ns = f"/web_op_{os.getpid()}"
         args = ["--ros-args","-r",f"__ns:={ns}"]
         start("balancing_can","balancing_can_receive",args+["-p","enable_operation_test:=true",
