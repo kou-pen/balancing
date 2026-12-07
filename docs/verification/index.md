@@ -2,7 +2,18 @@
 
 各記録は当時のコード・環境・試験結果です。最新の実装説明は[全体構成](../architecture.md)、[フォルダ別コード案内](../design/public-api.md)に置き、過去のPASSを現在の実機動作に読み替えません。
 
-## 最新の基準（起動処理統合レビュー版 e1e279a）
+## 現在の検証状況（2026-12-07）
+
+| 対象 | 確認済み | 未確認 |
+|---|---|---|
+| F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
+| F303 | 電源論理コア・ARM試験ELF・F446との電源連携SIL | 実GPIO/ADC/HAL・実電源 |
+| Pi | #126まで統合、peer ROS結合7/7、#117のrouter方式vcan 2回PASS | peer vcan・ブラウザ実動作・実CAN送信・実機結合 |
+| 全体ホスト | #125のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
+
+#127（未統合）は監視LaunchへのSocketCAN受信追加。受信成功側は未検証。
+
+## F446の起動処理統合時の基準（e1e279a・過去の記録）
 
 | 項目 | 結果 |
 |---|---|
@@ -22,6 +33,9 @@
 - [CubeF3開発環境とARMリンク検証](f303-cube-environment.md)（試験ELFのみ・書き込み禁止）
 - [applicationの全論理モジュール統合](f303-application-host.md)（模擬基板）
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
+
+## Raspberry Pi
+
 - [Pi CAN受信境界](pi-can-peer-host.md)（ROS未接続）
 - [Pi 状態鮮度・要求照合](pi-peer-state-host.md)（ホスト検証・ROS未接続）
 - [Pi ROS 2インターフェース](pi-ros-interfaces-host.md)（公式パーサー・静的試験）
@@ -33,7 +47,7 @@
 - [Pi Web状態モニター](pi-web-monitor-host.md)（ROS購読・HTTP・鮮度）
 - [Pi Web rosbag2記録](pi-web-recording-host.md)（選択/全公開トピック・実MCAP読戻し）
 - [Pi Web明示操作](pi-web-operation-host.md)（人工フレームによるHTTP・ROSサービス結合）
-- [Pi 監視・記録Launch](pi-monitor-launch-host.md)（実Launch・HTTP・終了時MCAP確定）
+- [Pi 監視・記録Launch](pi-monitor-launch-host.md)（実Launch・HTTP・終了時MCAP確定、#125/#126のpeer回帰）
 - [Pi Web非駆動入力](pi-web-input-test-host.md)（試験セッション・HTTP・期限）
 - [Pi 外部監視HTTP境界](pi-remote-monitor-host.md)（LAN HTTP受付・Origin・token検査）
 

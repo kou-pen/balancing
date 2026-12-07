@@ -17,9 +17,9 @@ flowchart LR
 
 | ファイル | 責務 |
 |---|---|
-| [operation_test.py](../../raspberry_pi/src/balancing_web/balancing_web/operation_test.py) | HTTP受付、ROS非同期サービス、要求番号と終端の照合 |
-| [monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py) | 明示試験フラグ、HTTP境界、ROS executorへの接続 |
-| [index.html](../../raspberry_pi/src/balancing_web/balancing_web/templates/index.html)・[monitor.js](../../raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | 試験操作と受付・照合結果の表示 |
+| [operation_test.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/operation_test.py) | HTTP受付、ROS非同期サービス、要求番号と終端の照合 |
+| [monitor.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/monitor.py) | 明示試験フラグ、HTTP境界、ROS executorへの接続 |
+| [index.html](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/templates/index.html)・[monitor.js](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | 試験操作と受付・照合結果の表示 |
 
 通常起動では操作クライアントを生成せず、操作POSTを拒否する。Web側 --enable-operation-test とC++側 enable_operation_test=true を明示した人工フレーム試験に限定する。試験用の専用ROS domain/router/名前空間で使用し、候補を物理CAN送信にremapしない。Web側からCANフレーム・速度指令は生成しない。
 

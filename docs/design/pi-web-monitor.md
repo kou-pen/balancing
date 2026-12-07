@@ -14,11 +14,11 @@ flowchart LR
 
 | ファイル | 責務 |
 |---|---|
-| [monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py) | ROS購読、HTTP、起動・終了 |
-| [state.py](../../raspberry_pi/src/balancing_web/balancing_web/state.py) | 観測キャッシュ、時刻と表示期限の検査 |
-| [index.html](../../raspberry_pi/src/balancing_web/balancing_web/templates/index.html) | 表示ページの構造 |
-| [monitor.js](../../raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | HTTP取得・表示期限・DOM更新 |
-| [monitor.css](../../raspberry_pi/src/balancing_web/balancing_web/static/monitor.css) | PC・スマートフォン向け表示 |
+| [monitor.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/monitor.py) | ROS購読、HTTP、起動・終了 |
+| [state.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/state.py) | 観測キャッシュ、時刻と表示期限の検査 |
+| [index.html](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/templates/index.html) | 表示ページの構造 |
+| [monitor.js](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | HTTP取得・表示期限・DOM更新 |
+| [monitor.css](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/static/monitor.css) | PC・スマートフォン向け表示 |
 
 [既存ROS型](pi-ros-interfaces.md)の状態2・物理観測8トピックをそのまま購読する。F303/F446の状態、操作元、FAULT・フラグ、姿勢角と角速度、Yaw角速度、前後位置と速度、左右車輪、左右脚、速度目標を表示する。単位はROS型どおり。観測の同期・姿勢推定・Yaw角の積分を行わない。未割当ビットは生値。
 

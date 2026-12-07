@@ -2,6 +2,17 @@
 
 /** @mainpage Balancing リポジトリ
 
+2026-12-07 / master 2f305b6（#126まで統合）を基準とした文書整理版。#127は未統合です。
+
+| 基板・実装 | 内容・主要フォルダ |
+|---|---|
+| @ref folder_firmware_f446 "F446" | メイン制御・500 Hz周期・CAN/USB・6軸モータ |
+| @ref folder_firmware_f303 "F303" | 電源状態機械・ADC換算・保護・CAN・論理出力 |
+| @ref folder_raspberry_pi_src "Raspberry Pi" | ROS 2、Zenoh peer、Web監視・記録・操作試験 |
+
+[全体構成](../architecture.md) ／ [フォルダ別コード案内](../design/public-api.md) ／ [残作業](../todo/roadmap.md) ／ [検証記録](../verification/index.md)
+
+
 | フォルダ・ファイル | 内容 |
 |---|---|
 | @subpage folder_docs "docs/" | 設計、仕様、実装予定、検証記録と開発手順 |
@@ -25,7 +36,7 @@
 | @subpage folder_docs_specs "specs/" | 仕様IDを持つ要求・動作・通信の正本 |
 | @subpage folder_docs_todo "todo/" | 実装・検証の残作業と受入条件 |
 | @subpage folder_docs_verification "verification/" | 実行した試験、結果と未検証範囲 |
-| [architecture.md](../architecture.md) | F446とF303の構成、制御周期、実装・検証の現状 |
+| [architecture.md](../architecture.md) | F446・F303・Piの構成、制御周期、実装範囲 |
 | [can-id-table.md](../can-id-table.md) | CAN1・CAN2の用途、ID、データと物理単位 |
 | [diagrams.md](../diagrams.md) | 起動・周期・CAN・停止・状態遷移の図 |
 | [index.md](../index.md) | GitHubで文書フォルダをたどる入口 |
@@ -74,24 +85,21 @@
 | [motor-layer.md](../design/motor-layer.md) | RS06・C620のコーデック、単軸試運転、HAL接続 |
 | [observation-snapshot.md](../design/observation-snapshot.md) | 500 Hz制御に渡す観測コピーとセンサ時刻の管理 |
 | [operator-input.md](../design/operator-input.md) | USB／CANの操作元切替、通信断、復帰とニュートラル判定 |
-| [public-api.md](../design/public-api.md) | 現行の実フォルダ、宣言と実装、役割の一覧 |
+| [public-api.md](../design/public-api.md) | 3基板の実フォルダ、宣言と実装、役割の一覧 |
 | [yaw-pi.md](../design/yaw-pi.md) | Yaw角速度PI、積分飽和防止と倒立を優先する出力配分 |
 
-[pi-ros-interfaces.md](../design/pi-ros-interfaces.md) — PiのROS型・トピック・操作サービス。
+### Raspberry Piの設計文書
 
-[pi-ros-receive.md](../design/pi-ros-receive.md) — CAN受信ROSノード。
-
-[pi-ros-operation.md](../design/pi-ros-operation.md) — 操作受付・試験用送信候補。
-
-[pi-manual-mux.md](../design/pi-manual-mux.md) — 手動mux・指令鮮度検査。
-
-[pi-web-monitor.md](../design/pi-web-monitor.md) — Web状態表示。
-
-[pi-web-recording.md](../design/pi-web-recording.md) — rosbag2記録管理。
-
-[pi-web-operation.md](../design/pi-web-operation.md) — 人工フレーム試験用Web操作。
-
-[pi-web-input-test.md](../design/pi-web-input-test.md) — Web非駆動入力試験。
+| ファイル | 内容 |
+|---|---|
+| [pi-ros-interfaces.md](../design/pi-ros-interfaces.md) | PiのROS型・トピック・操作サービス |
+| [pi-ros-receive.md](../design/pi-ros-receive.md) | CAN受信ROSノード |
+| [pi-ros-operation.md](../design/pi-ros-operation.md) | 操作受付・試験用送信候補 |
+| [pi-manual-mux.md](../design/pi-manual-mux.md) | 手動mux・指令鮮度検査 |
+| [pi-web-monitor.md](../design/pi-web-monitor.md) | Web状態表示 |
+| [pi-web-recording.md](../design/pi-web-recording.md) | rosbag2記録管理 |
+| [pi-web-operation.md](../design/pi-web-operation.md) | 人工フレーム試験用Web操作 |
+| [pi-web-input-test.md](../design/pi-web-input-test.md) | Web非駆動入力試験 |
 */
 
 /** @page folder_docs_development development/
@@ -117,7 +125,7 @@
 | フォルダ・ファイル | 内容 |
 |---|---|
 | @subpage folder_docs_specs_behavior "behavior/" | 運転、状態遷移、ジャンプの動作仕様 |
-| @subpage folder_docs_specs_boards "boards/" | F446・F303の機能とハードウェア境界 |
+| @subpage folder_docs_specs_boards "boards/" | F446・F303・Piの機能とハードウェア境界 |
 | @subpage folder_docs_specs_control "control/" | 倒立制御と状態推定の仕様 |
 | @subpage folder_docs_specs_protocols "protocols/" | CAN・USB・I2Cの通信形式と単位 |
 */
@@ -805,6 +813,10 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | フォルダ | 内容 |
 |---|---|
 | @subpage folder_raspberry_pi_src "src/" | ROS 2パッケージ |
+
+[環境構築](../development/pi-ros-setup.md) ／ [監視・記録の起動](../development/pi-monitor-launch.md) ／ [LAN接続](../development/pi-remote-monitor.md) ／ [Pi仕様](../specs/boards/pi.md)
+
+標準はrmw_zenoh_cppのpeer通信。router不要。機体制御と実CAN送信は未接続。
 */
 
 /** @page folder_raspberry_pi_src src/
@@ -816,7 +828,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | @subpage folder_raspberry_pi_src_balancing_can "balancing_can/" | CAN v1受信・ROS状態/観測発行、送信候補 |
 | @subpage folder_pi_interfaces "balancing_interfaces/" | ROS 2の状態・観測・操作型定義 |
 | @subpage folder_pi_bringup "balancing_bringup/" | 手動mux・入力境界・部分Launch |
-| @subpage folder_pi_web "balancing_web/" | Web状態モニター・記録管理 |
+| @subpage folder_pi_web "balancing_web/" | Web状態モニター・記録管理・操作試験 |
 */
 
 /** @page folder_raspberry_pi_src_balancing_can balancing_can/
@@ -954,15 +966,26 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 @ref folder_pi_bringup "balancing_bringup/" / config/
 
 manual_twist_mux.yaml — 初期手動入力だけを登録する設定。
+
+@verbinclude manual_twist_mux.yaml
 */
 
 /** @page folder_pi_bringup_launch launch/
 
 @ref folder_pi_bringup "balancing_bringup/" / launch/
 
-manual_command.launch.py — muxとguardの部分起動。CANは起動しない。
+| ファイル | 内容 |
+|---|---|
+| @ref pi_manual_launch_source "manual_command.launch.py" | muxとguardの部分起動。CANは起動しない |
+| @ref pi_monitor_launch_source "monitor.launch.py" | 受信変換・Web監視・記録の部分起動 |
 
-monitor.launch.py — 受信専用CANノードとWeb監視・記録の部分起動。[手順](../development/pi-monitor-launch.md)。
+[起動手順](../development/pi-monitor-launch.md)。SocketCAN受信追加は#127でレビュー中。
+
+@section pi_manual_launch_source manual_command.launch.py
+@verbinclude manual_command.launch.py
+
+@section pi_monitor_launch_source monitor.launch.py
+@verbinclude monitor.launch.py
 */
 
 /** @page folder_pi_web balancing_web/
@@ -971,12 +994,12 @@ monitor.launch.py — 受信専用CANノードとWeb監視・記録の部分起�
 
 | ファイル・フォルダ | 内容 |
 |---|---|
-| @subpage folder_pi_web_python "balancing_web/" | ROS購読・鮮度・HTTP |
+| @subpage folder_pi_web_python "balancing_web/" | ROS購読・鮮度・HTTP・記録・試験操作 |
 | resource/balancing_web | amentインデックス登録 |
 | package.xml | ROS 2パッケージ依存 |
 | setup.py / setup.cfg | Pythonパッケージ・実行入口・Web資産の配置 |
 
-[Web設計](../design/pi-web-monitor.md)・[検証記録](../verification/pi-web-monitor-host.md)
+[Web監視](../design/pi-web-monitor.md)・[記録](../design/pi-web-recording.md)・[試験操作](../design/pi-web-operation.md)・[入力試験](../design/pi-web-input-test.md)・[LAN接続](../development/pi-remote-monitor.md)
 */
 
 /** @page folder_pi_web_python balancing_web/
@@ -985,28 +1008,55 @@ monitor.launch.py — 受信専用CANノードとWeb監視・記録の部分起�
 
 | ファイル・フォルダ | 内容 |
 |---|---|
-| __init__.py | パッケージ |
-| monitor.py | ROS購読とHTTPサーバー・記録受付 |
-| recorder.py | rosbag2子プロセス・容量・記録状態管理 |
-| operation_test.py | 明示試験用ROS操作クライアント・受付・結果照合 |
-| manual_input_test.py | 正規化入力の非駆動試験セッション |
-| state.py | 表示状態のキャッシュと期限 |
+| @ref pi_web_init "__init__.py" | パッケージ |
+| @ref pi_web_monitor "monitor.py" | ROS購読とHTTPサーバー・記録受付 |
+| @ref pi_web_recorder "recorder.py" | rosbag2子プロセス・容量・記録状態管理 |
+| @ref pi_web_operation_test "operation_test.py" | 明示試験用ROS操作クライアント・受付・結果照合 |
+| @ref pi_web_manual_input_test "manual_input_test.py" | 正規化入力の非駆動試験セッション |
+| @ref pi_web_state "state.py" | 表示状態のキャッシュと期限 |
 | @subpage folder_pi_web_templates "templates/" | ページ |
 | @subpage folder_pi_web_static "static/" | 表示処理・スタイル |
+
+@section pi_web_monitor monitor.py
+@verbinclude monitor.py
+
+@section pi_web_state state.py
+@verbinclude state.py
+
+@section pi_web_recorder recorder.py
+@verbinclude recorder.py
+
+@section pi_web_operation_test operation_test.py
+@verbinclude operation_test.py
+
+@section pi_web_manual_input_test manual_input_test.py
+@verbinclude manual_input_test.py
+
+@section pi_web_init __init__.py
+@verbinclude __init__.py
 */
 
 /** @page folder_pi_web_templates templates/
 
 @ref folder_pi_web_python "balancing_web/" / templates/
 
-index.html — 基板と観測パネルの表示構造。
+index.html — 基板・観測・記録・試験パネルの構造。
+
+@verbinclude index.html
 */
 
 /** @page folder_pi_web_static static/
 
 @ref folder_pi_web_python "balancing_web/" / static/
 
-monitor.js — HTTP取得、期限、表示更新。
+| ファイル | 内容 |
+|---|---|
+| @ref pi_web_js "monitor.js" | HTTP取得、期限、表示更新、記録・試験操作 |
+| @ref pi_web_css "monitor.css" | PC・モバイル向けスタイル |
 
-monitor.css — PC・モバイル向けスタイル。
+@section pi_web_js monitor.js
+@verbinclude monitor.js
+
+@section pi_web_css monitor.css
+@verbinclude monitor.css
 */

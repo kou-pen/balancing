@@ -4,12 +4,12 @@
 
 ## ファイル構成
 
-パッケージは [raspberry_pi/src/balancing_interfaces/](../../raspberry_pi/src/balancing_interfaces) に配置。純粋な型定義だけを持ち、CAN、UI、運転許可の実装は含まない。
+パッケージは [raspberry_pi/src/balancing_interfaces/](https://github.com/kou-pen/balancing/tree/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces) に配置。純粋な型定義だけを持ち、CAN、UI、運転許可の実装は含まない。
 
 | ファイル | 責務 |
 |---|---|
-| [CMakeLists.txt](../../raspberry_pi/src/balancing_interfaces/CMakeLists.txt) | rosidlによるC++・Python型の生成 |
-| [package.xml](../../raspberry_pi/src/balancing_interfaces/package.xml) | ament/rosidl依存、インターフェースパッケージ登録 |
+| [CMakeLists.txt](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/CMakeLists.txt) | rosidlによるC++・Python型の生成 |
+| [package.xml](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/package.xml) | ament/rosidl依存、インターフェースパッケージ登録 |
 | msg/ | 状態・物理量・操作結果 |
 | srv/ | 明示操作の受付 |
 
@@ -19,17 +19,17 @@
 
 | トピック | msgファイル | データ |
 |---|---|---|
-| /power/status | [PowerStatus.msg](../../raspberry_pi/src/balancing_interfaces/msg/PowerStatus.msg) | F303 OFF/PRECHARGE/ON/FAULT、状態フラグ、故障ビット、連番 |
-| /robot/status | [RobotStatus.msg](../../raspberry_pi/src/balancing_interfaces/msg/RobotStatus.msg) | F446 DISARMED/ARMING/BALANCING/FAULT、操作元、状態フラグ、故障・有効性ビット |
-| /robot/attitude | [AttitudeAngle.msg](../../raspberry_pi/src/balancing_interfaces/msg/AttitudeAngle.msg) | Pitch・Roll [rad] |
-| /robot/attitude_rate | [AttitudeRate.msg](../../raspberry_pi/src/balancing_interfaces/msg/AttitudeRate.msg) | Pitch・Roll角速度 [rad/s] |
-| /robot/yaw_rate | [YawRate.msg](../../raspberry_pi/src/balancing_interfaces/msg/YawRate.msg) | Yaw角速度 [rad/s] |
-| /robot/chassis | [ChassisState.msg](../../raspberry_pi/src/balancing_interfaces/msg/ChassisState.msg) | 前後位置 [m]、速度 [m/s] |
-| /robot/wheel_state | [WheelState.msg](../../raspberry_pi/src/balancing_interfaces/msg/WheelState.msg) | 左右車輪角速度 [rad/s] |
-| /robot/leg_left | [LegState.msg](../../raspberry_pi/src/balancing_interfaces/msg/LegState.msg) | 左脚長 [m]、角度 [rad] |
+| /power/status | [PowerStatus.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/PowerStatus.msg) | F303 OFF/PRECHARGE/ON/FAULT、状態フラグ、故障ビット、連番 |
+| /robot/status | [RobotStatus.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/RobotStatus.msg) | F446 DISARMED/ARMING/BALANCING/FAULT、操作元、状態フラグ、故障・有効性ビット |
+| /robot/attitude | [AttitudeAngle.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/AttitudeAngle.msg) | Pitch・Roll [rad] |
+| /robot/attitude_rate | [AttitudeRate.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/AttitudeRate.msg) | Pitch・Roll角速度 [rad/s] |
+| /robot/yaw_rate | [YawRate.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/YawRate.msg) | Yaw角速度 [rad/s] |
+| /robot/chassis | [ChassisState.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/ChassisState.msg) | 前後位置 [m]、速度 [m/s] |
+| /robot/wheel_state | [WheelState.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/WheelState.msg) | 左右車輪角速度 [rad/s] |
+| /robot/leg_left | [LegState.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/LegState.msg) | 左脚長 [m]、角度 [rad] |
 | /robot/leg_right | 同じLegState.msg | 右脚長 [m]、角度 [rad] |
-| /robot/control_target | [ControlTarget.msg](../../raspberry_pi/src/balancing_interfaces/msg/ControlTarget.msg) | F446の速度目標 [m/s]、Yaw角速度目標 [rad/s] |
-| /robot/operation_result | [OperationResult.msg](../../raspberry_pi/src/balancing_interfaces/msg/OperationResult.msg) | 操作応答照合・期限切れ・取消し・送信異常の終端イベント |
+| /robot/control_target | [ControlTarget.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/ControlTarget.msg) | F446の速度目標 [m/s]、Yaw角速度目標 [rad/s] |
+| /robot/operation_result | [OperationResult.msg](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/msg/OperationResult.msg) | 操作応答照合・期限切れ・取消し・送信異常の終端イベント |
 
 状態型にはhas_sample・fresh・sample_age_us・request_pendingを持つ。起動直後にstate=0でもhas_sample=falseならOFF/DISARMEDとみなさない。fresh=falseなら状態は旧値であり操作判断に使用しない。sample_age_usは単調時計の差分。stampはROS発行時刻であり、MCU計測時刻でも絶対単調時刻でもない。受信側は最新の到着からの経過も独立監視する。発行側の停止や通信断で最後のfresh=trueを維持しない。
 
@@ -37,7 +37,7 @@
 
 ## サービス
 
-/robot/operate : [Operate.srv](../../raspberry_pi/src/balancing_interfaces/srv/Operate.srv)
+/robot/operate : [Operate.srv](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_interfaces/srv/Operate.srv)
 
 | operation | 内容 |
 |---|---|

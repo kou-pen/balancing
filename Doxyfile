@@ -37,5 +37,8 @@ ALIASES               += "spec{1}=\xrefitem spec \"関連仕様\" \"仕様への
 PREDEFINED             = __cplusplus
 
 # ROSIDLの定義を実フォルダの文書ページに掲載する。
-EXAMPLE_PATH = raspberry_pi/src/balancing_interfaces/msg raspberry_pi/src/balancing_interfaces/srv
-EXAMPLE_PATTERNS = *.msg *.srv
+EXAMPLE_PATH = raspberry_pi/src/balancing_interfaces/msg raspberry_pi/src/balancing_interfaces/srv \
+               raspberry_pi/src/balancing_bringup/config raspberry_pi/src/balancing_bringup/launch \
+               raspberry_pi/src/balancing_web/balancing_web raspberry_pi/src/balancing_web/balancing_web/templates \
+               raspberry_pi/src/balancing_web/balancing_web/static
+EXAMPLE_PATTERNS = *.msg *.srv *.py *.yaml *.html *.js *.css

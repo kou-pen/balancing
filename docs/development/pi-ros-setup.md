@@ -1,6 +1,6 @@
 # Pi / 開発VMのROS 2 Jazzy環境構築
 
-対象：Ubuntu 24.04 LTS (noble)、amd64（開発VM）またはarm64（Raspberry Pi）。Raspberry Pi OS/Debian、Ubuntu 22.04にはそのまま適用しない。Pi実機のOSは未確認。スクリプトは [tools/setup_pi_ros_jazzy.sh](../../tools/setup_pi_ros_jazzy.sh)。
+対象：Ubuntu 24.04 LTS (noble)、amd64（開発VM）またはarm64（Raspberry Pi）。Raspberry Pi OS/Debian、Ubuntu 22.04にはそのまま適用しない。Pi実機のOSは未確認。スクリプトは [tools/setup_pi_ros_jazzy.sh](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/tools/setup_pi_ros_jazzy.sh)。
 
 ## 実行
 
@@ -21,7 +21,7 @@ bash tools/setup_pi_ros_jazzy.sh --build
 | 指令選択 | twist_mux |
 | 記録 | rosbag2、rosbag2_py、MCAP |
 | 開発 | colcon、rosdep、G++、CMake、Git、pytest、Doxygen |
-| Python Web | Flask（初期候補。UI実装で最終決定） |
+| Python Web | Flask（Web監視・記録に採用済み） |
 
 ROSのAPTソースは公式 [ros-apt-source release 1.3.0](https://github.com/ros-infrastructure/ros-apt-source/releases/tag/1.3.0) のnoble用パッケージを使用する。SHA-256を検査し、APTの署名検証を無効化しない。既存ROS APTソースが導入済みなら置換しない。Ubuntu universeを有効にし、全システムのupgradeはしない（APTが依存関係として必要な更新を行う可能性はある）。APT・rosdep用の管理者権限とネット接続が必要。
 
