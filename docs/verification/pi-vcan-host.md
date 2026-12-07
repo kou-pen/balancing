@@ -63,3 +63,15 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 試験HEAD b3d6271b5b2f0186b4cae43ada966d6cadf1cefaをVMで確認。ユーザー端末のログでは従来4試験群、receiverのみの探索、自動activate後のvcan→HTTP、MCAP確定・読戻しとノード停止の全項目がPASS、最終 VCAN integration PASS も確認。
 
 終了時にSIGINTからの応答がなく、受信2ノードは5秒後、Webは12秒後にSIGTERMへ切り替わった。その後すべて正常終了と記録され、MCAP読戻し・HTTP停止のassertも通過した。SIGINTだけで停止することは未確認。シェル終了コードは貼付ログに含まれない。実CAN・実機は未検証。
+
+## 自動実行の準備（2026-12-07）
+
+#129の合格済み試験を基準に、固定のsystemd path/oneshot serviceと通常ユーザーの要求スクリプトを別PRで追加。MCP側はNoNewPrivs=1、sudo/unshareを拒否されることを再確認した。MCPの権限設定は変更せず、VM通常端末からの一度の管理者登録を前提とする。
+
+| 項目 | 結果 |
+|---|---|
+| bash構文、systemd-analyze verify | PASS |
+| 通常ユーザーの要求・重複拒否・最終成功判定・失敗返却 | PASS 2/2（人工service結果、3ケース） |
+| 実systemd登録・netns内の自動本試験 | NOT_RUN（通常端末での初回登録待ち） |
+
+製品ソース変更なし。rootの固定コマンドはモジュール・隔離netns準備のみで、リポジトリのスクリプトは通常ユーザーで実行する。実機・物理CANは使用しない。[自動実行手順](../development/pi-vcan-test.md)。

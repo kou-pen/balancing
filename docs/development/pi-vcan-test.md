@@ -15,6 +15,26 @@ sudoパスワードは必要に応じ端末で入力する。スクリプト全�
 
 試験本体はipのJSON情報で、インターフェースがUPのloとカーネルvcan型のvcanbaltestの2個のみであることを確認する。root実行、物理CAN、追加NIC、未起動vcan、任意のインターフェース指定を拒否する。通常のVM名前空間でPython本体を直接実行しない。
 
+## 自動実行（VM専用・レビュー版）
+
+一度だけVM通常端末で登録する。実行場所は既存のdev-adminのbalancing-bench-operation checkout固定。
+
+```bash
+bash tools/install_pi_vcan_runner.sh
+```
+
+以降、管理者権限のない通常端末や開発エージェントから、次のコマンドで同じ試験を要求できる。
+
+```bash
+bash tools/request_pi_vcan_test.sh
+```
+
+systemd pathが空の要求ファイルの存在を検出し、固定のoneshot serviceを起動する。管理者処理はvcanモジュール読込みと新規netns内のlo/vcanbaltest作成だけ。リポジトリのスクリプト・ROS環境・Python試験はすべてdev-adminに権限を落として実行する。要求にコマンドやインターフェースを指定できない。MCPの権限制約、sudoers、既存CAN・NICの設定は変更しない。定期実行ではなく明示要求時だけ起動する。
+
+`build/pi-vcan-runner/status` に状態、`build/pi-vcan-runner/latest.log` に最新試験ログを保存。service成功と最終VCAN integration PASSの両方で要求コマンドが終了コード0を返す。未確認・失敗は非0。サービスの起動上限は150秒、要求側待機は180秒。次の要求で最新ログを置き換える。runnerを含むブランチで使用する。サービス登録と実自動実行は未検証。登録後は試験結果を確認する。
+
+管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path` を実行する。通常の手動試験も残す。
+
 ## 接続
 
 <pre class="mermaid">
