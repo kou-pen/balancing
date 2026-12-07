@@ -13,6 +13,8 @@
   <exec_depend>balancing_can</exec_depend>
   <exec_depend>balancing_web</exec_depend>
   <exec_depend>rmw_zenoh_cpp</exec_depend>
+  <exec_depend>ros2_socketcan</exec_depend>
+  <exec_depend>lifecycle_msgs</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
