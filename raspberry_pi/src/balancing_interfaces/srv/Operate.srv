@@ -1,0 +1,25 @@
+# BOARD-PI-001: 一回の明示操作。速度指令とは別経路。
+# ROS側の操作番号。CAN Register IDではない。
+uint8 POWER_ON=1
+uint8 POWER_OFF=2
+uint8 ARM=3
+uint8 DISARM=4
+uint8 CLEAR_FAULT=5
+uint8 SELECT_SOURCE=6
+uint8 EMERGENCY_STOP=7
+uint8 USB_DUALSENSE=0
+uint8 CAN_REMOTE=1
+uint8 operation
+# SELECT_SOURCE時のみ指定。他の操作では0とする。
+uint8 source
+---
+# ローカルの受付結果。基板による受理や状態成立を保証しない。
+uint8 REJECTED=0
+uint8 SUBMITTED=1
+uint8 SUBMITTED_UNTRACKED=2
+uint8 submission
+# SUBMITTED時だけ有効。サーバーが割り当てたCAN要求番号。
+# ESTOPは応答なし。番号枯渇時などの停止引渡しもUNTRACKEDにできる。
+uint16 request_id
+# ローカル拒否等の人間向け補足。機械判定はsubmissionを用いる。
+string detail
