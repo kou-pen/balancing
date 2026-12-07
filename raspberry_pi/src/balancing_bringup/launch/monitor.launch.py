@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 状態監視と記録だけの部分起動。既存Zenoh routerを利用する。"""
+"""BOARD-PI-001: 状態監視と記録だけの部分起動。rmw_zenoh_cppのpeer間通信を使う。"""
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, SetEnvironmentVariable
 from launch.events import Shutdown
@@ -21,6 +21,10 @@ def generate_launch_description():
                               default_value=PathJoinSubstitution([EnvironmentVariable("HOME"), "balancing-bags"]),
                               description="Recording root on the host"),
         SetEnvironmentVariable("RMW_IMPLEMENTATION", "rmw_zenoh_cpp"),
+        SetEnvironmentVariable("ZENOH_ROUTER_CHECK_ATTEMPTS", "-1"),
+        SetEnvironmentVariable("ZENOH_CONFIG_OVERRIDE",
+                               'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
+                               'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'),
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{"enable_operation_test": False}],
              output="screen", on_exit=[EmitEvent(event=Shutdown(reason="CAN receiver exited"))]),
