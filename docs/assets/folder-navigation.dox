@@ -106,7 +106,7 @@
 | [github-setup.md](../development/github-setup.md) | GitHubの初期設定と設定確認 |
 | [pi-ros-setup.md](../development/pi-ros-setup.md) | Ubuntu/Jazzy環境構築スクリプトの実行 |
 | [pi-monitor-launch.md](../development/pi-monitor-launch.md) | 監視・記録ノードの部分起動 |
-| [pi-remote-monitor.md](../development/pi-remote-monitor.md) | SSH経由の外部監視手順・HTTP境界 |
+| [pi-remote-monitor.md](../development/pi-remote-monitor.md) | LAN直接接続の手順 |
 | [pi-vcan-test.md](../development/pi-vcan-test.md) | 隔離vcan結合試験の実行 |
 */
 

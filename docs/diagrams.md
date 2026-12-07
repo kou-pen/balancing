@@ -330,4 +330,4 @@ flowchart LR
 
 [Web非駆動入力試験](design/pi-web-input-test.md)にHTTP入力と試験キャッシュの境界を掲載する。
 
-[SSH経由の外部監視](development/pi-remote-monitor.md)に外部PCとPiのloopback転送の境界を掲載する。
+[LAN直接監視](development/pi-remote-monitor.md)に外部PCからの接続手順を掲載する。
