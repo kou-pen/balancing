@@ -49,3 +49,20 @@ master 870117e。既存のホストROS結合試験7本を製品Launchと同じrm
 | test_pi_monitor_launch.py | PASS：監視Launch・記録の終了確定 |
 
 一括試験job 6b2c99e4b5804ec9、終了コード0。製品ソース・鮮度閾値・CAN契約に変更なし。vcan本試験は管理者権限を必要とするため今回は既存router方式のまま保持（#117で2回合格済み）。routerなしでのvcan本試験、実機CAN、外部PCブラウザ、長時間負荷は未検証。テスト用のrouter設定ヘルパーは既存vcan試験専用として残す。
+
+## #126統合後：SocketCAN受信付き監視Launch（2026-12-07）
+
+master 2f305b6。monitor.launch.pyにcan_interface（空が既定）を追加。指定時のみ既存ros2_socketcan receiverをLifecycle configure→activateし、kernel受信時刻・Classic CANを使用する。sender、操作サービス、速度指令は起動しない。既存CAN設定を変更しない。
+
+| 項目 | 結果 |
+|---|---|
+| colcon 4パッケージ | PASS |
+| 引数未指定の監視Launch・人工CAN→HTTP・MCAP読戻し | PASS |
+| 存在しないCANインターフェース指定時の起動失敗と全ノード終了 | PASS |
+| routerなしの既存ROS結合7試験 | PASS（ce983f12aa18404d、exit 0） |
+| CTest | PASS 96/96（48e2d21669cc4b36） |
+| 通常・UBSan全回帰 | PASS（b166178465014f62、exit 0） |
+| 仕様整合・Doxygen・フォルダリンク | PASS（13仕様、7 TODO、151 Markdown、600 API参照） |
+| 受信成功側のLifecycle activate・実SocketCAN→Web | 未検証 |
+
+job 80df60bb2e324ba4（exit 0）。存在しないインターフェース名を事前確認し、実receiverのconfigure失敗を観測。Launch自身がpeer RMWを設定すること、senderなし、HTTP終了を確認した。初回（75827aa134e0457d）では複数の終了イベントでROS adapterの二重終了例外が発生したため、終了要求を1回にまとめて再試験。実CAN・vcan・駆動は起動していない。エラー時のLaunchプロセスの非0終了コードは保証していない。物理CANのlisten-only化は実施していない。
