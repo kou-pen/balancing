@@ -1,6 +1,6 @@
 # Pi 監視・記録の部分起動
 
-対象：BOARD-PI-001（PI-07）、Issue #110。[monitor.launch.py](../../raspberry_pi/src/balancing_bringup/launch/monitor.launch.py) は受信専用CANノードとWeb状態監視・記録を一括起動する。rmw_zenoh_cppのpeer間直接通信を使用し、routerは不要。CANインターフェースを明示した場合はSocketCAN受信を追加する。送信・操作・速度指令は起動しない。
+対象：BOARD-PI-001（PI-07）、Issue #110。[monitor.launch.py](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_bringup/launch/monitor.launch.py) は受信専用CANノードとWeb状態監視・記録を一括起動する。rmw_zenoh_cppのpeer間直接通信を使用し、routerは不要。CANインターフェースを明示した場合はSocketCAN受信を追加する。送信・操作・速度指令は起動しない。
 
 ## 起動構成
 

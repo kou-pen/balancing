@@ -14,9 +14,9 @@ cmd_vel_manual (TwistStamped)
 
 | ファイル | 責務 |
 |---|---|
-| [manual_twist_mux.yaml](../../raspberry_pi/src/balancing_bringup/config/manual_twist_mux.yaml) | 手動入力だけを登録。自律入力は未登録 |
-| [ManualCommandGuard.cpp](../../raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp) | mux出力の生成時刻・数値・座標の検査 |
-| [manual_command.launch.py](../../raspberry_pi/src/balancing_bringup/launch/manual_command.launch.py) | 上記2ノードだけを起動 |
+| [manual_twist_mux.yaml](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/config/manual_twist_mux.yaml) | 手動入力だけを登録。自律入力は未登録 |
+| [ManualCommandGuard.cpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp) | mux出力の生成時刻・数値・座標の検査 |
+| [manual_command.launch.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/launch/manual_command.launch.py) | 上記2ノードだけを起動 |
 
 twist_mux 4.5.0の受信時刻によるタイムアウトだけでは、ネットワークやキューで古くなった指令を新規として受け取る可能性があるため、TwistStampedを選択し、後段で元stampを検査する。muxが入力を選択しても、検査を通過するまではcmd_velに発行しない。
 

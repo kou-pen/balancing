@@ -10,7 +10,7 @@
 | P1：可変脚長 | 目標脚長を変えながら安定化 | 現在脚長を初期目標にした制御とゲイン補間を検証 |
 | P2：ジャンプ | 離陸・着地・復帰 | 段階的な実機試験で安定動作を確認 |
 
-## P0の現在地（2026-11-27）
+## P0の現在地（2026-12-07、#127まで統合）
 
 CAN2通信と通常運転の周期経路をホストで結合済み。USB Host・表示・IWDG・独立試運転の起動経路を実装し、通常停止専用送信もホスト検証した。ARM準備診断、周期送信管理共通化、車輪原点再設定、通常/SIL駆動実行の共通化、単軸試運転の明示操作接続もmasterへ反映済み（#90〜#95）。実機設定と物理モデル、ARM・通常駆動出力は未接続。実機駆動は未検証。
 
@@ -20,9 +20,10 @@ CAN2通信と通常運転の周期経路をホストで結合済み。USB Host�
 | センサ・制御 | BNO055非同期取得、状態推定、脚運動学fixture、500 Hz SIL、LQR/VMC・脚PD/Roll・Yaw、6軸指令換算 | CAD定数・実機原点・ゲイン、実機用制御周期 |
 | Application | 非駆動観測、CAN2操作/電源/診断、通常運転SILと6軸模擬送信 | 実USB列挙・操作、実機用モデルと出力許可 |
 | 自作CAN2 | 35 ID codec、12受信ID、電源・操作・診断のApplication結合、明示フィルタ、背景送信をホスト検証 | 実機起動設定、通常モータ送信との実時間計測、F303/Pi互換性。追加診断値は必要になるまで保留 |
-| F303・Pi | F446側通信仕様・Codec、F303 PowerController論理コア（#103統合済み）、PowerMonitor（#104統合済み）、PowerCan（#105統合済み）、BoardIO論理出力・LED（#106統合済み）、CubeF3導入・ARMリンク試験（#107統合済み）、application論理統合（#108統合済み）、電源連携SIL（#109統合済み）、Pi全7設計承認・CAN受信境界（#111統合済み）、状態鮮度・要求照合（#112統合済み）、ROS型定義（#113統合済み）、Jazzy環境構築（#114統合済み）、ROS受信専用ノード（#115統合済み）、操作受付・試験用送信候補（#116統合済み）、手動mux（#118統合済み）、Web状態表示（#119統合済み）、rosbag2記録管理（#120統合済み）、Web明示操作（#121統合済み）、監視・記録用Launch（#122統合済み）、Web非駆動入力試験（#123統合済み）、外部監視HTTP境界（#124統合済み）、Zenoh peer直接通信（#125統合済み）、peerホスト結合回帰（#126統合済み）、監視LaunchのSocketCAN受信追加（レビュー版） | CubeMX生成（保留）、実GPIO/HAL接続、Pi対向ソフト、実機検証 |
+| F303 | 電源状態機械・保護・CAN・BoardIO・application・F446との独立周期SIL（#103〜#109） | CubeMX生成（保留）、実GPIO/ADC/HAL接続、電源実測 |
+| Pi | CAN変換・状態鮮度・操作候補、ROS 2・vcan・手動mux、Web・記録、Zenoh peer（#111〜#127） | 下記「Piの残作業」、実機結合 |
 
-根拠: [検証記録一覧](../verification/index.md)、[公開API](../design/public-api.md)。#95までの最新ホスト検証はCTest 79/79、通常/UBSan合格、ARM Debug/Release/BenchDebug合格（[単軸試運転の検証](../verification/f446-bench-operation.md)）。実機運転は未検証。
+根拠: [検証記録一覧](../verification/index.md)、[公開API](../design/public-api.md)。#127の全体ホスト検証はCTest 96/96、通常/UBSan合格。#126のrouterなしROS結合7本は全合格。F446のARM Debug/Release/BenchDebug合格は[単軸試運転の検証](../verification/f446-bench-operation.md)に記録した当時の結果。実機運転は未検証。
 
 ## P0の開発方針（ユーザー承認 2026-11-27）
 
@@ -52,9 +53,24 @@ CAN2通信、DualSense論理操作、表示・安全監視の既存ホスト検�
 
 実機データ依存の六節リンク・機構干渉・LQRゲイン・原点・符号・トルク/電流上限、電源回路の保護条件、実機検証は保留する。資料と実機が揃った後に回路・CAD・原点・符号・低出力単軸試験・通信負荷・安全停止・倒立の順で進める。ホスト段階の合格だけで実機を許可しない。**P0完了条件はARM・姿勢保持・前後走行・旋回・DISARM/FAULTを実機で再現し、電流・トルク・周期・ログを残すこと。**
 
-### F446からF303への移行（2026-11-27）
+### 実装済みの基板別進捗
 
-#97起動処理、#98立ち上げ文書、#99数学LQR、#100補償IFを統合。IMUと電源状態の期限切れ独立SILをレビュー版で追加し、CTest 81/81。実機・CAD・計測依存の残件はチェック欄を維持したまま保留する。F303全10設計と電源論理コアを#103で統合し、PowerMonitorの換算・状態別保護を#104で統合し、既存電源Codec共用のPowerCan・F446対向試験を#105で統合し、BoardIO論理出力とLEDを#106で統合し、CubeF3 ARMリンク試験を#107で統合し、applicationの論理統合を#108で統合し、F303/F446電源連携SILを#109で統合。CubeMX自動生成はユーザー指示で保留。Pi全7設計を承認（[仕様](../specs/boards/pi.md)）、初期CAN受信境界を#111で統合。時刻付き状態・要求照合を#112で統合。ROS型定義を#113で統合（[設計](../design/pi-ros-interfaces.md)）。[Jazzy環境構築](../development/pi-ros-setup.md)を#114で統合・導入済み。[ROS受信ノード](../design/pi-ros-receive.md)を#115で統合。[操作受付・試験用送信候補](../design/pi-ros-operation.md)を#116で統合。隔離SocketCAN/vcan本試験は[PR #117](https://github.com/kou-pen/balancing/pull/117)で統合（全4試験群・2回合格）。[手動mux](../design/pi-manual-mux.md)を#118で統合。[Web状態表示](../design/pi-web-monitor.md)を#119で統合。[rosbag2記録管理](../design/pi-web-recording.md)を#120で統合。[試験用Web操作](../design/pi-web-operation.md)を#121で統合。[監視・記録用Launch](../development/pi-monitor-launch.md)を#122で統合。[Web非駆動入力試験](../design/pi-web-input-test.md)を#123で統合。[外部監視HTTP境界](../development/pi-remote-monitor.md)を#124で統合。DDS置換のZenoh peer直接通信を#125で統合し、routerなしのホストROS結合7試験に合格（#126統合済み）。監視LaunchにSocketCAN receiverを追加（レビュー版、受信成功側の実結合未検証）。残りはブラウザ検証・外部PC実接続・実速度入力・全体起動。実送信境界は別工程。実機の電源制御・閾値は別承認。
+| 対象 | 進捗・参照先 |
+|---|---|
+| F446 | #97起動処理、#98立ち上げ文書、#99数学LQR、#100補償IF。IMUと電源状態の期限切れ独立SILの記録は[検証記録](../verification/index.md)を参照 |
+| F303 | #103〜#109で論理コアから独立周期SILまで統合。[F303仕様](../specs/boards/f303_power.md)・[検証記録](../verification/index.md)。CubeMX自動生成はユーザー指示で保留 |
+| Pi | #111〜#127でCAN受信境界、ROS型・ノード・操作候補、Web監視/記録/試験操作、部分Launch、LANアクセス、routerなしpeerを統合。[Pi仕様](../specs/boards/pi.md)・[検証記録](../verification/index.md) |
+
+実機の電源制御・閾値は別承認。作業順序と受入条件は上記のまま。
+
+### Piの残作業
+
+| 作業 | 状態 |
+|---|---|
+| SocketCAN受信付き監視Launch | [#127](https://github.com/kou-pen/balancing/pull/127) 統合済み、受信成功側未検証 |
+| peer方式vcan・外部PCブラウザ | 未検証（以前のrouter方式vcanとHTTP試験は合格） |
+| 実CAN送信・速度入力の接続 | 未完了 |
+| 実機用全体起動・3機器間結合 | 未完了 |
 
 ## 次の段階と前提
 

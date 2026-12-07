@@ -1,6 +1,6 @@
 # Raspberry Pi — CAN受信専用ROS 2ノード
 
-対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。実装は [CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)。既存CAN CodecとPeerStateを共用し、独立した状態・観測をROS 2へ配信する。受信部分は#115統合済み。[操作受付・試験用送信候補](pi-ros-operation.md)は明示試験モード限定。実CAN送信は未実装。
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。実装は [CanReceiveNode.cpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)。既存CAN CodecとPeerStateを共用し、独立した状態・観測をROS 2へ配信する。受信部分は#115統合済み。[操作受付・試験用送信候補](pi-ros-operation.md)は明示試験モード限定。実CAN送信は未実装。
 
 ## 処理
 

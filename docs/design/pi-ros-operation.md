@@ -1,9 +1,9 @@
 # Raspberry Pi — 明示操作の受付と試験用送信候補
 
 対象：BOARD-PI-001、BEHAV-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。
-[OperationGate.hpp](../../raspberry_pi/src/balancing_can/include/balancing/pi/OperationGate.hpp) /
-[OperationGate.cpp](../../raspberry_pi/src/balancing_can/src/OperationGate.cpp) はROS非依存の事前検査・既存Codecによる候補生成。
-[CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp) は同じPeerStateを所有し、試験モードでサービス・候補・応答終端を接続する。
+[OperationGate.hpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_can/include/balancing/pi/OperationGate.hpp) /
+[OperationGate.cpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_can/src/OperationGate.cpp) はROS非依存の事前検査・既存Codecによる候補生成。
+[CanReceiveNode.cpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp) は同じPeerStateを所有し、試験モードでサービス・候補・応答終端を接続する。
 
 ## 実装の範囲
 

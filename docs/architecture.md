@@ -1,6 +1,6 @@
 # ソフトウェア構成
 
-**基準：#94までのmasterと単軸試運転操作接続のレビュー版。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+**基準：2026-12-07、master b317479（#127まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
 
 ## 1. ロボット全体
 
@@ -14,7 +14,44 @@ flowchart LR
     F446 <-->|CAN2| WHEEL["C620 車輪2軸"]
 </pre>
 
-図は機器の接続関係。F446に通信処理があっても実機での通信・駆動が確認済みという意味ではありません。F303は電源論理コアを#103で統合済み。ADC換算・ソフトウェア保護判定のPowerMonitorを#104で統合。PowerCanとF446受信サービスの論理対向を#105で統合。BoardIO論理出力とLED表示を#106で統合。CubeF3のARMリンク試験を#107で統合（試験ELFのみ）。applicationの周期統合を#108で統合。F303/F446の電源連携・運転状態の独立周期SILを#109で統合。Pi側は[PI-01〜07設計](specs/boards/pi.md)を承認し、初期CAN受信境界を#111で統合。状態鮮度・要求照合を#112で統合（[検証記録](verification/pi-peer-state-host.md)）。[ROS 2インターフェース](design/pi-ros-interfaces.md)の型定義を#113で統合。[Jazzy環境構築手順](development/pi-ros-setup.md)を#114で統合・VM導入済み。[ROS受信ノード](design/pi-ros-receive.md)を#115で統合。[操作受付・試験用送信候補](design/pi-ros-operation.md)を#116で統合し、人工フレームによるZenoh通信を検証。[手動mux・入力鮮度検査](design/pi-manual-mux.md)を#118で統合。[Web状態モニター](design/pi-web-monitor.md)を#119で統合。[rosbag2記録管理](design/pi-web-recording.md)を#120で統合。[試験用Web操作](design/pi-web-operation.md)を#121で統合。[監視・記録用Launch](development/pi-monitor-launch.md)を#122で統合。[Web非駆動入力試験](design/pi-web-input-test.md)を#123で統合。[外部監視のHTTP境界](development/pi-remote-monitor.md)を#124で統合。ユーザー指示によりDDSを直接置換するrouterなしZenoh peer方式に変更（#125統合済み）。ホストROS結合7試験をpeerで再検証（#126統合済み）。監視Launchに指定時のみSocketCAN receiverを追加（レビュー版）。[隔離vcan本試験](development/pi-vcan-test.md)は#117で統合（全4試験群・2回合格）。実CAN送信・ADC・GPIO・実機起動は未検証です。
+図は機器の接続関係であり、実機全体の動作確認結果ではありません。各機器の実装範囲は次のとおりです。
+
+| 機器・フォルダ | 責務 | 実装状況・入口 |
+|---|---|---|
+| firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
+| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア統合済み。実GPIO/ADC/HALは未接続 |
+| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #127まで統合。操作・速度入力は試験段階 |
+
+## F303 — 電源基板の論理構成
+
+<pre class="mermaid">
+flowchart LR
+    IN["ADC生値・入力・CAN要求"] --> APP["application / 周期管理"]
+    APP --> MON["PowerMonitor / 換算・保護"]
+    MON --> CAN["PowerCan / 要求集約・報告候補"]
+    CAN <-->|"状態評価"| PC["PowerController / 電源状態"]
+    CAN --> IO["BoardIO / 論理出力"]
+    IO -. 実GPIO未接続 .-> OUT["電源回路"]
+</pre>
+
+各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成は保留。
+
+## Raspberry Pi — ROS 2の構成
+
+<pre class="mermaid">
+flowchart LR
+    V["既存CAN / 指定時のみ"] --> R["ros2_socketcan receiver"]
+    R -->|"from_can_bus"| C["balancing_can / C++"]
+    C -->|"状態・観測"| W["balancing_web / Python"]
+    W -->|"明示記録"| B["rosbag2 / MCAP"]
+    W -->|"LAN HTTP"| U["操作PCブラウザ"]
+    W -. 試験用サービス .-> C
+    M["twist_mux → ManualCommandGuard"] -. CAN未接続 .-> C
+</pre>
+
+ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加済み。受信成功側の実バス結合は未検証。既存のvcan試験はrouter方式で合格、peer方式でホストROS結合7本合格。送信・実速度入力は未接続。
+
+[Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
 
 ## 2. F446内部の構成
 

@@ -17,9 +17,9 @@ flowchart LR
 
 | ファイル | 責務 |
 |---|---|
-| [recorder.py](../../raspberry_pi/src/balancing_web/balancing_web/recorder.py) | 動的一覧、記録受付、子プロセス監視、容量不足・終了処理 |
-| [monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py) | ROS graph取得、HTTP API、終了時の記録停止 |
-| [index.html](../../raspberry_pi/src/balancing_web/balancing_web/templates/index.html) / [monitor.js](../../raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | トピック選択、開始・停止、保存先・記録状態表示 |
+| [recorder.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/recorder.py) | 動的一覧、記録受付、子プロセス監視、容量不足・終了処理 |
+| [monitor.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/monitor.py) | ROS graph取得、HTTP API、終了時の記録停止 |
+| [index.html](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/templates/index.html) / [monitor.js](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | トピック選択、開始・停止、保存先・記録状態表示 |
 
 ROS graphから発行元のある、単一型・非hiddenのトピックを一覧化する。選択記録は開始時に選択したトピックだけ、全記録はrosbag2の --all-topics（同一ROS domainの公開トピック、後から発見したものも対象）を使用する。サービスイベント・hiddenトピックを明示的に全記録する機能は対象外。一覧の更新が2秒以上途絶した場合は開始不可。ROS executorは記録側のロック待ちをせず、競合時にはその周期の一覧更新を飛ばす。
 
