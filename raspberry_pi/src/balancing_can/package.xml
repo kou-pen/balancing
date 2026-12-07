@@ -9,6 +9,7 @@
   <depend>rclcpp</depend>
   <depend>rcl_interfaces</depend>
   <depend>can_msgs</depend>
+  <depend>geometry_msgs</depend>
   <depend>balancing_interfaces</depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

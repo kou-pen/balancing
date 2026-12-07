@@ -1,4 +1,7 @@
 #include "balancing/pi/OperationGate.hpp"
+#include "balancing/pi/MotionCandidate.hpp"
+#include <geometry_msgs/msg/twist_stamped.hpp>
+#include <cmath>
 
 #include <balancing_interfaces/msg/power_status.hpp>
 #include <balancing_interfaces/msg/robot_status.hpp>
@@ -84,6 +87,23 @@ public:
                     operate(*req, *res);
                 });
         }
+        // 速度候補は通常監視から分離し、明示した人工試験だけで購読・発行する。
+        if (declare_parameter<bool>("enable_motion_test", false, testMode)) {
+            if (get_parameter("use_sim_time").as_bool())
+                throw std::invalid_argument("motion test requires system time");
+            const auto age = readAge("motion_max_age_ms", 100);
+            rcl_interfaces::msg::ParameterDescriptor limits;
+            limits.read_only = true;
+            limits.description = "Artificial test bounds only; zero disables candidates.";
+            const auto speed = declare_parameter<double>("motion_test_max_speed_mps", 0.0, limits);
+            const auto yaw = declare_parameter<double>("motion_test_max_yaw_rad_s", 0.0, limits);
+            motion_.emplace(MotionCandidateConfig{age, speed, yaw}, start.steadyUs);
+            motionMaxAgeUs_ = age;
+            motionOut_ = create_publisher<can_msgs::msg::Frame>("motion_frame_candidate", stateQos);
+            motionIn_ = create_subscription<geometry_msgs::msg::TwistStamped>(
+                "cmd_vel", stateQos,
+                [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr value) { motionInput(*value); });
+        }
         // 受信バーストで異なるIDをすべてdepth=1に押し込めない。古いデータは時刻で拒否する。
         rx_ = create_subscription<can_msgs::msg::Frame>(
             "from_can_bus", rclcpp::QoS(64).best_effort().durability_volatile(),
@@ -91,6 +111,7 @@ public:
         timer_ = create_wall_timer(milliseconds(50), [this] {
             const auto clock = checkedClock();
             expireOperation(clock);
+            updateMotionBoundary(clock);
             publishStatus(clock.steadyUs);
         });
     }
@@ -160,6 +181,7 @@ private:
         // エラー・他基板ESTOP・壁時計の不連続で、キャッシュと境界以前のキューを失効。
         // 生値は残るがfresh=false。新たな報告なしで復帰させない。
         peer_.invalidate(clock.steadyUs);
+        if (motion_) motion_->invalidate(clock.steadyUs);
         finishOperation(msg::OperationResult::CANCELLED);
         wallBoundaryNs_ = clock.wallNs;
         lastStampNs_.fill(0);
@@ -217,8 +239,11 @@ private:
         }
         if (std::holds_alternative<protocol::PowerStatusPayload>(*decoded) ||
             std::holds_alternative<protocol::RobotStatusPayload>(*decoded)) {
+            // タイマー間の短い期限切れも、新しい状態で上書きする前に検出する。
+            updateMotionBoundary(clock);
             if (peer_.acceptStatus(*decoded, receivedUs, clock.steadyUs)) {
                 lastStampNs_[index] = stampNs;
+                updateMotionBoundary(clock);
                 publishStatus(clock.steadyUs);
             }
             return;
@@ -280,6 +305,7 @@ private:
             return;
         }
         if (stop) invalidate(clock);
+        if (motion_) motion_->invalidate(clock.steadyUs);
         can_msgs::msg::Frame candidate;
         candidate.header.stamp = now();
         candidate.id = frame->id;
@@ -318,6 +344,54 @@ private:
             invalidate(submitted);
         }
         publishStatus(submitted.steadyUs);
+    }
+
+    // 状態/操作元・鮮度の切替を境界として記録し、切替前に作られた指令を捨てる。
+    // 周期状態報告の連番だけが変化しても、正常な新規入力は妨げない。
+    void updateMotionBoundary(const ClockPair& clock) {
+        if (!motion_) return;
+        const auto s = peer_.snapshot(clock.steadyUs);
+        const bool ready = s.powerFresh && s.robotFresh && s.power && s.robot &&
+            !s.powerPending && !s.robotPending &&
+            s.power->value.state == protocol::WirePowerState::On &&
+            s.power->value.faultBits == 0 && s.robot->value.faultBits == 0 &&
+            s.robot->value.source == protocol::WireInputSource::CanRemote &&
+            s.robot->value.state != protocol::WireRobotState::Fault &&
+            motionOut_->get_subscription_count() != 0;
+        const auto state = ready ? std::optional<protocol::WireRobotState>{s.robot->value.state}
+                                 : std::nullopt;
+        if (!state || state != motionState_) motion_->invalidate(clock.steadyUs);
+        motionState_ = state;
+    }
+
+    void motionInput(const geometry_msgs::msg::TwistStamped& value) {
+        const auto clock = checkedClock();
+        expireOperation(clock);
+        updateMotionBoundary(clock);
+        const auto& stamp = value.header.stamp;
+        if (!motionState_ || stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
+        const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec;
+        if (stampNs <= wallBoundaryNs_ || stampNs <= lastMotionStampNs_ || stampNs > clock.wallNs) return;
+        // 換算時の丸め・時計採取誤差で同じROS stampを再受理しない。
+        lastMotionStampNs_ = stampNs;
+        // 元の生成時刻から経過usを切り上げる。コールバック到着で鮮度を更新しない。
+        const auto age = static_cast<std::uint64_t>(clock.wallNs - stampNs + 999) / 1000;
+        if (age >= motionMaxAgeUs_ || age > clock.steadyUs) return;
+        const auto& linear = value.twist.linear;
+        const auto& angular = value.twist.angular;
+        if (value.header.frame_id != "base_link" || linear.y != 0 || linear.z != 0 ||
+            angular.x != 0 || angular.y != 0) return;
+        const auto frame = motion_->accept({clock.steadyUs - age, linear.x, angular.z},
+                                           peer_.snapshot(clock.steadyUs), clock.steadyUs);
+        if (!frame) return;
+        // 候補のstampは入力生成時刻のまま。実CAN送信・周期再送は行わない。
+        can_msgs::msg::Frame candidate;
+        candidate.header.stamp = stamp;
+        candidate.id = frame->id;
+        candidate.is_extended = frame->extended;
+        candidate.dlc = frame->dlc;
+        candidate.data = frame->data;
+        motionOut_->publish(candidate);
     }
 
     void publishStatus(std::uint64_t nowUs) {
@@ -397,6 +471,12 @@ private:
         }, incoming);
     }
 
+    std::optional<MotionCandidate> motion_;
+    std::optional<protocol::WireRobotState> motionState_;
+    std::uint64_t motionMaxAgeUs_{};
+    std::int64_t lastMotionStampNs_{};
+    rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr motionOut_;
+    rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr motionIn_;
     PeerState peer_;
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
