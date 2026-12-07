@@ -103,6 +103,7 @@
 | [github-governance.md](../development/github-governance.md) | Issue、PR、タグ、レビュー、マージの運用規約 |
 | [github-setup.md](../development/github-setup.md) | GitHubの初期設定と設定確認 |
 | [pi-ros-setup.md](../development/pi-ros-setup.md) | Ubuntu/Jazzy環境構築スクリプトの実行 |
+| [pi-monitor-launch.md](../development/pi-monitor-launch.md) | 監視・記録ノードの部分起動 |
 | [pi-vcan-test.md](../development/pi-vcan-test.md) | 隔離vcan結合試験の実行 |
 */
 
@@ -237,6 +238,7 @@
 | [pi-web-monitor-host.md](../verification/pi-web-monitor-host.md) | Web状態キャッシュ・ROS購読・HTTP検証 |
 | [pi-web-recording-host.md](../verification/pi-web-recording-host.md) | 記録管理・MCAP読戻し検証 |
 | [pi-web-operation-host.md](../verification/pi-web-operation-host.md) | Web操作受付・人工CAN応答照合 |
+| [pi-monitor-launch-host.md](../verification/pi-monitor-launch-host.md) | 監視Launch・記録確定検証 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -954,6 +956,8 @@ manual_twist_mux.yaml — 初期手動入力だけを登録する設定。
 @ref folder_pi_bringup "balancing_bringup/" / launch/
 
 manual_command.launch.py — muxとguardの部分起動。CANは起動しない。
+
+monitor.launch.py — 受信専用CANノードとWeb監視・記録の部分起動。[手順](../development/pi-monitor-launch.md)。
 */
 
 /** @page folder_pi_web balancing_web/

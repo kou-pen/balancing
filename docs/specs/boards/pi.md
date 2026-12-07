@@ -2,7 +2,7 @@
 
 **仕様ID:** BOARD-PI-001  
 **更新日:** 2026-11-27  
-**状態:** PI-01〜07設計承認済み。初期CAN受信境界を#111で統合。状態鮮度・要求照合を#112で統合。ROS型の初期定義を#113で統合。環境構築を#114で統合・amd64 VMで導入済み。ROS受信専用ノードを#115で統合。試験モード限定の操作受付・CAN候補・終端照合を#116で統合。[隔離vcan本試験](../../development/pi-vcan-test.md)は#117で統合（全4試験群・2回合格）。手動mux・入力鮮度検査を#118で統合。Web状態表示を#119で統合。rosbag2記録管理を#120で統合。Web明示操作（人工フレーム試験限定）をレビュー版で追加。実CAN送信・実機・Web速度入力は未実装。
+**状態:** PI-01〜07設計承認済み。初期CAN受信境界を#111で統合。状態鮮度・要求照合を#112で統合。ROS型の初期定義を#113で統合。環境構築を#114で統合・amd64 VMで導入済み。ROS受信専用ノードを#115で統合。試験モード限定の操作受付・CAN候補・終端照合を#116で統合。[隔離vcan本試験](../../development/pi-vcan-test.md)は#117で統合（全4試験群・2回合格）。手動mux・入力鮮度検査を#118で統合。Web状態表示を#119で統合。rosbag2記録管理を#120で統合。Web明示操作（人工フレーム試験限定）を#121で統合。監視・記録用Launchをレビュー版で追加。実CAN送信・実機・Web速度入力は未実装。
 
 根拠：[Issue #110](https://github.com/kou-pen/balancing/issues/110)。ワイヤ契約は[操作CAN](../protocols/remote_can2.md)・[電源CAN](../protocols/power_can2.md)、運転保護は[動作仕様](../behavior/robot_operation.md)を変更しない。
 
@@ -41,8 +41,8 @@ ROSノード間はZenohを使用する。安全機構はSTM32側で独立し、P
 |---|---|---|
 | balancing_interfaces | 状態・操作要求/結果のROSインターフェース | 初期型定義（#113統合済み） |
 | balancing_can | CAN v1変換、鮮度・操作応答照合、指令送信 | 受信境界・状態鮮度・要求照合を統合済み、ROS受信ノード（#115統合済み）、操作受付・候補（試験モード、#116統合済み） |
-| balancing_web | ブラウザUI、ROS接続、記録管理 | [状態表示](../../design/pi-web-monitor.md)（#119統合済み）、[記録管理](../../design/pi-web-recording.md)（#120統合済み）、[試験用Web操作](../../design/pi-web-operation.md)（レビュー版） |
-| balancing_bringup | Launch、Zenoh、twist_mux、SocketCAN接続設定 | 手動mux・入力境界（#118統合済み）、全体起動未実装 |
+| balancing_web | ブラウザUI、ROS接続、記録管理 | [状態表示](../../design/pi-web-monitor.md)（#119統合済み）、[記録管理](../../design/pi-web-recording.md)（#120統合済み）、[試験用Web操作](../../design/pi-web-operation.md)（#121統合済み） |
+| balancing_bringup | Launch、Zenoh、twist_mux、SocketCAN接続設定 | 手動mux・入力境界（#118統合済み）、[監視・記録用Launch](../../development/pi-monitor-launch.md)（レビュー版）、実機全体起動未実装 |
 
 初期トピック・サービス名と型は[ROSインターフェース設計](../../design/pi-ros-interfaces.md)を参照。[受信ノード](../../design/pi-ros-receive.md)の監視用QoS・期限は初期案。[操作受付の試験用候補](../../design/pi-ros-operation.md)を#116で統合。[手動速度指令](../../design/pi-manual-mux.md)はTwistStampedを選択し入力時刻を検査（#118統合済み）。実送信側QoSは後工程。ROSの通信時刻とローカル単調時計を混同しない。CAN v1には指令生成時刻がなく、滞留・再送・切断後旧指令を避けること。運動20 ms/期限100 msは既存試験候補で実機値ではない。
 
@@ -52,6 +52,6 @@ rosbag2の記録プロセスは操作経路から分離し、ROS graphのトピ�
 
 [Pi・ROS 2環境構築手順](../../development/pi-ros-setup.md)。
 
-Ubuntu 24.04 LTS / ROS 2 Jazzy / arm64を基準候補とする（ユーザー未指定のため実機OS確定ではない）。[Zenoh Jazzyブランチ](https://github.com/ros2/rmw_zenoh/tree/jazzy)、[ros2_socketcan Jazzyリリース](https://github.com/autowarefoundation/ros2_socketcan-release)、[twist_mux](https://index.ros.org/p/twist_mux/)を参照。Pi内のZenoh routerを基本候補とし、RMW_IMPLEMENTATION=rmw_zenoh_cpp、rmw_zenohdで起動する。OS・ROSの実導入、依存バージョン固定、vcan、QoS、送信滞留、ブラウザセッション、アクセス制御、記録処理の実測は未検証。PiのCANアダプタ・ビットレートは実機確認後に設定。初期は実機操作を有効化しない。
+Ubuntu 24.04 LTS / ROS 2 Jazzy / arm64を基準候補とする（ユーザー未指定のため実機OS確定ではない）。[Zenoh Jazzyブランチ](https://github.com/ros2/rmw_zenoh/tree/jazzy)、[ros2_socketcan Jazzyリリース](https://github.com/autowarefoundation/ros2_socketcan-release)、[twist_mux](https://index.ros.org/p/twist_mux/)を参照。Pi内のZenoh routerを基本候補とし、RMW_IMPLEMENTATION=rmw_zenoh_cpp、rmw_zenohdで起動する。amd64 VMへのROS 2導入と隔離vcan本試験は検証済み。arm64実機導入、依存バージョン固定、実機通信でのQoS・送信滞留、ブラウザセッション、外部アクセス制御、実機記録負荷は未検証。PiのCANアダプタ・ビットレートは実機確認後に設定。初期は実機操作を有効化しない。
 
 受入条件：既存Codec共用の受信・送信候補のホスト試験、C++の状態鮮度・要求照合試験、ROS 2/Zenoh/vcanでF446/F303との結合、Web UIの明示操作・切断・rosbag記録、物理実機の通信・停止確認を区別して記録する。関連TODO：T-PROTO-05/06/11。
