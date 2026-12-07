@@ -1,0 +1,47 @@
+# Pi Web明示操作（人工フレーム試験用）
+
+対象：BOARD-PI-001（PI-02、PI-05）、Issue #110。Web状態モニター・記録管理（#119、#120統合済み）へ、既存の試験用操作サービスのクライアントを追加する。実機送信・速度指令・運転保護条件は変更しない。
+
+## 構成
+
+<pre class="mermaid">
+flowchart LR
+    U["Web操作パネル"] -->|"明示POST"| H["Flask / 受付"]
+    H --> Q["OperationTest / 期限付きキュー"]
+    Q -->|"ROSサービス"| C["C++ 操作受付・PeerState"]
+    C --> F["人工CAN候補"]
+    C -->|"サービス応答・終端結果"| Q
+    Q -->|"HTTP GET / 操作履歴"| U
+    C -->|"独立した状態報告"| S["既存状態表示"]
+</pre>
+
+| ファイル | 責務 |
+|---|---|
+| [operation_test.py](../../raspberry_pi/src/balancing_web/balancing_web/operation_test.py) | HTTP受付、ROS非同期サービス、要求番号と終端の照合 |
+| [monitor.py](../../raspberry_pi/src/balancing_web/balancing_web/monitor.py) | 明示試験フラグ、HTTP境界、ROS executorへの接続 |
+| [index.html](../../raspberry_pi/src/balancing_web/balancing_web/templates/index.html)・[monitor.js](../../raspberry_pi/src/balancing_web/balancing_web/static/monitor.js) | 試験操作と受付・照合結果の表示 |
+
+通常起動では操作クライアントを生成せず、操作POSTを拒否する。Web側 --enable-operation-test とC++側 enable_operation_test=true を明示した人工フレーム試験に限定する。試験用の専用ROS domain/router/名前空間で使用し、候補を物理CAN送信にremapしない。Web側からCANフレーム・速度指令は生成しない。
+
+## HTTPと操作結果
+
+GET /api/operation は enabled、ready、operations、token を返す。POST /api/operation/submit は operation と source の整数のみを受け付ける。操作番号は既存Operate.srvの7種（POWER ON/OFF、ARM、DISARM、CLEAR FAULT、SELECT SOURCE、ESTOP）。SELECT SOURCEだけUSB/CAN選択値を受け付ける。既存のHost/Origin/token検査を適用し、外部公開しない。202はWebローカル受付であり、送信や成立の保証ではない。
+
+| phase | 意味 |
+|---|---|
+| queued / calling | Web受付済み / ROSサービス応答待ち |
+| submitted | C++のSUBMITTEDと要求番号を取得 |
+| completed | 操作番号・要求番号・時刻が一致した終端通知 |
+| rejected / untracked | C++側拒否 / 照合不能な引渡し |
+| cancelled_local | サービス呼出し前に期限切れ・停止要求等で取消し |
+| unknown | 応答または終端の未確認、例外、番号再利用等 |
+
+MATCHED時だけwire_resultが有効。ACCEPTEDも実際のON/BALANCINGを保証しない。実際の状態は既存の状態トピックだけから表示する。
+
+HTTPスレッドはローカル受付のみ、ROS executorの20msタイマーがサービスを一度呼び出す。受付から250ms以上経過した未送信要求を廃棄。サービス応答と終端待ちは各2秒を上限とし、不明扱いにして自動再送しない。終端がサービス応答より先に来た場合も短期キャッシュで照合する。同一操作番号・要求番号の再利用を検出したら不明扱いとするが、再起動をまたぐ完全な識別は未解決。履歴32件、同時未解決サービス呼出し・キュー8件を上限とする。
+
+非停止操作は他の進行中操作がある間は受付を拒否する。停止要求は未送信キューを取り消す。送信済み要求の取消しと状態依存の許否はC++側に委ねる。試験パネルはサービス未確認・HTTP処理中は操作不可、非停止操作には確認ダイアログを表示する。個別の状態依存ボタン制御、操作権限・セッション、手動速度入力、物理非常停止との連携は後工程。ブラウザのESTOPボタンは物理非常停止ではなく、HTTP途絶中の停止を保証しない。
+
+## 検証
+
+[検証記録](../verification/pi-web-operation-host.md)。人工フレームのみを使用し、物理CAN、vcan、実機は起動しない。#117のvcan本試験はユーザー指示で保留。

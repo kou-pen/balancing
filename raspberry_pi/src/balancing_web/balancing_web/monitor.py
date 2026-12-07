@@ -1,4 +1,4 @@
-"""ROS購読・HTTP・記録受付。機体操作は別工程。"""
+"""ROS購読・HTTP・記録受付。操作は人工フレーム試験限定。"""
 import argparse
 import threading
 import secrets
@@ -13,6 +13,7 @@ from werkzeug.serving import make_server
 
 from .state import MonitorState
 from .recorder import Recorder
+from .operation_test import OperationTest
 
 
 class MonitorNode(Node):
@@ -44,8 +45,8 @@ class MonitorNode(Node):
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder):
-    """状態取得と記録受付。機体へのROS書込み経路はない。"""
+def create_app(state, recorder, operation=None):
+    """状態取得・記録受付・明示試験モードの操作受付。"""
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
     token = secrets.token_urlsafe(32)
@@ -55,7 +56,7 @@ def create_app(state, recorder):
         # loopback固定に加えてHostを検査しDNS rebindingを避ける。
         if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
             abort(403)
-        if request.method == "POST" and request.path.startswith("/api/recording/"):
+        if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/")):
             origin = request.headers.get("Origin")
             if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
                     request.headers.get("X-Recording-Token", ""), token):
@@ -101,11 +102,30 @@ def create_app(state, recorder):
             return jsonify(error=str(exc)), 409
         return jsonify(accepted=True), 202
 
+    @app.get("/api/operation")
+    def operation_status():
+        return jsonify(**(operation.snapshot() if operation is not None else
+                          {"enabled": False, "ready": False, "operations": []}), token=token)
+
+    @app.post("/api/operation/submit")
+    def operation_submit():
+        if operation is None:
+            return jsonify(error="test operation disabled"), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"operation", "source"}:
+            return jsonify(error="invalid request"), 400
+        try:
+            key = operation.submit(body["operation"], body["source"])
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(id=key, accepted=True), 202
+
     return app
 
 
 def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording (loopback only)")
+    parser.add_argument("--enable-operation-test", action="store_true")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
@@ -123,8 +143,9 @@ def main():
         state = MonitorState()
         recorder = Recorder(args.bag_dir)
         node = MonitorNode(state, recorder)
+        operation = OperationTest(node) if args.enable_operation_test else None
         # 未認証の初期監視UIをLANへ公開しない。外部公開はアクセス制御を決めてから。
-        server = make_server("127.0.0.1", args.port, create_app(state, recorder), threaded=True)
+        server = make_server("127.0.0.1", args.port, create_app(state, recorder, operation), threaded=True)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         node.get_logger().info(f"Monitor and recording: http://127.0.0.1:{args.port}")

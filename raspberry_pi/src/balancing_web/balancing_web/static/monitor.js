@@ -196,3 +196,61 @@ async function bagAction(action) {
 bagStart.addEventListener("click",()=>bagAction("start"));
 bagStop.addEventListener("click",()=>bagAction("stop"));
 bagPoll();
+
+// 明示試験モードだけで操作を表示。状態の最終判定は既存C++サービスに任せる。
+const opPanel = document.getElementById("operation-test");
+const opButtons = [...document.querySelectorAll("#op-buttons button")];
+const opStatus = document.getElementById("op-status");
+const opResults = document.getElementById("op-results");
+const opError = document.getElementById("op-error");
+const stopOps = [2,4,7];
+let opToken = null, opReady = false, opPending = false, opBusy = false, opEpoch = 0;
+function opUpdateButtons() {
+  for (const button of opButtons) {
+    const stop = stopOps.includes(Number(button.dataset.op));
+    button.disabled = !opReady || opBusy || (!stop && opPending);
+  }
+}
+async function opPoll() {
+  if (!opBusy) {
+    const epoch = opEpoch;
+    try {
+      const data = await bagFetch("/api/operation");
+      if (epoch === opEpoch && !opBusy) {
+        opPanel.hidden = !data.enabled;
+        opToken = data.token;
+        opReady = data.enabled && data.ready;
+        opPending = data.operations.some(r=>["queued","calling","submitted"].includes(r.phase));
+        opStatus.textContent = opReady ? "試験サービス接続中" : "試験サービス未確認";
+        opResults.replaceChildren();
+        for (const r of [...data.operations].reverse()) {
+          const names = ["","POWER ON","POWER OFF","ARM","DISARM","CLEAR FAULT","SELECT SOURCE","ESTOP"];
+          const phases = {queued:"HTTP受付",calling:"ROS応答待ち",submitted:"候補引渡し済み",completed:"終端通知",rejected:"拒否",untracked:"照合なし",unknown:"結果不明",cancelled_local:"未送信取消し"};
+          const results = {1:"MATCHED",2:"TIMEOUT",3:"CANCELLED",4:"TRANSPORT_ERROR"};
+          element("p", "#" + r.id + " " + names[r.operation] + " / " + phases[r.phase]
+            + (r.request_id === null ? "" : " / CAN番号 " + r.request_id)
+            + (r.completion === null ? "" : " / " + results[r.completion])
+            + (r.wire_result === null ? "" : " / wire_result=" + r.wire_result)
+            + " / " + r.detail, opResults);
+        }
+      }
+    } catch (_) {
+      if (epoch === opEpoch) { opReady=false; opToken=null; opStatus.textContent="試験サービス未確認"; }
+    }
+    opUpdateButtons();
+  }
+  setTimeout(opPoll,250);
+}
+for (const button of opButtons) button.addEventListener("click", async ()=>{
+  if (button.disabled || !opToken) return;
+  const operation = Number(button.dataset.op), source = Number(button.dataset.source ?? 0);
+  if (!stopOps.includes(operation) && !window.confirm(button.textContent + " の試験要求を送信しますか？")) return;
+  ++opEpoch; opBusy=true; opUpdateButtons(); opError.textContent="";
+  try {
+    await bagFetch("/api/operation/submit",{method:"POST",
+      headers:{"Content-Type":"application/json","X-Recording-Token":opToken},
+      body:JSON.stringify({operation,source})});
+  } catch (_) { opError.textContent="受付結果未確認または拒否。自動再送しません。"; }
+  finally { opReady=false; opBusy=false; opUpdateButtons(); }
+});
+opPoll();

@@ -1,6 +1,6 @@
 # Pi Web状態モニター
 
-対象：BOARD-PI-001（PI-01、PI-02、PI-06）、Issue #110。Python/rclpyとFlaskによる初期UI。状態表示は#119統合済み。[rosbag2記録管理](pi-web-recording.md)をレビュー版で追加。実機操作・速度入力はまだ提供しない。
+対象：BOARD-PI-001（PI-01、PI-02、PI-06）、Issue #110。Python/rclpyとFlaskによる初期UI。状態表示は#119統合済み。[rosbag2記録管理](pi-web-recording.md)を#120で統合。[試験用Web操作](pi-web-operation.md)をレビュー版で追加。実機操作・速度入力はまだ提供しない。
 
 ## 構成
 
@@ -37,6 +37,6 @@ ROS環境とoverlayを読み込んだ上で、Zenoh routerが利用可能な環�
 ros2 run balancing_web monitor --port 8080
 ```
 
-同じホストのブラウザで http://127.0.0.1:8080/ を開く。デフォルトポート8080、変更は--port。状態が届かなければ未取得を表示する。ROS・HTTP・実機の接続状況を混同しない。外部端末への公開、認証、機体操作のセッション管理は後工程。記録管理は別ページを参照。CAN送信・操作サービスクライアント・速度指令publisherは実装しない。Flask開発サーバーは初期開発用途であり本番公開用ではない。
+同じホストのブラウザで http://127.0.0.1:8080/ を開く。デフォルトポート8080、変更は--port。状態が届かなければ未取得を表示する。ROS・HTTP・実機の接続状況を混同しない。外部端末への公開、認証、機体操作のセッション管理は後工程。記録管理は別ページを参照。操作サービスクライアントは明示試験モード限定。CAN送信・速度指令publisherは実装しない。Flask開発サーバーは初期開発用途であり本番公開用ではない。
 
 [検証記録](../verification/pi-web-monitor-host.md)。

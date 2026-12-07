@@ -4,6 +4,23 @@
 <header><div><p class="eyebrow">BALANCING / ROS 2</p><h1>機体モニター</h1><p>状態監視・データ記録・実機操作なし</p></div><span id="connection" role="status">接続確認中</span></header>
 <section aria-label="基板状態" class="boards" id="boards"></section>
 <h2>機体の観測値</h2><section aria-label="観測値" class="measurements" id="measurements"></section>
+<section class="panel" id="operation-test" hidden>
+<h2>操作試験（実機未接続）</h2>
+<p id="op-status" role="status">サービス未確認</p>
+<p>操作受付・基板応答と運転状態は別です。物理非常停止ではありません。</p>
+<div id="op-buttons">
+<button data-op="1" disabled>POWER ON</button>
+<button data-op="2" disabled>POWER OFF</button>
+<button data-op="3" disabled>ARM</button>
+<button data-op="4" disabled>DISARM</button>
+<button data-op="5" disabled>CLEAR FAULT</button>
+<button data-op="6" data-source="0" disabled>USB選択</button>
+<button data-op="6" data-source="1" disabled>CAN選択</button>
+<button data-op="7" disabled>ESTOP（試験）</button>
+</div>
+<p id="op-error" role="alert"></p>
+<div id="op-results"></div>
+</section>
 <h2>rosbag2 記録</h2>
 <section class="panel" id="recording">
 <p id="bag-status" role="status">記録状態未確認</p>
