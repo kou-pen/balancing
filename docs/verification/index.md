@@ -34,6 +34,7 @@
 - [Pi Web rosbag2記録](pi-web-recording-host.md)（選択/全公開トピック・実MCAP読戻し）
 - [Pi Web明示操作](pi-web-operation-host.md)（人工フレームによるHTTP・ROSサービス結合）
 - [Pi 監視・記録Launch](pi-monitor-launch-host.md)（実Launch・HTTP・終了時MCAP確定）
+- [Pi Web非駆動入力](pi-web-input-test-host.md)（試験セッション・HTTP・期限）
 
 ## 機能別の記録
 

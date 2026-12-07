@@ -221,3 +221,5 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 [recorder.py](../../raspberry_pi/src/balancing_web/balancing_web/recorder.py)：ROS graph一覧と記録子プロセスの管理。[記録設計](pi-web-recording.md)。機体操作とは独立。
 
 [operation_test.py](../../raspberry_pi/src/balancing_web/balancing_web/operation_test.py)：人工フレーム試験専用のROS操作クライアント。[操作設計](pi-web-operation.md)。
+
+[manual_input_test.py](../../raspberry_pi/src/balancing_web/balancing_web/manual_input_test.py)：非駆動入力セッション・期限検査。[設計](pi-web-input-test.md)。ROS送信なし。
