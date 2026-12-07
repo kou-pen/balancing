@@ -10,6 +10,9 @@
   <depend>rcl_interfaces</depend>
   <depend>geometry_msgs</depend>
   <exec_depend>twist_mux</exec_depend>
+  <exec_depend>balancing_can</exec_depend>
+  <exec_depend>balancing_web</exec_depend>
+  <exec_depend>rmw_zenoh_cpp</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
