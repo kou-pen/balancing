@@ -6,5 +6,9 @@
   <maintainer email="maintainer@example.invalid">kou-pen</maintainer>
   <license>License not yet specified</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>can_msgs</depend>
+  <depend>balancing_interfaces</depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>
