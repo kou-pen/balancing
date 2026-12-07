@@ -8,10 +8,10 @@
 |---|---|---|
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
 | F303 | 電源論理コア・ARM試験ELF・F446との電源連携SIL | 実GPIO/ADC/HAL・実電源 |
-| Pi | #126まで統合、peer ROS結合7/7、#117のrouter方式vcan 2回PASS | peer vcan・ブラウザ実動作・実CAN送信・実機結合 |
-| 全体ホスト | #125のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
+| Pi | #127まで統合、peer ROS結合7/7、#117のrouter方式vcan 2回PASS | peer vcan・ブラウザ実動作・実CAN送信・実機結合 |
+| 全体ホスト | #127のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
 
-#127（未統合）は監視LaunchへのSocketCAN受信追加。受信成功側は未検証。
+#127は監視LaunchへのSocketCAN受信追加（統合済み）。受信成功側は未検証。
 
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 

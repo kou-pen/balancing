@@ -2,7 +2,7 @@
 
 /** @mainpage Balancing リポジトリ
 
-2026-12-07 / master 2f305b6（#126まで統合）を基準とした文書整理版。#127は未統合です。
+2026-12-07 / master b317479（#127まで統合）を基準とした文書整理版。
 
 | 基板・実装 | 内容・主要フォルダ |
 |---|---|
@@ -979,7 +979,7 @@ manual_twist_mux.yaml — 初期手動入力だけを登録する設定。
 | @ref pi_manual_launch_source "manual_command.launch.py" | muxとguardの部分起動。CANは起動しない |
 | @ref pi_monitor_launch_source "monitor.launch.py" | 受信変換・Web監視・記録の部分起動 |
 
-[起動手順](../development/pi-monitor-launch.md)。SocketCAN受信追加は#127でレビュー中。
+[起動手順](../development/pi-monitor-launch.md)。SocketCAN受信追加は#127で統合済み。受信成功側は未検証。
 
 @section pi_manual_launch_source manual_command.launch.py
 @verbinclude manual_command.launch.py

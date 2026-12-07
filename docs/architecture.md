@@ -1,6 +1,6 @@
 # ソフトウェア構成
 
-**基準：2026-12-07、master 2f305b6（#126まで統合）。** #127はレビュー中。 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+**基準：2026-12-07、master b317479（#127まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
 
 ## 1. ロボット全体
 
@@ -20,7 +20,7 @@ flowchart LR
 |---|---|---|
 | firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
 | firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア統合済み。実GPIO/ADC/HALは未接続 |
-| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #126まで統合。操作・速度入力は試験段階 |
+| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #127まで統合。操作・速度入力は試験段階 |
 
 ## F303 — 電源基板の論理構成
 
@@ -40,7 +40,8 @@ flowchart LR
 
 <pre class="mermaid">
 flowchart LR
-    F["from_can_bus / 人工入力または別途受信"] --> C["balancing_can / C++"]
+    V["既存CAN / 指定時のみ"] --> R["ros2_socketcan receiver"]
+    R -->|"from_can_bus"| C["balancing_can / C++"]
     C -->|"状態・観測"| W["balancing_web / Python"]
     W -->|"明示記録"| B["rosbag2 / MCAP"]
     W -->|"LAN HTTP"| U["操作PCブラウザ"]
@@ -48,7 +49,7 @@ flowchart LR
     M["twist_mux → ManualCommandGuard"] -. CAN未接続 .-> C
 </pre>
 
-ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127はSocketCAN受信ノードの追加をレビュー中で、成功側の実バス結合は未検証。既存のvcan試験はrouter方式で合格、peer方式でホストROS結合7本合格。送信・実速度入力は未接続。
+ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加済み。受信成功側の実バス結合は未検証。既存のvcan試験はrouter方式で合格、peer方式でホストROS結合7本合格。送信・実速度入力は未接続。
 
 [Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
 
