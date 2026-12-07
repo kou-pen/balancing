@@ -10,7 +10,7 @@
 | P1：可変脚長 | 目標脚長を変えながら安定化 | 現在脚長を初期目標にした制御とゲイン補間を検証 |
 | P2：ジャンプ | 離陸・着地・復帰 | 段階的な実機試験で安定動作を確認 |
 
-## P0の現在地（2026-12-07、#127まで統合）
+## P0の現在地（2026-12-08、#130まで統合）
 
 CAN2通信と通常運転の周期経路をホストで結合済み。USB Host・表示・IWDG・独立試運転の起動経路を実装し、通常停止専用送信もホスト検証した。ARM準備診断、周期送信管理共通化、車輪原点再設定、通常/SIL駆動実行の共通化、単軸試運転の明示操作接続もmasterへ反映済み（#90〜#95）。実機設定と物理モデル、ARM・通常駆動出力は未接続。実機駆動は未検証。
 
@@ -21,7 +21,7 @@ CAN2通信と通常運転の周期経路をホストで結合済み。USB Host�
 | Application | 非駆動観測、CAN2操作/電源/診断、通常運転SILと6軸模擬送信 | 実USB列挙・操作、実機用モデルと出力許可 |
 | 自作CAN2 | 35 ID codec、12受信ID、電源・操作・診断のApplication結合、明示フィルタ、背景送信をホスト検証 | 実機起動設定、通常モータ送信との実時間計測、F303/Pi互換性。追加診断値は必要になるまで保留 |
 | F303 | 電源状態機械・保護・CAN・BoardIO・application・F446との独立周期SIL（#103〜#109） | CubeMX生成（保留）、実GPIO/ADC/HAL接続、電源実測 |
-| Pi | CAN変換・状態鮮度・操作候補、ROS 2・vcan・手動mux、Web・記録、Zenoh peer（#111〜#127） | 下記「Piの残作業」、実機結合 |
+| Pi | CAN変換・状態鮮度・操作候補、ROS 2・vcan・手動mux、Web・記録、Zenoh peer（#111〜#130） | 下記「Piの残作業」、実機結合 |
 
 根拠: [検証記録一覧](../verification/index.md)、[公開API](../design/public-api.md)。#127の全体ホスト検証はCTest 96/96、通常/UBSan合格。#126のrouterなしROS結合7本は全合格。F446のARM Debug/Release/BenchDebug合格は[単軸試運転の検証](../verification/f446-bench-operation.md)に記録した当時の結果。実機運転は未検証。
 
@@ -59,7 +59,7 @@ CAN2通信、DualSense論理操作、表示・安全監視の既存ホスト検�
 |---|---|
 | F446 | #97起動処理、#98立ち上げ文書、#99数学LQR、#100補償IF。IMUと電源状態の期限切れ独立SILの記録は[検証記録](../verification/index.md)を参照 |
 | F303 | #103〜#109で論理コアから独立周期SILまで統合。[F303仕様](../specs/boards/f303_power.md)・[検証記録](../verification/index.md)。CubeMX自動生成はユーザー指示で保留 |
-| Pi | #111〜#127でCAN受信境界、ROS型・ノード・操作候補、Web監視/記録/試験操作、部分Launch、LANアクセス、routerなしpeerを統合。[Pi仕様](../specs/boards/pi.md)・[検証記録](../verification/index.md) |
+| Pi | #111〜#130でCAN受信境界、ROS型・ノード・操作候補、Web監視/記録/試験操作、部分Launch、LANアクセス、routerなしpeerを統合。[Pi仕様](../specs/boards/pi.md)・[検証記録](../verification/index.md) |
 
 実機の電源制御・閾値は別承認。作業順序と受入条件は上記のまま。
 
@@ -67,8 +67,9 @@ CAN2通信、DualSense論理操作、表示・安全監視の既存ホスト検�
 
 | 作業 | 状態 |
 |---|---|
-| SocketCAN受信付き監視Launch | [#127](https://github.com/kou-pen/balancing/pull/127) 統合済み、受信成功側未検証 |
-| peer方式vcan・外部PCブラウザ | peer vcan・監視Launch合格（#129レビュー版）。ブラウザ未検証 |
+| SocketCAN受信付き監視Launch | [#127](https://github.com/kou-pen/balancing/pull/127) 統合済み、#129でvcan受信・記録合格 |
+| peer方式vcan | #129合格・#130自動実行統合済み |
+| 外部PCブラウザ | 未検証 |
 | 実CAN送信・速度入力の接続 | 未完了 |
 | 実機用全体起動・3機器間結合 | 未完了 |
 

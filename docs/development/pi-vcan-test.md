@@ -1,6 +1,6 @@
 # Pi SocketCAN / vcan 結合試験
 
-対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。既存ROS受信・操作受付とros2_socketcan 1.4.0の仮想バス境界を検証する。#127・#128統合後の追加試験（レビュー版）はrouterなしの標準peer設定と、受信専用監視Launchの結合を対象とする。
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。既存ROS受信・操作受付とros2_socketcan 1.4.0の仮想バス境界を検証する。 #129で統合した追加試験はrouterなしの標準peer設定と、受信専用監視Launchの結合を対象とする。
 
 ## 実行手順
 
@@ -15,7 +15,7 @@ sudoパスワードは必要に応じ端末で入力する。スクリプト全�
 
 試験本体はipのJSON情報で、インターフェースがUPのloとカーネルvcan型のvcanbaltestの2個のみであることを確認する。root実行、物理CAN、追加NIC、未起動vcan、任意のインターフェース指定を拒否する。通常のVM名前空間でPython本体を直接実行しない。
 
-## 自動実行（VM専用・レビュー版）
+## 自動実行（VM専用・#130統合済み）
 
 一度だけVM通常端末で登録する。実行場所は既存のdev-adminのbalancing-bench-operation checkout固定。
 
@@ -32,6 +32,8 @@ bash tools/request_pi_vcan_test.sh
 systemd pathが空の要求ファイルの存在を検出し、固定のoneshot serviceを起動する。管理者処理はvcanモジュール読込みと新規netns内のlo/vcanbaltest作成だけ。リポジトリのスクリプト・ROS環境・Python試験はすべてdev-adminに権限を落として実行する。要求にコマンドやインターフェースを指定できない。MCPの権限制約、sudoers、既存CAN・NICの設定は変更しない。定期実行ではなく明示要求時だけ起動する。
 
 `build/pi-vcan-runner/status` に状態、`build/pi-vcan-runner/latest.log` に最新試験ログを保存。service成功と最終VCAN integration PASSの両方で要求コマンドが終了コード0を返す。未確認・失敗は非0。サービスの起動上限は150秒、要求側待機は180秒。次の要求で最新ログを置き換える。runnerを含むブランチで使用する。VMでサービス登録済み（path active/enabled）。通常端末からsudoなしの要求実行と自動本試験に合格（2026-12-07）。2026-12-08にVM管理者が専用コマンド balancing-vcan-test を /usr/local/bin に登録し、Workerのallowed_executablesへ追加して再起動した。MCPのstart_jobから引数なしの balancing-vcan-test を指定する自動本試験に合格。bash・sudoの全面許可は行わない。
+
+開発時は現在のブランチのcolconビルド完了後に実行する。MCPからは専用コマンドを直接指定し、終了コードと最終PASSを確認する。製品変更に応じた回帰試験として使用し、定期実行や追加の試験用機能は不要。
 
 管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path` を実行する。通常の手動試験も残す。
 
@@ -50,7 +52,7 @@ flowchart LR
 
 すべて新規の名前空間内で実行。Zenohは製品と同じrmw_zenoh_cppのrouterなしpeer設定、loopback multicast探索、ROS domain 177、プロセス固有の名前空間。ros2_socketcanはLifecycleサービスでconfigure/activate。receiverはuse_bus_time=true、senderは仮想バス観測用loopback=true、Classic CANのみ。候補のremapはこの試験内だけ。通常起動は受信専用のまま。F303/F446の代わりに人工フレームを送信するため、実ファームウェア3機器のSILではない。
 
-## 監視Launchの追加試験（レビュー版）
+## 監視Launchの結合試験（#129統合済み）
 
 従来の操作受付の仮想バス試験が終了した後、同じ隔離環境で監視Launchを起動する。Lifecycleが自動でACTIVEになることをサービスで読み取り、人工の状態フレームが実vcanからWebへ到達すること、MCAPを記録・読戻しできること、終了時に受信ノードとHTTPが停止することを確認する。sender・操作サービス・速度指令の起動がないことも確認する。人工フレームのROS直接発行はこの経路では使用しない。別のコマンドは不要。
 

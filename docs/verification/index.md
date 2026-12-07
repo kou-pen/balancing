@@ -2,16 +2,16 @@
 
 各記録は当時のコード・環境・試験結果です。最新の実装説明は[全体構成](../architecture.md)、[フォルダ別コード案内](../design/public-api.md)に置き、過去のPASSを現在の実機動作に読み替えません。
 
-## 現在の検証状況（2026-12-07）
+## 現在の検証状況（2026-12-08）
 
 | 対象 | 確認済み | 未確認 |
 |---|---|---|
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
 | F303 | 電源論理コア・ARM試験ELF・F446との電源連携SIL | 実GPIO/ADC/HAL・実電源 |
-| Pi | #127まで統合、peer ROS結合7/7、#117のrouter方式vcan 2回PASS | peer vcan・ブラウザ実動作・実CAN送信・実機結合 |
+| Pi | #130まで統合、peer ROS結合7/7、peer vcan・監視Launch・MCAP記録、MCP自動試験7群PASS | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
 | 全体ホスト | #127のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
 
-#127は監視LaunchへのSocketCAN受信追加（統合済み）。受信成功側は未検証。
+#127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。
 
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 
