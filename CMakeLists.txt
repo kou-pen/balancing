@@ -535,3 +535,7 @@ add_test(NAME balancing_pi_ros_interfaces_tests
 
 add_test(NAME balancing_pi_setup_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_setup.py)
+
+# ROS未導入でも表示キャッシュの時刻・失効条件を検査する。
+add_test(NAME balancing_pi_web_state_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_web_state.py)
