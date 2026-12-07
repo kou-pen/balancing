@@ -88,6 +88,8 @@
 [pi-web-monitor.md](../design/pi-web-monitor.md) — Web状態表示。
 
 [pi-web-recording.md](../design/pi-web-recording.md) — rosbag2記録管理。
+
+[pi-web-operation.md](../design/pi-web-operation.md) — 人工フレーム試験用Web操作。
 */
 
 /** @page folder_docs_development development/
@@ -232,6 +234,7 @@
 | [pi-manual-mux-host.md](../verification/pi-manual-mux-host.md) | 手動mux・指令鮮度検査 |
 | [pi-web-monitor-host.md](../verification/pi-web-monitor-host.md) | Web状態キャッシュ・ROS購読・HTTP検証 |
 | [pi-web-recording-host.md](../verification/pi-web-recording-host.md) | 記録管理・MCAP読戻し検証 |
+| [pi-web-operation-host.md](../verification/pi-web-operation-host.md) | Web操作受付・人工CAN応答照合 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -974,6 +977,7 @@ manual_command.launch.py — muxとguardの部分起動。CANは起動しない�
 | __init__.py | パッケージ |
 | monitor.py | ROS購読とHTTPサーバー・記録受付 |
 | recorder.py | rosbag2子プロセス・容量・記録状態管理 |
+| operation_test.py | 明示試験用ROS操作クライアント・受付・結果照合 |
 | state.py | 表示状態のキャッシュと期限 |
 | @subpage folder_pi_web_templates "templates/" | ページ |
 | @subpage folder_pi_web_static "static/" | 表示処理・スタイル |
