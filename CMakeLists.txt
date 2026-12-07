@@ -547,3 +547,7 @@ add_test(NAME balancing_pi_recorder_tests
 # 管理者権限を使わず、専用vcanの隔離条件だけを検証する。
 add_test(NAME balancing_pi_vcan_guard_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_vcan_guard.py)
+
+# Web手動入力の試験キャッシュをROSなしで検証する。
+add_test(NAME balancing_pi_manual_input_test_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_manual_input_test.py)

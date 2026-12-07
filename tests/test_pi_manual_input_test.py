@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""人工単調時計による試験入力の所有権・期限・異常入力の検証。ROSなし。"""
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "raspberry_pi/src/balancing_web"))
+from balancing_web.manual_input_test import ManualInputTest
+
+
+class TestManualInput(unittest.TestCase):
+    def setUp(self):
+        self.now = 0
+        self.input = ManualInputTest(lambda: self.now)
+
+    def test_single_session_and_order(self):
+        key = self.input.open()
+        with self.assertRaises(ValueError):
+            self.input.open()
+        self.input.update(key, 1, .5, -.25)
+        self.assertEqual(self.input.snapshot()["value"], {"forward": .5, "turn": -.25, "sequence": 1})
+        for session, seq in ((key, 1), (key, 0), ("other", 2)):
+            with self.assertRaises(ValueError):
+                self.input.update(session, seq, 0, 0)
+        self.assertEqual(self.input.snapshot()["value"]["sequence"], 1)
+
+    def test_timeout_and_recovery(self):
+        key = self.input.open()
+        self.input.update(key, 1, 1, -1)
+        self.now = .249
+        self.assertTrue(self.input.snapshot()["active"])
+        self.now = .25
+        self.assertEqual(self.input.snapshot(), {"enabled": True, "active": False, "value": None})
+        with self.assertRaises(ValueError):
+            self.input.update(key, 2, 0, 0)
+        new = self.input.open()
+        self.assertNotEqual(key, new)
+        self.assertIsNone(self.input.snapshot()["value"])
+        with self.assertRaises(ValueError):
+            self.input.release(key)
+
+    def test_release_and_invalid_values(self):
+        key = self.input.open()
+        for seq, forward, turn in ((True, 0, 0), (1, True, 0), (1, 1.01, 0),
+                                    (1, float("nan"), 0), (1, 0, float("inf")),
+                                    (1, "0", 0), (2147483648, 0, 0)):
+            with self.subTest(seq=seq, forward=forward, turn=turn), self.assertRaises(ValueError):
+                self.input.update(key, seq, forward, turn)
+        self.assertIsNone(self.input.snapshot()["value"])
+        self.input.update(key, 1, 0, 0)
+        self.input.release(key)
+        self.assertFalse(self.input.snapshot()["active"])
+        with self.assertRaises(ValueError):
+            self.input.update(key, 2, 0, 0)
+
+    def test_rejected_input_does_not_extend_deadline(self):
+        key = self.input.open()
+        self.now = .2
+        with self.assertRaises(ValueError):
+            self.input.update(key, 1, 2, 0)
+        self.now = .25
+        self.assertFalse(self.input.snapshot()["active"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
