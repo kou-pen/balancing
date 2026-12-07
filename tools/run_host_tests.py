@@ -652,6 +652,18 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     str(ROOT / "tests/test_pi_peer_state.cpp"),
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+# 操作受付候補の状態組合せと固定CAN IDを通常・UBSanで検査する。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_pi_operation_gate{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(pi_can / "include"), "-I", str(F446_APP / "Inc"),
+                    str(pi_can / "src/CanPeer.cpp"), str(pi_can / "src/OperationGate.cpp"),
+                    *[str(app_source / ("communication/can/" + name)) for name in
+                      ("PowerBoardCodec.cpp", "RemoteControlCodec.cpp", "DiagnosticsCodec.cpp",
+                       "ProtocolId.cpp", "ProtocolPayload.cpp")],
+                    str(ROOT / "tests/test_pi_operation_gate.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 # ROS 2インターフェースの契約を標準Pythonだけで検証する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_ros_interfaces.py")],
                check=True, cwd=ROOT, timeout=30)
