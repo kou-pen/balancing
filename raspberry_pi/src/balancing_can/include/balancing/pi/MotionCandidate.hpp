@@ -33,11 +33,14 @@ struct MotionInput {
 class MotionCandidate {
 public:
     /** @brief 起動時の入力境界と固定試験上限を設定。
+     * @param config 固定の人工試験設定。
+     * @param startedAtUs 起動境界の単調時刻 [us]。
      * @spec{BOARD-PI-001}
      */
     explicit MotionCandidate(MotionCandidateConfig config, std::uint64_t startedAtUs) noexcept;
 
     /** @brief 新規入力一件を検査し、許可候補ならフレームを返す。
+     * @param input 生成時刻と前後速度・Yaw角速度。
      * @param state nowUsで評価済みのPeerSnapshot。
      * @param nowUs 入力評価時刻 [us]。
      * @return 候補または空。入力を保持・再送しない。
@@ -47,6 +50,7 @@ public:
                                   std::uint64_t nowUs) noexcept;
 
     /** @brief 指定時刻以前の入力を失効。過去の受理境界を後退させない。
+     * @param nowUs 失効時の単調時刻 [us]。
      * @spec{BOARD-PI-001}
      */
     void invalidate(std::uint64_t nowUs) noexcept;
