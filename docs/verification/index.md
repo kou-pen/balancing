@@ -25,7 +25,8 @@
 - [Pi CAN受信境界](pi-can-peer-host.md)（ROS未接続）
 - [Pi 状態鮮度・要求照合](pi-peer-state-host.md)（ホスト検証・ROS未接続）
 - [Pi ROS 2インターフェース](pi-ros-interfaces-host.md)（公式パーサー・静的試験）
-- [Pi環境構築スクリプト](pi-setup-host.md)（署名付きAPTインデックスと非破壊試験）
+- [Pi環境構築スクリプト](pi-setup-host.md)（APT・実導入・colcon）
+- [Pi ROS 2受信ノード](pi-ros-receive-host.md)（colcon・loopback Zenoh）
 
 ## 機能別の記録
 
