@@ -502,6 +502,7 @@ add_test(NAME balancing_f303_f446_power_sil COMMAND balancing_f303_f446_power_si
 set(PI_CAN raspberry_pi/src/balancing_can)
 add_library(balancing_pi_can_peer STATIC
     ${PI_CAN}/src/CanPeer.cpp
+    ${PI_CAN}/src/PeerState.cpp
     ${F446_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
@@ -515,3 +516,8 @@ add_executable(balancing_pi_can_peer_tests tests/test_pi_can_peer.cpp)
 target_link_libraries(balancing_pi_can_peer_tests PRIVATE balancing_pi_can_peer)
 target_compile_options(balancing_pi_can_peer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_pi_can_peer_tests COMMAND balancing_pi_can_peer_tests)
+
+add_executable(balancing_pi_peer_state_tests tests/test_pi_peer_state.cpp)
+target_link_libraries(balancing_pi_peer_state_tests PRIVATE balancing_pi_can_peer)
+target_compile_options(balancing_pi_peer_state_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_pi_peer_state_tests COMMAND balancing_pi_peer_state_tests)

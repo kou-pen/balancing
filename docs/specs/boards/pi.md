@@ -2,7 +2,7 @@
 
 **仕様ID:** BOARD-PI-001  
 **更新日:** 2026-11-27  
-**状態:** PI-01〜07設計承認済み。初期CAN受信境界をレビュー版で追加。ROS接続・UI・実機は未実装。
+**状態:** PI-01〜07設計承認済み。初期CAN受信境界を#111で統合。状態鮮度・要求照合はホスト検証済み（レビュー版）。ROS接続・UI・実機は未実装。
 
 根拠：[Issue #110](https://github.com/kou-pen/balancing/issues/110)。ワイヤ契約は[操作CAN](../protocols/remote_can2.md)・[電源CAN](../protocols/power_can2.md)、運転保護は[動作仕様](../behavior/robot_operation.md)を変更しない。
 
@@ -40,7 +40,7 @@ ROSノード間はZenohを使用する。安全機構はSTM32側で独立し、P
 | パッケージ | 責務 | 現在 |
 |---|---|---|
 | balancing_interfaces | 状態・操作要求/結果のROSインターフェース | 未実装 |
-| balancing_can | CAN v1変換、鮮度・操作応答照合、指令送信 | 初期受信境界のみ |
+| balancing_can | CAN v1変換、鮮度・操作応答照合、指令送信 | 受信境界は統合済み、状態鮮度・要求照合はホスト検証済み（レビュー版） |
 | balancing_web | ブラウザUI、ROS接続、記録管理 | 未実装 |
 | balancing_bringup | Launch、Zenoh、twist_mux、SocketCAN接続設定 | 未実装 |
 

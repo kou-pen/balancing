@@ -198,5 +198,6 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 | 宣言 | 実装 | 責務 |
 |---|---|---|
 | [CanPeer.hpp](../../raspberry_pi/src/balancing_can/include/balancing/pi/CanPeer.hpp) | [CanPeer.cpp](../../raspberry_pi/src/balancing_can/src/CanPeer.cpp) | Pi宛て/全体通知の型検査・復号とPi送信元固定 |
+| [PeerState.hpp](../../raspberry_pi/src/balancing_can/include/balancing/pi/PeerState.hpp) | [PeerState.cpp](../../raspberry_pi/src/balancing_can/src/PeerState.cpp) | 状態の鮮度、引渡し済み要求の照合、受信欠落時の失効（ホスト検証済み） |
 
 [PI-01〜07仕様](../specs/boards/pi.md)・[検証記録](../verification/pi-can-peer-host.md)。ROSノードは未接続。
