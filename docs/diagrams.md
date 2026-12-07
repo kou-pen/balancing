@@ -323,3 +323,5 @@ flowchart LR
 ## Raspberry PiのWeb状態監視
 
 [Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。[試験用Web操作](design/pi-web-operation.md)にHTTP受付から人工CAN候補・応答照合までの図を掲載する。実機操作は未接続。[rosbag2記録管理](design/pi-web-recording.md)に独立記録プロセスの処理図を掲載する。
+
+[隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（4試験群PASS）。

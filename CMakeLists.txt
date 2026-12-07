@@ -543,3 +543,7 @@ add_test(NAME balancing_pi_web_state_tests
 # 管理者権限・ROSなしで記録の入力と容量不足の扱いを検査する。
 add_test(NAME balancing_pi_recorder_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_recorder.py)
+
+# 管理者権限を使わず、専用vcanの隔離条件だけを検証する。
+add_test(NAME balancing_pi_vcan_guard_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_vcan_guard.py)
