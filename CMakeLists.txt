@@ -526,3 +526,6 @@ add_test(NAME balancing_pi_peer_state_tests COMMAND balancing_pi_peer_state_test
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME balancing_pi_ros_interfaces_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_ros_interfaces.py)
+
+add_test(NAME balancing_pi_setup_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_setup.py)

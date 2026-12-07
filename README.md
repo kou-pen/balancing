@@ -22,7 +22,7 @@ F303電源基板・Raspberry Piとの通信仕様とF446側Codecは存在しま�
 
 ## 開発環境
 
-[CubeIDEとC++](docs/design/cubeide-cpp.md) ／ [開発・PR手順](CONTRIBUTING.md) ／ [仕様索引](docs/spec-index.md)。
+[CubeIDEとC++](docs/design/cubeide-cpp.md) ／ [Pi・ROS 2環境構築](docs/development/pi-ros-setup.md) ／ [開発・PR手順](CONTRIBUTING.md) ／ [仕様索引](docs/spec-index.md)。
 
 ```sh
 python3 tools/validate_specs.py
