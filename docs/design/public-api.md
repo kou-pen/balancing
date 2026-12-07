@@ -202,8 +202,10 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 
 [PI-01〜07仕様](../specs/boards/pi.md)・[検証記録](../verification/pi-can-peer-host.md)。
 
-[CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)：受信専用ROSノード、状態・観測トピック発行。[受信ノード設計](pi-ros-receive.md)。
+[CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)：通常は受信専用ROSノード、状態・観測トピック発行。[受信ノード設計](pi-ros-receive.md)。
+
+[OperationGate.hpp](../../raspberry_pi/src/balancing_can/include/balancing/pi/OperationGate.hpp) / [OperationGate.cpp](../../raspberry_pi/src/balancing_can/src/OperationGate.cpp)：操作事前検査と既存Codecによる候補生成。試験モードの受付・照合はCanReceiveNode.cpp。[操作受付設計](pi-ros-operation.md)。
 
 ## Raspberry Pi — ROS 2型定義
 
-[balancing_interfaces](pi-ros-interfaces.md) の msg/・srv/ の一覧、単位、状態鮮度、操作受付と応答の対応を参照。受信ノードをレビュー版で追加。操作受付・送信は未接続。
+[balancing_interfaces](pi-ros-interfaces.md) の msg/・srv/ の一覧、単位、状態鮮度、操作受付と応答の対応を参照。受信ノードは#115統合済み。操作受付は試験モードで接続、実CAN送信は未接続。

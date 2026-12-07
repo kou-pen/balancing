@@ -1,4 +1,4 @@
-#include "balancing/pi/PeerState.hpp"
+#include "balancing/pi/OperationGate.hpp"
 
 #include <balancing_interfaces/msg/power_status.hpp>
 #include <balancing_interfaces/msg/robot_status.hpp>
@@ -9,6 +9,8 @@
 #include <balancing_interfaces/msg/wheel_state.hpp>
 #include <balancing_interfaces/msg/leg_state.hpp>
 #include <balancing_interfaces/msg/control_target.hpp>
+#include <balancing_interfaces/msg/operation_result.hpp>
+#include <balancing_interfaces/srv/operate.hpp>
 #include <can_msgs/msg/frame.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
@@ -16,19 +18,29 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 
 namespace balancing::pi {
 namespace msg = balancing_interfaces::msg;
+using Operate = balancing_interfaces::srv::Operate;
+// ROS側列挙値と論理処理のずれはコンパイル時に拒否する。
+static_assert(static_cast<unsigned>(Operation::PowerOn) == Operate::Request::POWER_ON);
+static_assert(static_cast<unsigned>(Operation::PowerOff) == Operate::Request::POWER_OFF);
+static_assert(static_cast<unsigned>(Operation::Arm) == Operate::Request::ARM);
+static_assert(static_cast<unsigned>(Operation::Disarm) == Operate::Request::DISARM);
+static_assert(static_cast<unsigned>(Operation::ClearFault) == Operate::Request::CLEAR_FAULT);
+static_assert(static_cast<unsigned>(Operation::SelectSource) == Operate::Request::SELECT_SOURCE);
+static_assert(static_cast<unsigned>(Operation::EmergencyStop) == Operate::Request::EMERGENCY_STOP);
 using namespace std::chrono;
 
-/** @brief CAN受信専用ROSノード。物理量と状態を別々に発行する。
+/** @brief 通常は受信専用。明示試験モードで操作候補を生成するROSノード。
  * @spec{BOARD-PI-001}
  * @spec{PROTO-REMOTE-001}
  * @spec{PROTO-PWR-001}
  * @warning 受信元は同一Pi上のros2_socketcan、use_bus_time=trueを前提とする。
- * CAN送信・操作サービスは持たない。ROSの時刻は物理安全機構ではない。
+ * 試験用候補は実CAN送信に接続しない。ROSの時刻は物理安全機構ではない。
  */
 class CanReceiveNode final : public rclcpp::Node {
 public:
@@ -37,7 +49,12 @@ public:
         // 稼働中の設定変更でPeerStateの期限とROSパラメータが乖離しないよう読取専用。
         statusAgeUs_ = readAge("status_max_age_ms", 500);
         observationAgeUs_ = readAge("observation_max_age_ms", 250);
-        peer_ = PeerState({statusAgeUs_, 0});
+        rcl_interfaces::msg::ParameterDescriptor testMode;
+        testMode.read_only = true;
+        testMode.description = "Artificial-frame test only; never connect to a CAN sender.";
+        const bool enableOperations = declare_parameter<bool>("enable_operation_test", false, testMode);
+        responseAgeUs_ = enableOperations ? readAge("response_max_age_ms", 500) : 0;
+        peer_ = PeerState({statusAgeUs_, responseAgeUs_});
         const auto start = clockPair();
         wallBoundaryNs_ = start.wallNs;
         lastClock_ = start;
@@ -55,12 +72,25 @@ public:
         left_ = create_publisher<msg::LegState>("robot/leg_left", observationQos);
         right_ = create_publisher<msg::LegState>("robot/leg_right", observationQos);
         target_ = create_publisher<msg::ControlTarget>("robot/control_target", observationQos);
+        // 試験用トピックはros2_socketcanのto_can_busと別名に固定する。
+        // 明示試験モード以外はpublisherもserviceも生成しない。
+        if (enableOperations) {
+            candidate_ = create_publisher<can_msgs::msg::Frame>("operation_frame_candidate",
+                rclcpp::QoS(1).reliable().durability_volatile());
+            result_ = create_publisher<msg::OperationResult>("robot/operation_result",
+                rclcpp::QoS(16).reliable().durability_volatile());
+            operate_ = create_service<Operate>("robot/operate",
+                [this](const Operate::Request::SharedPtr req, Operate::Response::SharedPtr res) {
+                    operate(*req, *res);
+                });
+        }
         // 受信バーストで異なるIDをすべてdepth=1に押し込めない。古いデータは時刻で拒否する。
         rx_ = create_subscription<can_msgs::msg::Frame>(
             "from_can_bus", rclcpp::QoS(64).best_effort().durability_volatile(),
             [this](can_msgs::msg::Frame::ConstSharedPtr frame) { receive(*frame); });
         timer_ = create_wall_timer(milliseconds(50), [this] {
             const auto clock = checkedClock();
+            expireOperation(clock);
             publishStatus(clock.steadyUs);
         });
     }
@@ -89,10 +119,48 @@ private:
         return static_cast<std::uint64_t>(ms) * 1000;
     }
 
+    /** @brief 試験候補の照合に必要な操作番号。PeerStateがCAN応答の照合を所有する。
+     * @spec{BOARD-PI-001}
+     */
+    struct PendingOperation {
+        Operation operation;
+        std::uint16_t requestId;
+        std::uint64_t submittedUs;
+    };
+
+    void finishOperation(std::uint8_t completion, std::uint8_t wireResult = 0) {
+        if (!pending_) return;
+        msg::OperationResult result;
+        result.stamp = now();
+        result.operation = static_cast<std::uint8_t>(pending_->operation);
+        result.request_id = pending_->requestId;
+        result.completion = completion;
+        result.wire_result = wireResult;
+        // 結果は一度だけ。再発行・自動再送・実状態の変更を行わない。
+        pending_.reset();
+        result_->publish(result);
+    }
+
+    void expireOperation(const ClockPair& clock) {
+        if (!pending_) return;
+        if (clock.steadyUs < pending_->submittedUs) {
+            invalidate(clock);
+        } else if (clock.steadyUs - pending_->submittedUs >= responseAgeUs_) {
+            // 期限後に旧状態で次の非停止操作を許可しない。新しい状態報告を要求する。
+            finishOperation(msg::OperationResult::TIMEOUT);
+            invalidate(clock);
+        } else if (candidate_->get_subscription_count() == 0) {
+            // 試験用consumer消失は引渡し後の不明扱い。物理CAN障害通知ではない。
+            finishOperation(msg::OperationResult::TRANSPORT_ERROR);
+            invalidate(clock);
+        }
+    }
+
     void invalidate(const ClockPair& clock) {
         // エラー・他基板ESTOP・壁時計の不連続で、キャッシュと境界以前のキューを失効。
         // 生値は残るがfresh=false。新たな報告なしで復帰させない。
         peer_.invalidate(clock.steadyUs);
+        finishOperation(msg::OperationResult::CANCELLED);
         wallBoundaryNs_ = clock.wallNs;
         lastStampNs_.fill(0);
     }
@@ -116,13 +184,14 @@ private:
      */
     void receive(const can_msgs::msg::Frame& input) {
         const auto clock = checkedClock();
+        expireOperation(clock);
         const auto& stamp = input.header.stamp;
         if (stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
         const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec;
         if (stampNs <= wallBoundaryNs_ || stampNs > clock.wallNs) return;
         // usへの切上げで期限ぎりぎりの古いデータを若返らせない。
         const auto age = static_cast<std::uint64_t>(clock.wallNs - stampNs + 999) / 1000;
-        if (age >= statusAgeUs_ && age >= observationAgeUs_) return;
+        if (age >= statusAgeUs_ && age >= observationAgeUs_ && age >= responseAgeUs_) return;
         if (age > clock.steadyUs) return;
         const auto receivedUs = clock.steadyUs - age;
         if (input.is_error) {
@@ -154,9 +223,101 @@ private:
             }
             return;
         }
-        // 応答の照合・FAULT履歴再構成は後工程。結果から状態を生成しない。
+        // 受理結果は実状態とは別。試験モードで照合中の要求だけを終端通知する。
+        if (pending_ && (std::holds_alternative<protocol::PowerResult>(*decoded) ||
+                         std::holds_alternative<protocol::RemoteResult>(*decoded))) {
+            if (const auto matched = peer_.acceptResponse(*decoded, receivedUs, clock.steadyUs)) {
+                const auto wire = std::visit([](const auto& v) {
+                    return static_cast<std::uint8_t>(v.result);
+                }, *matched);
+                finishOperation(msg::OperationResult::MATCHED, wire);
+                // 受理応答の後に新しい状態報告を待つ。要求以前のON/DISARMEDで次の操作を通さない。
+                invalidate(clock);
+                publishStatus(clock.steadyUs);
+            }
+            return;
+        }
+        // FAULT履歴の再構成は後工程。
         if (age >= observationAgeUs_) return;
         if (publishObservation(*decoded, receivedUs)) lastStampNs_[index] = stampNs;
+    }
+
+    /** @brief 試験モードの操作受付。実機への送信完了や操作成立は返さない。
+     * @spec{BOARD-PI-001}
+     */
+    void operate(const Operate::Request& req, Operate::Response& res) {
+        const auto clock = checkedClock();
+        expireOperation(clock);
+        const auto op = static_cast<Operation>(req.operation);
+        res.submission = Operate::Response::REJECTED;
+        if (const auto reason = operationRejection(op, req.source, peer_.snapshot(clock.steadyUs))) {
+            res.detail = reason;
+            return;
+        }
+        const bool stop = isStopOperation(op);
+        // 同時に一つの非停止要求だけを許可する。停止は旧要求の照合を取消す。
+        if (!stop && pending_) {
+            res.detail = "operation pending";
+            return;
+        }
+        if (candidate_->get_subscription_count() == 0) {
+            res.detail = "no test candidate consumer";
+            if (stop) invalidate(clock);
+            return;
+        }
+        const bool numbered = op != Operation::EmergencyStop;
+        const bool exhausted = nextId_ > std::numeric_limits<std::uint16_t>::max();
+        if (numbered && exhausted && !stop) {
+            res.detail = "request id exhausted";
+            return;
+        }
+        // 周回はしない。枯渇後は停止のみ、番号65535を照合不能として使用する。
+        const auto id = numbered ? static_cast<std::uint16_t>(
+            exhausted ? std::numeric_limits<std::uint16_t>::max() : nextId_++) : std::uint16_t{0};
+        const auto frame = operationFrame(op, req.source, id);
+        if (!frame) {
+            res.detail = "codec rejected operation";
+            return;
+        }
+        if (stop) invalidate(clock);
+        can_msgs::msg::Frame candidate;
+        candidate.header.stamp = now();
+        candidate.id = frame->id;
+        candidate.is_extended = frame->extended;
+        candidate.dlc = frame->dlc;
+        candidate.data = frame->data;
+        // publish()の成功はテストトピックへの引渡しだけ。実CANのTX完了ではない。
+        try {
+            candidate_->publish(candidate);
+        } catch (const std::exception& e) {
+            invalidate(checkedClock());
+            res.detail = e.what();
+            return;
+        }
+        // 送信候補の引渡し後に単調時刻を採取。壁時計補正は次のcheckedClockで失効させる。
+        // 枯渇後の停止は照合登録しない。再利用番号で古い応答を拾わないため。
+        const auto submitted = clockPair();
+        const bool tracked = numbered && !exhausted &&
+                             peer_.trackSubmitted(*frame, submitted.steadyUs);
+        if (tracked) {
+            pending_ = PendingOperation{op, id, submitted.steadyUs};
+            res.submission = Operate::Response::SUBMITTED;
+            res.request_id = id;
+            res.detail = "test candidate submitted";
+        } else if (stop) {
+            res.submission = Operate::Response::SUBMITTED_UNTRACKED;
+            res.detail = "test candidate submitted without response tracking";
+        } else {
+            // 通常は事前検査・単一executor・未使用番号で到達しない。
+            // 既に引渡した候補をREJECTEDと偽らず、照合不能の終端を一回通知する。
+            pending_ = PendingOperation{op, id, submitted.steadyUs};
+            res.submission = Operate::Response::SUBMITTED;
+            res.request_id = id;
+            res.detail = "test candidate submitted; response tracking failed";
+            finishOperation(msg::OperationResult::TRANSPORT_ERROR);
+            invalidate(submitted);
+        }
+        publishStatus(submitted.steadyUs);
     }
 
     void publishStatus(std::uint64_t nowUs) {
@@ -239,6 +400,12 @@ private:
     PeerState peer_;
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
+    std::uint64_t responseAgeUs_{};
+    std::uint32_t nextId_{1};
+    std::optional<PendingOperation> pending_{};
+    rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr candidate_;
+    rclcpp::Publisher<msg::OperationResult>::SharedPtr result_;
+    rclcpp::Service<Operate>::SharedPtr operate_;
     ClockPair lastClock_{};
     std::int64_t wallBoundaryNs_{};
     std::array<std::int64_t, std::variant_size_v<Incoming>> lastStampNs_{};

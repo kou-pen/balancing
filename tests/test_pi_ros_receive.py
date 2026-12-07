@@ -148,6 +148,8 @@ def run(directory):
             assert all(not latest[t].has_sample and not latest[t].fresh and
                        not latest[t].request_pending for t in status_topics)
             assert node.count_publishers("to_can_bus") == 0
+            assert node.count_publishers("operation_frame_candidate") == 0
+            assert node.count_publishers("robot/operation_result") == 0
             assert not any(name.endswith("/robot/operate") for name, _ in node.get_service_names_and_types())
             print("PASS initial unknown state / no send or operation endpoint", flush=True)
 

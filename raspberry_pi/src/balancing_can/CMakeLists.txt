@@ -11,6 +11,7 @@ set(SHARED_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/f446/balancing_f44
 add_library(balancing_pi_can_peer STATIC
     src/CanPeer.cpp
     src/PeerState.cpp
+    src/OperationGate.cpp
     ${SHARED_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
@@ -20,7 +21,7 @@ target_include_directories(balancing_pi_can_peer PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include" "${SHARED_APP}/Inc")
 target_compile_features(balancing_pi_can_peer PUBLIC cxx_std_17)
 target_compile_options(balancing_pi_can_peer PRIVATE -Wall -Wextra -Wpedantic -Werror)
-# CAN受信のみ。送信publisher・操作serviceを持たない。
+# 通常は受信のみ。明示した試験モードに限り操作候補を発行する。
 add_executable(balancing_can_receive src/CanReceiveNode.cpp)
 target_link_libraries(balancing_can_receive balancing_pi_can_peer)
 ament_target_dependencies(balancing_can_receive rclcpp rcl_interfaces can_msgs balancing_interfaces)

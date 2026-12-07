@@ -1,6 +1,6 @@
 # Raspberry Pi — CAN受信専用ROS 2ノード
 
-対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。実装は [CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)。既存CAN CodecとPeerStateを共用し、独立した状態・観測をROS 2へ配信する。操作サービスとCAN送信は未実装。
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。実装は [CanReceiveNode.cpp](../../raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp)。既存CAN CodecとPeerStateを共用し、独立した状態・観測をROS 2へ配信する。受信部分は#115統合済み。[操作受付・試験用送信候補](pi-ros-operation.md)は明示試験モード限定。実CAN送信は未実装。
 
 ## 処理
 
@@ -18,7 +18,7 @@ flowchart LR
 - 状態2トピックは受信時および50 ms wall timerで発行し、未受信・通信途絶時もhas_sample/freshで識別する。状態の値は最後の有効報告を保持。観測8トピックは個々の有効フレームの受信時だけ発行する。詳細な型・物理単位は[ROS型設計](pi-ros-interfaces.md)。
 - 既存Codecで固定ID、拡張フレーム、DLC、値を検査する。不正・標準・RTR・NaN等を無視し、操作応答とFAULT履歴は現段階で状態に変換しない。受信エラーフレーム・他基板ESTOPで両状態を失効し、その時刻以前のキューを無効化する。新規状態報告でのみ復帰。
 - QoS初期案：入力best effort/volatile/keep last 64、状態reliable/volatile/keep last 1、物理量best effort/volatile/keep last 1。既存ros2_socketcan 1.4.0のreliable publisherとも接続可能な要求。観測欠落は補間・自動再送しない。
-- シングルスレッドexecutorでPeerStateを所有する。CAN送信publisher・操作service・速度入力はまだ作らない。
+- シングルスレッドexecutorでPeerStateを所有する。通常起動ではCAN送信publisher・操作service・速度入力を作らない。試験モードの操作serviceと候補publisherは別経路。
 
 ## 時刻と鮮度
 
@@ -35,4 +35,4 @@ wall clockとsteady clockを採取し、入力stampとの差をusに切上げ、
 
 ## 検証
 
-[検証記録](../verification/pi-ros-receive-host.md)のとおり、colconによるC++ノードビルドと独立loopback Zenoh上でのPython/C++ ROS通信を確認。入力はテスト用can_msgs/Frameを生成し、実SocketCAN・vcan・実機は開かない。実バスからの時刻・欠落通知やQoS性能、操作応答、送信、3機器結合は別工程。
+[検証記録](../verification/pi-ros-receive-host.md)のとおり、colconによるC++ノードビルドと独立loopback Zenoh上でのPython/C++ ROS通信を確認。入力はテスト用can_msgs/Frameを生成し、実SocketCAN・vcan・実機は開かない。実バスからの時刻・欠落通知やQoS性能、実送信、3機器結合は別工程。操作応答の試験は[操作検証](../verification/pi-ros-operation-host.md)。
