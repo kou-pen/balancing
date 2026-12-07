@@ -329,3 +329,5 @@ flowchart LR
 [監視・記録用Launch](development/pi-monitor-launch.md)に起動対象と既存routerの境界を掲載する。SocketCAN・実機操作は起動しない。
 
 [Web非駆動入力試験](design/pi-web-input-test.md)にHTTP入力と試験キャッシュの境界を掲載する。
+
+[SSH経由の外部監視](development/pi-remote-monitor.md)に外部PCとPiのloopback転送の境界を掲載する。

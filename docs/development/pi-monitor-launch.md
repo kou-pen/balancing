@@ -36,4 +36,4 @@ ros2 launch balancing_bringup monitor.launch.py
 
 ブラウザは同じホストの http://127.0.0.1:8080/ を使用する。Ctrl-Cで終了する。routerはこのLaunchの管理外なので停止しない。
 
-[検証記録](../verification/pi-monitor-launch-host.md)。Zenoh routerの一括起動・外部公開・実機CAN接続・全体起動は後工程。ブラウザ実行はVMのFirefox snap権限制約により保留。権限設定は変更していない。
+[検証記録](../verification/pi-monitor-launch-host.md)。外部端末の監視は[SSHローカル転送](pi-remote-monitor.md)を初期候補とする。Zenoh routerの一括起動・直接外部公開・実機CAN接続・全体起動は後工程。ブラウザ実行はVMのFirefox snap権限制約により保留。権限設定は変更していない。
