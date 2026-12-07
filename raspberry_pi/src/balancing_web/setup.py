@@ -11,7 +11,7 @@ setup(
     install_requires=["setuptools"],
     zip_safe=False,
     maintainer="kou-pen", maintainer_email="maintainer@example.invalid",
-    description="Read-only ROS 2 web monitor",
+    description="ROS 2 web monitor and recording",
     license="License not yet specified",
     entry_points={"console_scripts": ["monitor = balancing_web.monitor:main"]},
 )
