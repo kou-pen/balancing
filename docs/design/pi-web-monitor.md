@@ -31,7 +31,7 @@ flowchart LR
 
 ## 起動（開発用）
 
-ROS環境とoverlayを読み込んだ上で、Zenoh routerが利用可能な環境で以下を実行する。単体起動の既定はloopback。LAN利用時は --host 0.0.0.0 を指定する。監視LaunchはLAN待受が既定。
+ROS環境とoverlayを読み込んだ上で、[peer通信の環境変数](../development/pi-ros-setup.md)を設定した端末で以下を実行する。単体起動の既定はloopback。LAN利用時は --host 0.0.0.0 を指定する。監視LaunchはLAN待受が既定。
 
 ```bash
 ros2 run balancing_web monitor --port 8080

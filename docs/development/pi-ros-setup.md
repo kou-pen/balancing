@@ -32,9 +32,13 @@ ROSのAPTソースは公式 [ros-apt-source release 1.3.0](https://github.com/ro
 ```bash
 source /opt/ros/jazzy/setup.bash
 export RMW_IMPLEMENTATION=rmw_zenoh_cpp
+export ZENOH_ROUTER_CHECK_ATTEMPTS=-1
+export ZENOH_CONFIG_OVERRIDE='mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'
 source build/pi-ros/install/setup.bash
 ros2 interface show balancing_interfaces/srv/Operate
 ```
+
+上記3変数は単体ROSノード・CLIのための設定。監視・手動Launchは同じ変数を内部設定するため手動export不要。既存のROS daemonが別RMWで動作中なら、その端末のCLIを使う前にros2 daemon stopで停止する。peer通信はPi内のloopbackに限定し、外部PCはWeb HTTPで接続する。
 
 成果物はGit管理外のbuild/pi-ros/{build,install,log}。--buildを指定した場合にoverlayが生成される。Zenohを使用する環境変数はスクリプトのプロセス内に限定し、.bashrcには追記しない。ROSノード、Zenoh router、実CAN、vcan、モータ、電源を自動起動しない。CAN設定、実機動作は別承認。LiDAR・Nav2・SLAMは将来追加で、初期に必須ではない。
 

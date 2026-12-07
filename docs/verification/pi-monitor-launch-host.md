@@ -19,3 +19,17 @@
 FirefoxはVMのMCP実行環境で snap-confine が権限上の理由により起動を拒否した。ブラウザ実描画・JSは未検証。権限を変更しない。異常終了時のLaunch伝播、routerの自動起動、実機・外部公開、電断復旧は未検証。既存router利用・Web終了猶予12秒は今回の部分起動の実装判断。実機閾値・CAN契約・製品FWは変更しない。
 
 再現：ROS 2とoverlayをsourceした後、`python3 tests/test_pi_monitor_launch.py`。[起動設計](../development/pi-monitor-launch.md)。
+
+## 2026-12-07: DDS置換・routerなしへの変更
+
+master decfacc（#124統合）から、ユーザー指示でrmw_zenoh_cppのpeer直接通信に変更。monitor.launch.py、manual_command.launch.pyでRMW_IMPLEMENTATION=rmw_zenoh_cpp、ZENOH_ROUTER_CHECK_ATTEMPTS=-1、peer・接続先なし・loopback待受・multicast探索を指定する。rmw_zenohdを起動しない。従来のrouter試験結果は変更前の記録として上に残す。
+
+| 項目 | 結果 |
+|---|---|
+| colcon 4パッケージ | PASS（58c5e8b3eb1843d6、3527cc3b971340f4） |
+| routerなし監視Launch・人工CAN報告→HTTP・rosbag2 MCAP確定/読戻し | 3回PASS（58c5e8b3eb1843d6、3527cc3b971340f4、0e157209f97f4fb6） |
+| routerなし手動Launch・twist_mux→guard・不正/古い入力拒否 | 初回失敗後3回PASS（ab8bd3638fd04892、0e157209f97f4fb6） |
+| CTest | PASS 96/96（b5beef085cd240c7） |
+| 通常・UBSanホスト回帰 | PASS（1b310a9adf554e2e） |
+
+手動Launch初回はgraph発見後の最初の入力がmuxに届いたがguard出力なし（3527cc3b971340f4）。再試験で合格し、試験クライアントのgraph発見後待ち時間を0.15秒から1秒に変更した上で2回連続合格。起動時の初回データ経路の確立は未保証であり、100msの鮮度閾値や実装は変更しない。原因の厳密な特定・長時間試験・Pi実機の通信は未実施。routerなしでの実vcan・操作サービスの再検証は別工程。既存の試験用routerを用いる回帰試験はそのまま保持する。ROSノード間はPi内に限定し、外部PCは従来どおりLAN HTTPで接続する。
