@@ -79,7 +79,9 @@
 
 [pi-ros-interfaces.md](../design/pi-ros-interfaces.md) — PiのROS型・トピック・操作サービス。
 
-[pi-ros-receive.md](../design/pi-ros-receive.md) — CAN受信専用ROSノード。
+[pi-ros-receive.md](../design/pi-ros-receive.md) — CAN受信ROSノード。
+
+[pi-ros-operation.md](../design/pi-ros-operation.md) — 操作受付・試験用送信候補。
 */
 
 /** @page folder_docs_development development/
@@ -220,6 +222,7 @@
 | [pi-ros-interfaces-host.md](../verification/pi-ros-interfaces-host.md) | ROS 2型の公式パーサー・静的検証 |
 | [pi-setup-host.md](../verification/pi-setup-host.md) | Pi環境構築の検証 |
 | [pi-ros-receive-host.md](../verification/pi-ros-receive-host.md) | CAN受信ノード・Zenoh通信の検証 |
+| [pi-ros-operation-host.md](../verification/pi-ros-operation-host.md) | 操作受付と人工フレームによる照合試験 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -815,6 +818,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 |---|---|
 | <a href="CanPeer_8hpp_source.html">CanPeer.hpp</a> | Pi受信16型と送信候補 |
 | <a href="PeerState_8hpp_source.html">PeerState.hpp</a> | 時刻付き状態・応答照合の公開API |
+| <a href="OperationGate_8hpp_source.html">OperationGate.hpp</a> | 操作受付候補の事前検査・符号化 |
 */
 
 /** @page folder_pi_can_src src/
@@ -825,7 +829,8 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 |---|---|
 | <a href="CanPeer_8cpp_source.html">CanPeer.cpp</a> | Pi宛てフレームの復号・型/宛先検査 |
 | <a href="PeerState_8cpp_source.html">PeerState.cpp</a> | 状態期限・要求番号照合・欠落時の失効 |
-| <a href="CanReceiveNode_8cpp_source.html">CanReceiveNode.cpp</a> | CAN受信専用ROSノード・状態/物理量発行 |
+| <a href="CanReceiveNode_8cpp_source.html">CanReceiveNode.cpp</a> | 通常は受信専用、試験モードで操作受付・応答照合 |
+| <a href="OperationGate_8cpp_source.html">OperationGate.cpp</a> | 状態条件の事前検査とCAN候補生成 |
 */
 
 /** @page folder_pi_interfaces balancing_interfaces/

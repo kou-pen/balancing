@@ -301,6 +301,8 @@ flowchart TD
 
 実GPIO/IRQは未接続。出力適用コールバックはホスト上の模擬基板に置き換える。
 
-## Raspberry PiのROS 2操作インターフェース（型定義済み、ノード未接続）
+## Raspberry PiのROS 2操作インターフェース（試験モード接続）
 
 [ROS 2インターフェース設計](design/pi-ros-interfaces.md) に、サービス受付、CAN応答と状態報告の分離を示すシーケンス図を掲載する。
+
+[操作受付・試験用送信候補](design/pi-ros-operation.md)に、通常起動と試験モードの区別、実CANに接続しない候補受付・照合のシーケンスを掲載する。
