@@ -535,3 +535,7 @@ add_test(NAME balancing_pi_ros_interfaces_tests
 
 add_test(NAME balancing_pi_setup_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_setup.py)
+
+# 管理者権限を使わず、専用vcanの隔離条件だけを検証する。
+add_test(NAME balancing_pi_vcan_guard_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_vcan_guard.py)
