@@ -93,3 +93,7 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 ## #130統合後の回帰（2026-12-08）
 
 master dc65fa90bdfc37221b31dabba8f3a41216950799。MCPの専用コマンドで再実行（job 382728139c97483e、終了コード0）。全7試験群・最終VCAN integration PASS、systemd Result=success/ExecMainStatus=0、全3ノード正常終了を確認。今回SIGTERMへの切替え・Zenoh session close後のpublish警告は観測されなかった。実機・物理CANは対象外。今回のPRは回帰手順と現状説明の文書更新のみであり、製品コード・閾値は変更しない。
+
+## #131統合後のWeb鮮度回帰（2026-12-08）
+
+master 1972e9ef2dc9cd53c2dae0ad1ae020103e8b77c7を基準に、tests/test_pi_monitor_launch.pyの隔離vcan分岐へ状態報告途絶と復帰を追加（試験コミット b42c30d62a211510a0f67d7a909bbc58232fabbd と同一の試験内容）。最後の正常値がHTTP上でstaleとなりvaluesが空になること、新しいsequence=43の状態フレームのみでfreshに復帰すること、後続のsequence>=44をMCAPから読戻せることを確認した。MCP job 561077904a1c4a29、全8試験群・最終VCAN integration PASS、終了コード0、監視3ノード正常終了。Python構文・git差分検査PASS。製品コードは変更なし。colcon直接実行はROS underlay未読込みによりament_package importで失敗し、既存の同一製品ソースのビルド成果物を使って試験した。当時は現ブランチでの再ビルドが未完了だった。2026-12-08、専用コマンド balancing-pi-build による再ビルドは4パッケージPASS（job 054686bf43cd4312、終了0）。同じ試験HEAD 88befc5で隔離vcan全8群・最終PASS、全3ノード正常終了（job 7511efb401f74c5c、終了0）。物理CAN・実機・外部ブラウザは未検証。

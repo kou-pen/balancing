@@ -116,6 +116,18 @@ def run(directory, *, isolated_vcan=False):
             print("PASS vcan -> actual receiver launch -> HTTP" if isolated_vcan else
                   "PASS actual launch ROS receive -> HTTP", flush=True)
 
+            if isolated_vcan:
+                # バスが無通信でもROSノードは状態を周期配信する。最後の値を
+                # Webが新規の状態として扱わず、期限切れで数値を消すことを確認。
+                expired = until(lambda: v if (v := get("/api/state")["power"])["quality"] == "stale"
+                                else None, "vcan status expires on HTTP", 3)
+                assert not expired["values"], expired
+                # 新規フレームだけで復帰することを実バス経由で確認する。
+                send(43)
+                until(lambda: (v := get("/api/state")["power"])["quality"] == "fresh"
+                      and v["values"]["sequence"] == 43, "vcan status recovery on HTTP", .5)
+                print("PASS vcan silence expires Web status; fresh frame recovers", flush=True)
+
             topic = ns + "/power/status"
             status = until(lambda: s if topic in (s := get("/api/recording"))["available"] else None,
                            "record graph")
@@ -130,7 +142,7 @@ def run(directory, *, isolated_vcan=False):
             path = Path(running["path"])
             assert path.parent == bag_dir
             until(lambda: node.count_subscribers("power/status") >= 2, "recorder discovery")
-            for seq in range(43, 63):
+            for seq in range(44, 64):
                 send(seq)
                 time.sleep(.03)
             # Launch全体をSIGINT終了。Webのfinallyが独立recorderを閉じることを検証。
@@ -145,7 +157,7 @@ def run(directory, *, isolated_vcan=False):
                 name, raw, _ = reader.read_next()
                 if name == topic:
                     values.append(deserialize_message(raw, PowerStatus))
-            assert any(m.has_sample and m.sequence >= 43 for m in values), "record payload missing"
+            assert any(m.has_sample and m.sequence >= 44 for m in values), "record payload missing"
             # Webは閉じ、CAN側publisherもgraphから消えることを確認。
             end = time.monotonic() + 5
             while node.count_publishers("power/status") > 0 or (isolated_vcan and node.count_publishers("from_can_bus") > 0):
