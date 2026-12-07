@@ -1,53 +1,35 @@
 #!/usr/bin/env python3
 """実twist_muxと時刻検査を独立Zenoh上で検証。CANノードは起動しない。"""
 import os
-import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
 import rclpy
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from geometry_msgs.msg import TwistStamped
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
+    os.environ["RMW_IMPLEMENTATION"] = "rmw_zenoh_cpp"
+    os.environ["ROS_DOMAIN_ID"] = "178"
+    os.environ["ZENOH_ROUTER_CHECK_ATTEMPTS"] = "-1"
+    os.environ.pop("ZENOH_SESSION_CONFIG_URI", None)
+    os.environ["ZENOH_CONFIG_OVERRIDE"] = (
+        'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
+        'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"')
     processes, logs = [], []
     node = None
 
-    def start(package, executable, args):
-        log = (directory / (executable + ".log")).open("w+")
-        logs.append(log)
-        process = subprocess.Popen(
-            [str(Path(get_package_prefix(package)) / "lib" / package / executable), *args],
-            stdout=log, stderr=subprocess.STDOUT)
-        processes.append(process)
-        return process
-
     try:
-        router = start("rmw_zenoh_cpp", "rmw_zenohd", [])
-        deadline = time.monotonic() + 8
-        while True:
-            assert router.poll() is None and time.monotonic() < deadline
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                    break
-            except OSError:
-                time.sleep(0.05)
-        ns = f"/balancing_mux_test_{os.getpid()}"
-        config = Path(get_package_share_directory("balancing_bringup")) / "config/manual_twist_mux.yaml"
-        # 本番候補と同じyamlを使う。テストの名前空間に合わせてノードキーだけ置換。
-        test_config = directory / "manual_twist_mux.yaml"
-        test_config.write_text(config.read_text().replace("twist_mux:", ns + "/twist_mux:", 1))
-        args = ["--ros-args", "-r", f"__ns:={ns}"]
-        start("twist_mux", "twist_mux", args + ["--params-file", str(test_config),
-                                               "-r", "cmd_vel_out:=cmd_vel_mux"])
-        start("balancing_bringup", "manual_command_guard", args)
+        log = (directory / "launch.log").open("w+")
+        logs.append(log)
+        processes.append(subprocess.Popen(
+            ["ros2", "launch", "balancing_bringup", "manual_command.launch.py"],
+            stdout=log, stderr=subprocess.STDOUT))
         rclpy.init()
-        node = rclpy.create_node("test_client", namespace=ns)
+        node = rclpy.create_node("test_client")
         manual = node.create_publisher(TwistStamped, "cmd_vel_manual", 1)
         auto = node.create_publisher(TwistStamped, "cmd_vel_auto", 1)
         output, mux_output = [], []
@@ -96,7 +78,9 @@ def run(directory):
         until(lambda: manual.get_subscription_count() > 0 and
               node.count_subscribers("cmd_vel_mux") >= 2 and
               node.count_publishers("cmd_vel") > 0, "discovery", 12)
-        drain()
+        # graph発見はpeer間のデータ経路の確立を保証しない。
+        # 起動試験の待ち時間だけを延ばす。100msの指令鮮度条件は変更しない。
+        drain(1.0)
         assert auto.get_subscription_count() == 0, "autonomous input must not be registered"
         assert not output
         v = message()

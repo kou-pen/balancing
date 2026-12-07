@@ -326,7 +326,7 @@ flowchart LR
 
 [隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（4試験群PASS）。
 
-[監視・記録用Launch](development/pi-monitor-launch.md)に起動対象と既存routerの境界を掲載する。SocketCAN・実機操作は起動しない。
+[監視・記録用Launch](development/pi-monitor-launch.md)に起動対象とrouterなしpeer通信の境界を掲載する。SocketCAN・実機操作は起動しない。
 
 [Web非駆動入力試験](design/pi-web-input-test.md)にHTTP入力と試験キャッシュの境界を掲載する。
 

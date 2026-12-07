@@ -31,4 +31,4 @@ twist_mux 4.5.0の受信時刻によるタイムアウトだけでは、ネッ�
 
 Balancing VMに導入済みのJazzy / twist_mux 4.5.0を使用。試験は独立loopback Zenohで実ノード2個に人工TwistStampedを与え、cmd_velを観測する。実CAN、vcan、モータ、操作サービスを起動しない。[検証記録](../verification/pi-manual-mux-host.md)。
 
-起動定義は通常のROS 2 launchファイル。Zenoh router・CAN接続・Web UIをまとめた全体起動は後続とする。今回はvcan本試験をユーザー指示で保留し、別ブランチで進めた。
+手動Launchもrmw_zenoh_cppのrouterなしpeer方式を使用する。CAN接続・Web UIをまとめた全体起動は後続とする。従来のrouter利用の試験記録は当時の構成を示す。

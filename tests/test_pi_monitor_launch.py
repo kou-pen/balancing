@@ -13,34 +13,28 @@ from pathlib import Path
 
 import rclpy
 import rosbag2_py
-from ament_index_python.packages import get_package_prefix
 from can_msgs.msg import Frame
 from rclpy.serialization import deserialize_message
 from balancing_interfaces.msg import PowerStatus
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
+    os.environ["RMW_IMPLEMENTATION"] = "rmw_zenoh_cpp"
+    os.environ["ROS_DOMAIN_ID"] = "177"
+    os.environ["ZENOH_ROUTER_CHECK_ATTEMPTS"] = "-1"
+    os.environ.pop("ZENOH_SESSION_CONFIG_URI", None)
+    os.environ["ZENOH_CONFIG_OVERRIDE"] = (
+        'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
+        'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"')
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         http_port = sock.getsockname()[1]
     ns = f"/monitor_launch_{os.getpid()}"
     url = f"http://127.0.0.1:{http_port}"
-    router = launch = node = None
-    with (directory / "router.log").open("w+") as router_log, (directory / "launch.log").open("w+") as launch_log:
+    launch = node = None
+    with (directory / "launch.log").open("w+") as launch_log:
         try:
-            router = subprocess.Popen([str(Path(get_package_prefix("rmw_zenoh_cpp")) /
-                                           "lib/rmw_zenoh_cpp/rmw_zenohd")],
-                                      stdout=router_log, stderr=subprocess.STDOUT)
-            end = time.monotonic() + 8
-            while True:
-                assert router.poll() is None and time.monotonic() < end, "router start"
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=.1):
-                        break
-                except OSError:
-                    time.sleep(.05)
             bag_dir = directory / "bags"
             launch = subprocess.Popen(["ros2", "launch", "balancing_bringup", "monitor.launch.py",
                                        f"namespace:={ns}", "web_host:=127.0.0.1", f"web_port:={http_port}", f"bag_dir:={bag_dir}"],
@@ -76,7 +70,7 @@ def run(directory):
             assert not any(name.endswith("/robot/operate") for name, _ in node.get_service_names_and_types())
             assert not any("socket_can" in name for name, _ in node.get_node_names_and_namespaces())
             assert get("/api/state")["power"]["quality"] == "unknown"
-            print("PASS launch monitor only; no operation or physical CAN endpoints", flush=True)
+            print("PASS routerless peer discovery; no operation or physical CAN endpoints", flush=True)
 
             def send(seq):
                 raw = struct.pack(">BBHHH", 2, 0, 0, seq, 0)
@@ -133,8 +127,7 @@ def run(directory):
             if rclpy.ok():
                 rclpy.shutdown()
             stop(launch)
-            stop(router)
-            for log in (router_log, launch_log):
+            for log in (launch_log,):
                 log.seek(0)
                 print(log.read()[-4000:])
 
