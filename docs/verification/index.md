@@ -24,6 +24,7 @@
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
 - [Pi CAN受信境界](pi-can-peer-host.md)（ROS未接続）
 - [Pi 状態鮮度・要求照合](pi-peer-state-host.md)（ホスト検証・ROS未接続）
+- [Pi ROS 2インターフェース](pi-ros-interfaces-host.md)（公式パーサー・静的試験）
 
 ## 機能別の記録
 

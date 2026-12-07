@@ -201,3 +201,7 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 | [PeerState.hpp](../../raspberry_pi/src/balancing_can/include/balancing/pi/PeerState.hpp) | [PeerState.cpp](../../raspberry_pi/src/balancing_can/src/PeerState.cpp) | 状態の鮮度、引渡し済み要求の照合、受信欠落時の失効（ホスト検証済み） |
 
 [PI-01〜07仕様](../specs/boards/pi.md)・[検証記録](../verification/pi-can-peer-host.md)。ROSノードは未接続。
+
+## Raspberry Pi — ROS 2型定義
+
+[balancing_interfaces](pi-ros-interfaces.md) の msg/・srv/ の一覧、単位、状態鮮度、操作受付と応答の対応を参照。ノード接続は未実装。
