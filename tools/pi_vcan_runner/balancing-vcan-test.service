@@ -1,0 +1,15 @@
+[Unit]
+Description=Balancing isolated vcan integration test
+
+[Service]
+Type=oneshot
+# rootで行うのはカーネルモジュールと新規netnsの固定設定のみ。
+# リポジトリのスクリプト・ROS環境はrunuser後の通常ユーザーで実行する。
+ExecStartPre=/usr/sbin/runuser -u dev-admin -- /bin/bash /home/dev-admin/chatgpt-workspace/balancing-bench-operation/tools/pi_vcan_runner/job.sh begin
+ExecStartPre=/usr/sbin/modprobe vcan
+ExecStart=/usr/bin/unshare --net --fork --kill-child /bin/bash -eu -c "/usr/bin/ip link set lo up multicast on; /usr/bin/ip link add dev vcanbaltest type vcan; /usr/bin/ip link set vcanbaltest up; exec /usr/sbin/runuser -u dev-admin -- /bin/bash /home/dev-admin/chatgpt-workspace/balancing-bench-operation/tools/pi_vcan_runner/job.sh run"
+ExecStopPost=/usr/sbin/runuser -u dev-admin -- /bin/bash /home/dev-admin/chatgpt-workspace/balancing-bench-operation/tools/pi_vcan_runner/job.sh finish ${SERVICE_RESULT} ${EXIT_STATUS}
+TimeoutStartSec=150
+TimeoutStopSec=15
+KillMode=control-group
+NoNewPrivileges=yes
