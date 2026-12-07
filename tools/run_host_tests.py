@@ -679,4 +679,6 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_recorder.py")],
 # vcan本試験は隔離名前空間で実行する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_vcan_guard.py")],
                check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_manual_input_test.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

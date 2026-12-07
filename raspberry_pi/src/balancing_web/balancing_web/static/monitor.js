@@ -254,3 +254,121 @@ for (const button of opButtons) button.addEventListener("click", async ()=>{
   finally { opReady=false; opBusy=false; opUpdateButtons(); }
 });
 opPoll();
+
+// 実機非接続のUI試験。押下中だけ新しいサンプルを送り、解放・画面離脱で停止する。
+const inputPanel = document.getElementById("manual-input-test");
+const inputHold = document.getElementById("input-hold");
+const inputForward = document.getElementById("input-forward");
+const inputTurn = document.getElementById("input-turn");
+const inputStatus = document.getElementById("input-status");
+const inputValue = document.getElementById("input-value");
+let inputToken = null, inputSession = null, inputHeld = false, inputGeneration = 0;
+let inputSequence = 0, inputReady = false, inputOpening = false;
+for (const axis of [inputForward,inputTurn]) {
+  axis.addEventListener("input",()=> {
+    document.getElementById(axis.id+"-value").textContent = Number(axis.value).toFixed(2);
+  });
+}
+async function inputPost(action,body,token) {
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(),150);
+  try {
+    const response = await fetch("/api/input-test/"+action,{method:"POST",cache:"no-store",
+      headers:{"Content-Type":"application/json","X-Recording-Token":token},
+      body:JSON.stringify(body),signal:controller.signal});
+    if (!response.ok) throw Error("input test rejected");
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+function resetInputAxes() {
+  for (const axis of [inputForward,inputTurn]) {
+    axis.value = "0";
+    document.getElementById(axis.id+"-value").textContent = "0.00";
+  }
+}
+function releaseInput() {
+  ++inputGeneration;
+  inputHeld = false;
+  const session = inputSession, token = inputToken;
+  inputSession = null;
+  resetInputAxes();
+  if (session && token) inputPost("release",{session},token).catch(()=>{});
+}
+async function sendInput(generation,session,token) {
+  if (!inputHeld || generation !== inputGeneration || document.hidden) return;
+  try {
+    await inputPost("update",{session,sequence:++inputSequence,
+      forward:Number(inputForward.value),turn:Number(inputTurn.value)},token);
+  } catch (_) {
+    if (generation === inputGeneration) releaseInput();
+    return;
+  }
+  if (inputHeld && generation === inputGeneration) {
+    setTimeout(()=>sendInput(generation,session,token),60);
+  }
+}
+async function beginInput() {
+  if (!inputReady || inputOpening || inputHeld || document.hidden || !inputToken) return;
+  inputHeld = true;
+  inputOpening = true;
+  const generation = ++inputGeneration, token = inputToken;
+  try {
+    const data = await inputPost("open",{},token);
+    // 解放後に到着したopen応答は旧セッションとして破棄する。
+    if (generation !== inputGeneration || !inputHeld || document.hidden) {
+      inputPost("release",{session:data.session},token).catch(()=>{});
+      return;
+    }
+    inputSession = data.session;
+    inputSequence = 0;
+    sendInput(generation,inputSession,token);
+  } catch (_) {
+    if (generation === inputGeneration) releaseInput();
+  } finally { inputOpening = false; }
+}
+inputHold.addEventListener("pointerdown",event=>{
+  if (!event.isPrimary || event.button !== 0 || inputHold.disabled) return;
+  inputHold.setPointerCapture(event.pointerId);
+  beginInput();
+});
+for (const event of ["pointerup","pointercancel","lostpointercapture"]) {
+  inputHold.addEventListener(event,releaseInput);
+}
+inputHold.addEventListener("keydown",event=>{
+  if (event.code !== "Space" && event.code !== "Enter") return;
+  event.preventDefault();
+  if (!event.repeat) beginInput();
+});
+inputHold.addEventListener("keyup",event=>{
+  if (event.code === "Space" || event.code === "Enter") releaseInput();
+});
+inputHold.addEventListener("blur",releaseInput);
+window.addEventListener("blur",releaseInput);
+window.addEventListener("pagehide",releaseInput);
+document.addEventListener("visibilitychange",()=>{ if (document.hidden) releaseInput(); });
+async function inputPoll() {
+  const generation = inputGeneration;
+  const sent = performance.now();
+  try {
+    const data = await bagFetch("/api/input-test");
+    if (generation !== inputGeneration) return;
+    if (performance.now()-sent >= 250) throw Error("stale input status");
+    inputPanel.hidden = !data.enabled;
+    inputToken = data.token;
+    inputReady = data.enabled && !document.hidden;
+    inputHold.disabled = !inputReady;
+    if (inputSession && !data.active) releaseInput();
+    inputStatus.textContent = data.active ? "試験セッション有効" : "入力なし";
+    inputValue.textContent = data.value ? "前後 "+data.value.forward.toFixed(2)
+      +" / 旋回 "+data.value.turn.toFixed(2)+" / #"+data.value.sequence : "—";
+  } catch (_) {
+    if (generation !== inputGeneration) return;
+    releaseInput();
+    inputToken = null; inputReady = false; inputHold.disabled = true;
+    inputStatus.textContent = "通信未確認";
+    inputValue.textContent = "—";
+  } finally {
+    setTimeout(inputPoll,100);
+  }
+}
+inputPoll();

@@ -14,6 +14,7 @@ from werkzeug.serving import make_server
 from .state import MonitorState
 from .recorder import Recorder
 from .operation_test import OperationTest
+from .manual_input_test import ManualInputTest
 
 
 class MonitorNode(Node):
@@ -45,7 +46,7 @@ class MonitorNode(Node):
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder, operation=None):
+def create_app(state, recorder, operation=None, manual_input=None):
     """状態取得・記録受付・明示試験モードの操作受付。"""
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
@@ -56,7 +57,7 @@ def create_app(state, recorder, operation=None):
         # loopback固定に加えてHostを検査しDNS rebindingを避ける。
         if request.host.split(":")[0] not in ("127.0.0.1", "localhost"):
             abort(403)
-        if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/")):
+        if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/", "/api/input-test/")):
             origin = request.headers.get("Origin")
             if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
                     request.headers.get("X-Recording-Token", ""), token):
@@ -120,12 +121,38 @@ def create_app(state, recorder, operation=None):
             return jsonify(error=str(exc)), 409
         return jsonify(id=key, accepted=True), 202
 
+    @app.get("/api/input-test")
+    def input_status():
+        return jsonify(**(manual_input.snapshot() if manual_input is not None else
+                          {"enabled": False, "active": False, "value": None}), token=token)
+
+    @app.post("/api/input-test/<action>")
+    def input_action(action):
+        if manual_input is None:
+            return jsonify(error="input test disabled"), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify(error="invalid request"), 400
+        try:
+            if action == "open" and not body:
+                return jsonify(session=manual_input.open()), 201
+            if action == "update" and set(body) == {"session", "sequence", "forward", "turn"}:
+                manual_input.update(**body)
+            elif action == "release" and set(body) == {"session"}:
+                manual_input.release(body["session"])
+            else:
+                return jsonify(error="invalid request"), 400
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 409
+        return jsonify(accepted=True)
+
     return app
 
 
 def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording (loopback only)")
     parser.add_argument("--enable-operation-test", action="store_true")
+    parser.add_argument("--enable-input-test", action="store_true")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
@@ -145,7 +172,8 @@ def main():
         node = MonitorNode(state, recorder)
         operation = OperationTest(node) if args.enable_operation_test else None
         # 未認証の初期監視UIをLANへ公開しない。外部公開はアクセス制御を決めてから。
-        server = make_server("127.0.0.1", args.port, create_app(state, recorder, operation), threaded=True)
+        manual_input = ManualInputTest() if args.enable_input_test else None
+        server = make_server("127.0.0.1", args.port, create_app(state, recorder, operation, manual_input), threaded=True)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         node.get_logger().info(f"Monitor and recording: http://127.0.0.1:{args.port}")

@@ -21,6 +21,15 @@
 <p id="op-error" role="alert"></p>
 <div id="op-results"></div>
 </section>
+<section class="panel" id="manual-input-test" hidden>
+<h2>手動入力テスト（機体未接続）</h2>
+<p>正規化した入力値の確認専用。速度指令は発行しません。</p>
+<div><label>前後 <input type="range" id="input-forward" min="-1" max="1" step="0.05" value="0"><output id="input-forward-value">0.00</output></label></div>
+<div><label>旋回 <input type="range" id="input-turn" min="-1" max="1" step="0.05" value="0"><output id="input-turn-value">0.00</output></label></div>
+<button id="input-hold" disabled>押している間だけ入力を試験</button>
+<p id="input-status" role="status">未確認</p>
+<p id="input-value">—</p>
+</section>
 <h2>rosbag2 記録</h2>
 <section class="panel" id="recording">
 <p id="bag-status" role="status">記録状態未確認</p>
