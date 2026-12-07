@@ -11,6 +11,7 @@
 | [todo/](todo/roadmap.md) | 未完了の作業・受入条件 |
 | [verification/](verification/index.md) | 日付・コミット付きの検証証拠。旧実装の記録も保持 |
 | [development/](development/editor.md) | 開発環境・Git・運用 |
+| [Pi・ROS 2環境構築](development/pi-ros-setup.md) | Ubuntu 24.04 / Jazzy、依存導入・ビルド |
 | [ai/](ai/context.md) | AI専用の参照順 |
 | `assets/` | DoxygenとMermaidの表示設定 |
 
