@@ -118,3 +118,81 @@ document.addEventListener("visibilitychange",()=>{
   connection.textContent = "HTTP 状態未確認";
 });
 poll();
+
+// 記録管理のHTTP処理は状態表示のpollから独立。自動再送せず結果は再取得する。
+const bagStatus = document.getElementById("bag-status");
+const bagTopics = document.getElementById("bag-topics");
+const bagStart = document.getElementById("bag-start");
+const bagStop = document.getElementById("bag-stop");
+const bagError = document.getElementById("bag-error");
+let bagToken = null, bagBusy = false, bagKnown = false, bagActive = false, bagGraph = false;
+let bagEpoch = 0;
+function bagButtons() {
+  bagStart.disabled = bagBusy || !bagKnown || bagActive || !bagGraph;
+  bagStop.disabled = bagBusy || !bagKnown || !bagActive;
+}
+async function bagFetch(path, options = {}) {
+  const c = new AbortController();
+  const timer = setTimeout(()=>c.abort(), 2000);
+  try {
+    const response = await fetch(path, {...options, cache:"no-store",signal:c.signal});
+    if (!response.ok) throw Error("HTTP " + response.status);
+    return await response.json();
+  } finally { clearTimeout(timer); }
+}
+function bagRender(data) {
+  bagToken = data.token;
+  bagKnown = true;
+  bagActive = ["starting","running","stopping"].includes(data.phase);
+  bagGraph = data.graph_fresh;
+  bagStatus.textContent = ({idle:"停止中",starting:"開始受付",running:"記録プロセス稼働中",stopping:"終了処理中",finished:"終了・metadataあり",error:"記録異常"})[data.phase] ?? "不明";
+  document.getElementById("bag-path").textContent = data.path ?? "";
+  document.getElementById("bag-detail").textContent = data.detail ?? "";
+  const chosen = new Set([...bagTopics.querySelectorAll("input:checked")].map(e=>e.value));
+  const entries = Object.entries(data.available).sort(([a],[b])=>a.localeCompare(b));
+  const key = JSON.stringify(entries);
+  if (bagTopics.dataset.key !== key) {
+    bagTopics.replaceChildren();
+    for (const [name,types] of entries) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox"; input.value = name; input.checked = chosen.has(name);
+      label.append(input, document.createTextNode(" "+name+" ("+types.join(", ")+")"));
+      bagTopics.append(label);
+    }
+    bagTopics.dataset.key = key;
+  }
+  bagButtons();
+}
+async function bagPoll() {
+  if (!bagBusy) {
+    const epoch = bagEpoch;
+    try {
+      const data = await bagFetch("/api/recording");
+      if (!bagBusy && epoch === bagEpoch) bagRender(data);
+    } catch (_) {
+      if (!bagBusy && epoch === bagEpoch) { bagKnown=false; bagToken=null; bagStatus.textContent="記録状態未確認"; bagButtons(); }
+    }
+  }
+  setTimeout(bagPoll,500);
+}
+async function bagAction(action) {
+  if (bagBusy || !bagKnown || !bagToken) return;
+  const mode = document.querySelector("input[name=bag-mode]:checked").value;
+  const topics = mode === "selected" ? [...bagTopics.querySelectorAll("input:checked")].map(e=>e.value) : [];
+  if (action === "start" && mode === "selected" && !topics.length) {
+    bagError.textContent="トピックを選択してください"; return;
+  }
+  ++bagEpoch; bagBusy=true; bagButtons(); bagError.textContent="";
+  try {
+    await bagFetch("/api/recording/"+action,{method:"POST",
+      headers:{"Content-Type":"application/json","X-Recording-Token":bagToken},
+      body:JSON.stringify(action === "start" ? {mode,topics} : {})});
+  } catch (_) { bagError.textContent="操作結果未確認または拒否。自動再送しません。"; }
+  finally {
+    bagKnown=false; bagBusy=false; bagButtons();
+  }
+}
+bagStart.addEventListener("click",()=>bagAction("start"));
+bagStop.addEventListener("click",()=>bagAction("stop"));
+bagPoll();
