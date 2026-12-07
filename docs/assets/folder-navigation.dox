@@ -854,6 +854,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | <a href="CanPeer_8hpp_source.html">CanPeer.hpp</a> | Pi受信16型と送信候補 |
 | <a href="PeerState_8hpp_source.html">PeerState.hpp</a> | 時刻付き状態・応答照合の公開API |
 | <a href="OperationGate_8hpp_source.html">OperationGate.hpp</a> | 操作受付候補の事前検査・符号化 |
+| <a href="MotionCandidate_8hpp_source.html">MotionCandidate.hpp</a> | 人工速度指令候補のAPIと時刻境界 |
 */
 
 /** @page folder_pi_can_src src/
@@ -866,6 +867,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | <a href="PeerState_8cpp_source.html">PeerState.cpp</a> | 状態期限・要求番号照合・欠落時の失効 |
 | <a href="CanReceiveNode_8cpp_source.html">CanReceiveNode.cpp</a> | 通常は受信専用、試験モードで操作受付・応答照合 |
 | <a href="OperationGate_8cpp_source.html">OperationGate.cpp</a> | 状態条件の事前検査とCAN候補生成 |
+| <a href="MotionCandidate_8cpp_source.html">MotionCandidate.cpp</a> | 速度指令の鮮度・範囲・状態検査と既存Codecによる候補生成 |
 */
 
 /** @page folder_pi_interfaces balancing_interfaces/

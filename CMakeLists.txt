@@ -504,6 +504,7 @@ add_library(balancing_pi_can_peer STATIC
     ${PI_CAN}/src/CanPeer.cpp
     ${PI_CAN}/src/PeerState.cpp
     ${PI_CAN}/src/OperationGate.cpp
+    ${PI_CAN}/src/MotionCandidate.cpp
     ${F446_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
@@ -522,6 +523,11 @@ add_executable(balancing_pi_operation_gate_tests tests/test_pi_operation_gate.cp
 target_link_libraries(balancing_pi_operation_gate_tests PRIVATE balancing_pi_can_peer)
 target_compile_options(balancing_pi_operation_gate_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_pi_operation_gate_tests COMMAND balancing_pi_operation_gate_tests)
+
+add_executable(balancing_pi_motion_candidate_tests tests/test_pi_motion_candidate.cpp)
+target_link_libraries(balancing_pi_motion_candidate_tests PRIVATE balancing_pi_can_peer)
+target_compile_options(balancing_pi_motion_candidate_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_pi_motion_candidate_tests COMMAND balancing_pi_motion_candidate_tests)
 
 add_executable(balancing_pi_peer_state_tests tests/test_pi_peer_state.cpp)
 target_link_libraries(balancing_pi_peer_state_tests PRIVATE balancing_pi_can_peer)

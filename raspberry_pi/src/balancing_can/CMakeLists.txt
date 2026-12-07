@@ -12,6 +12,7 @@ add_library(balancing_pi_can_peer STATIC
     src/CanPeer.cpp
     src/PeerState.cpp
     src/OperationGate.cpp
+    src/MotionCandidate.cpp
     ${SHARED_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/RemoteControlCodec.cpp
     ${SHARED_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp

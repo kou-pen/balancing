@@ -13,6 +13,8 @@
 
 #127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。
 
+速度指令候補のレビュー版は[Pi速度指令候補のホスト検証](pi-motion-candidate-host.md)を参照。ROS送信未接続。
+
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 
 | 項目 | 結果 |
