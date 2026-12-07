@@ -33,3 +33,19 @@ master decfacc（#124統合）から、ユーザー指示でrmw_zenoh_cppのpeer
 | 通常・UBSanホスト回帰 | PASS（1b310a9adf554e2e） |
 
 手動Launch初回はgraph発見後の最初の入力がmuxに届いたがguard出力なし（3527cc3b971340f4）。再試験で合格し、試験クライアントのgraph発見後待ち時間を0.15秒から1秒に変更した上で2回連続合格。起動時の初回データ経路の確立は未保証であり、100msの鮮度閾値や実装は変更しない。原因の厳密な特定・長時間試験・Pi実機の通信は未実施。routerなしでの実vcan・操作サービスの再検証は別工程。既存の試験用routerを用いる回帰試験はそのまま保持する。ROSノード間はPi内に限定し、外部PCは従来どおりLAN HTTPで接続する。
+
+## #125統合後のpeer直接通信回帰（2026-12-07）
+
+master 870117e。既存のホストROS結合試験7本を製品Launchと同じrmw_zenoh_cppのpeer設定へ変更し、一括実行した。各試験の人工入力・期待値・期限条件は保持する。共通設定はtests/test_pi_ros_receive.pyのpeer_config。監視Launch・手動Launchの試験も同じヘルパーを利用する。
+
+| 試験 | 結果 |
+|---|---|
+| test_pi_ros_receive.py | PASS：全8観測・状態・期限・不正フレーム |
+| test_pi_ros_operation.py | PASS：全7操作・候補・応答・取消し・期限 |
+| test_pi_web_monitor.py | PASS：10トピック・HTTP・鮮度 |
+| test_pi_web_operation.py | PASS：HTTP→サービス→人工CAN候補→結果 |
+| test_pi_ros_recording.py | PASS：選択/全公開トピックのMCAP記録・読戻し |
+| test_pi_manual_mux.py | PASS：手動mux・時刻検査 |
+| test_pi_monitor_launch.py | PASS：監視Launch・記録の終了確定 |
+
+一括試験job 6b2c99e4b5804ec9、終了コード0。製品ソース・鮮度閾値・CAN契約に変更なし。vcan本試験は管理者権限を必要とするため今回は既存router方式のまま保持（#117で2回合格済み）。routerなしでのvcan本試験、実機CAN、外部PCブラウザ、長時間負荷は未検証。テスト用のrouter設定ヘルパーは既存vcan試験専用として残す。
