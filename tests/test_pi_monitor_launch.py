@@ -19,23 +19,38 @@ from balancing_interfaces.msg import PowerStatus
 from test_pi_ros_receive import peer_config, stop
 
 
-def run(directory):
+def run(directory, *, isolated_vcan=False):
+    if isolated_vcan:
+        # 実バスの名前は指定させない。物理CAN・通常ネットワークでは起動前に拒否。
+        from test_pi_vcan_integration import INTERFACE, preflight
+        preflight()
     peer_config()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         http_port = sock.getsockname()[1]
     ns = f"/monitor_launch_{os.getpid()}"
     url = f"http://127.0.0.1:{http_port}"
-    launch = node = None
+    launch = node = bus = None
     with (directory / "launch.log").open("w+") as launch_log:
         try:
             bag_dir = directory / "bags"
-            launch = subprocess.Popen(["ros2", "launch", "balancing_bringup", "monitor.launch.py",
-                                       f"namespace:={ns}", "web_host:=127.0.0.1", f"web_port:={http_port}", f"bag_dir:={bag_dir}"],
-                                      stdout=launch_log, stderr=subprocess.STDOUT)
+            argv = ["ros2", "launch", "balancing_bringup", "monitor.launch.py",
+                    f"namespace:={ns}", "web_host:=127.0.0.1", f"web_port:={http_port}",
+                    f"bag_dir:={bag_dir}"]
+            if isolated_vcan:
+                argv.append(f"can_interface:={INTERFACE}")
+            launch = subprocess.Popen(argv, stdout=launch_log, stderr=subprocess.STDOUT)
             rclpy.init()
             node = rclpy.create_node("launch_test", namespace=ns)
-            pub = node.create_publisher(Frame, "from_can_bus", 10)
+            if isolated_vcan:
+                from lifecycle_msgs.srv import GetState
+                from lifecycle_msgs.msg import State
+                lifecycle = node.create_client(GetState, "socket_can_receiver/get_state")
+                bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+                bus.bind((INTERFACE,))
+                pub = None
+            else:
+                pub = node.create_publisher(Frame, "from_can_bus", 10)
 
             def until(fn, label, timeout=10):
                 end = time.monotonic() + timeout
@@ -55,27 +70,51 @@ def run(directory):
                 with urllib.request.urlopen(url + path, timeout=.5) as response:
                     return json.load(response)
 
-            until(lambda: pub.get_subscription_count() > 0 and get("/api/recording")["graph_fresh"],
-                  "monitor discovery")
+            if isolated_vcan:
+                until(lifecycle.service_is_ready, "SocketCAN lifecycle discovery", 12)
+                # Launch自身の自動activateを待つ。試験クライアントは遷移を要求しない。
+                end = time.monotonic() + 12
+                while True:
+                    future = lifecycle.call_async(GetState.Request())
+                    until(future.done, "SocketCAN lifecycle state")
+                    if future.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
+                        break
+                    assert time.monotonic() < end, "receiver not active"
+                    time.sleep(.05)
+                node.destroy_client(lifecycle)
+                until(lambda: node.count_publishers("from_can_bus") > 0 and
+                      node.count_subscribers("from_can_bus") > 0 and
+                      get("/api/recording")["graph_fresh"], "SocketCAN monitor discovery")
+                time.sleep(1)
+            else:
+                until(lambda: pub.get_subscription_count() > 0 and get("/api/recording")["graph_fresh"],
+                      "monitor discovery")
             assert not get("/api/operation")["enabled"]
             assert not node.count_publishers("to_can_bus")
             assert not node.count_publishers("operation_frame_candidate")
             assert not node.count_publishers("cmd_vel")
             assert not any(name.endswith("/robot/operate") for name, _ in node.get_service_names_and_types())
-            assert not any("socket_can" in name for name, _ in node.get_node_names_and_namespaces())
+            can_nodes = {name for name, namespace in node.get_node_names_and_namespaces()
+                         if namespace == ns and "socket_can" in name}
+            assert can_nodes == ({"socket_can_receiver"} if isolated_vcan else set()), can_nodes
             assert get("/api/state")["power"]["quality"] == "unknown"
-            print("PASS routerless peer discovery; no operation or physical CAN endpoints", flush=True)
+            print("PASS routerless monitor discovery; receiver only" if isolated_vcan else
+                  "PASS routerless peer discovery; no operation or physical CAN endpoints", flush=True)
 
             def send(seq):
                 raw = struct.pack(">BBHHH", 2, 0, 0, seq, 0)
-                frame = Frame(id=0x0840BC03, is_extended=True, dlc=8, data=list(raw))
-                frame.header.stamp.sec, frame.header.stamp.nanosec = divmod(time.time_ns(), 10**9)
-                pub.publish(frame)
+                if isolated_vcan:
+                    assert bus.send(struct.pack("=IB3x8s", 0x0840BC03 | socket.CAN_EFF_FLAG, 8, raw)) == 16
+                else:
+                    frame = Frame(id=0x0840BC03, is_extended=True, dlc=8, data=list(raw))
+                    frame.header.stamp.sec, frame.header.stamp.nanosec = divmod(time.time_ns(), 10**9)
+                    pub.publish(frame)
 
             send(42)
             until(lambda: (v := get("/api/state")["power"])["quality"] == "fresh"
                   and v["values"]["sequence"] == 42, "CAN to HTTP", .5)
-            print("PASS actual launch ROS receive -> HTTP", flush=True)
+            print("PASS vcan -> actual receiver launch -> HTTP" if isolated_vcan else
+                  "PASS actual launch ROS receive -> HTTP", flush=True)
 
             topic = ns + "/power/status"
             status = until(lambda: s if topic in (s := get("/api/recording"))["available"] else None,
@@ -109,13 +148,15 @@ def run(directory):
             assert any(m.has_sample and m.sequence >= 43 for m in values), "record payload missing"
             # Webは閉じ、CAN側publisherもgraphから消えることを確認。
             end = time.monotonic() + 5
-            while node.count_publishers("power/status") > 0:
+            while node.count_publishers("power/status") > 0 or (isolated_vcan and node.count_publishers("from_can_bus") > 0):
                 assert time.monotonic() < end, "receiver still present"
                 rclpy.spin_once(node, timeout_sec=.05)
             with socket.socket() as sock:
                 assert sock.connect_ex(("127.0.0.1", http_port)) != 0, "HTTP still listening"
-            print("PASS launch shutdown finalizes MCAP and stops both nodes", flush=True)
+            print("PASS launch shutdown finalizes MCAP and stops managed nodes", flush=True)
         finally:
+            if bus is not None:
+                bus.close()
             if node is not None:
                 node.destroy_node()
             if rclpy.ok():

@@ -41,9 +41,9 @@ def run(directory):
     from lifecycle_msgs.srv import ChangeState
     from lifecycle_msgs.msg import Transition
     from rclpy.qos import QoSProfile, ReliabilityPolicy
-    from test_pi_ros_receive import loopback_configs, stop
+    from test_pi_ros_receive import peer_config, stop
 
-    port = loopback_configs(directory)
+    peer_config()
     processes, logs = [], []
     node = bus = None
 
@@ -57,15 +57,6 @@ def run(directory):
         return process
 
     try:
-        router = start("rmw_zenoh_cpp", "rmw_zenohd", [])
-        deadline = time.monotonic() + 8
-        while True:
-            assert router.poll() is None and time.monotonic() < deadline, "router start"
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                    break
-            except OSError:
-                time.sleep(0.05)
         ns = f"/balancing_vcan_{os.getpid()}"
         common = ["--ros-args", "-r", f"__ns:={ns}"]
         start("balancing_can", "balancing_can_receive", common + [
@@ -137,7 +128,8 @@ def run(directory):
         until(lambda: client.service_is_ready() and node.count_publishers("from_can_bus") > 0
               and node.count_subscribers("operation_frame_candidate") > 0
               and all(k in latest for k in ("power", "robot")), "ROS discovery", 12)
-        drain()
+        # graph発見直後の経路確立待ち。既存の鮮度・応答期限は変えない。
+        drain(1.0)
 
         def send(ident, data, extended=True):
             # Linux struct can_frame: native can_id, DLC, padding, 8 bytes.
@@ -242,4 +234,10 @@ def run(directory):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-test-") as directory:
         run(Path(directory))
+    # 同じ隔離名前空間の中で、今度は製品の受信専用Launchを使う。
+    # import前に再度検査し、別のネットワークでは実行しない。
+    preflight()
+    from test_pi_monitor_launch import run as run_monitor
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-monitor-") as directory:
+        run_monitor(Path(directory), isolated_vcan=True)
     print("VCAN integration PASS")

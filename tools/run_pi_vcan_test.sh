@@ -10,7 +10,7 @@ sudo modprobe vcan
 # unshare失敗時は子コマンドを実行しない。既存インターフェースを移動・変更しない。
 # 名前空間は試験プロセス終了時に破棄。テスト本体は元のユーザーへ権限を落とす。
 sudo unshare --net --fork --kill-child bash -eu -c '
-    ip link set lo up
+    ip link set lo up multicast on
     ip link add dev vcanbaltest type vcan
     ip link set vcanbaltest up
     exec runuser -u "$1" -- bash -c '"'"'
