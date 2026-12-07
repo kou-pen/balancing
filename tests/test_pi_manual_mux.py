@@ -8,17 +8,11 @@ from pathlib import Path
 
 import rclpy
 from geometry_msgs.msg import TwistStamped
-from test_pi_ros_receive import stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    os.environ["RMW_IMPLEMENTATION"] = "rmw_zenoh_cpp"
-    os.environ["ROS_DOMAIN_ID"] = "178"
-    os.environ["ZENOH_ROUTER_CHECK_ATTEMPTS"] = "-1"
-    os.environ.pop("ZENOH_SESSION_CONFIG_URI", None)
-    os.environ["ZENOH_CONFIG_OVERRIDE"] = (
-        'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
-        'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"')
+    peer_config(178)
     processes, logs = [], []
     node = None
 

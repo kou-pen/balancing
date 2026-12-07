@@ -15,11 +15,11 @@ import rosbag2_py
 from std_msgs.msg import String
 from rclpy.serialization import deserialize_message
 from ament_index_python.packages import get_package_prefix
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
+    peer_config()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         http_port = s.getsockname()[1]
@@ -78,11 +78,6 @@ def run(directory):
         return data
 
     try:
-        start("rmw_zenoh_cpp", "rmw_zenohd", [])
-        def router_ready():
-            with socket.create_connection(("127.0.0.1", port), timeout=.1):
-                return True
-        until(router_ready, "router")
         ns = f"/bag_test_{os.getpid()}"
         start("balancing_web", "monitor", ["--port", str(http_port), "--bag-dir", str(directory / "bags"),
                                           "--ros-args", "-r", f"__ns:={ns}"])

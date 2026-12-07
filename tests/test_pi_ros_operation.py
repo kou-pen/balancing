@@ -13,26 +13,14 @@ from ament_index_python.packages import get_package_prefix
 from balancing_interfaces.msg import OperationResult, PowerStatus, RobotStatus
 from balancing_interfaces.srv import Operate
 from can_msgs.msg import Frame
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
-    router = receiver = node = None
-    with (directory / "router.log").open("w+") as router_log, \
-            (directory / "receiver.log").open("w+") as receiver_log:
+    peer_config()
+    receiver = node = None
+    with (directory / "receiver.log").open("w+") as receiver_log:
         try:
-            router = subprocess.Popen(
-                [str(Path(get_package_prefix("rmw_zenoh_cpp")) / "lib/rmw_zenoh_cpp/rmw_zenohd")],
-                stdout=router_log, stderr=subprocess.STDOUT)
-            deadline = time.monotonic() + 8
-            while True:
-                assert router.poll() is None and time.monotonic() < deadline, "router start"
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                        break
-                except OSError:
-                    time.sleep(0.05)
             namespace = f"/balancing_op_test_{os.getpid()}"
             receiver = subprocess.Popen(
                 [str(Path(get_package_prefix("balancing_can")) / "lib/balancing_can/balancing_can_receive"),
@@ -208,8 +196,7 @@ def run(directory):
             if rclpy.ok():
                 rclpy.shutdown()
             stop(receiver)
-            stop(router)
-            for log in (receiver_log, router_log):
+            for log in (receiver_log,):
                 log.seek(0)
                 print(log.read()[-2500:])
 

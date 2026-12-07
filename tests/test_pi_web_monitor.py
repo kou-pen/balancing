@@ -14,11 +14,11 @@ import rclpy
 from ament_index_python.packages import get_package_prefix
 from balancing_interfaces import msg
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from test_pi_ros_receive import loopback_configs, stop
+from test_pi_ros_receive import peer_config, stop
 
 
 def run(directory):
-    port = loopback_configs(directory)
+    peer_config()
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         http_port = s.getsockname()[1]
@@ -52,11 +52,6 @@ def run(directory):
             return json.load(response)
 
     try:
-        start("rmw_zenoh_cpp", "rmw_zenohd", [])
-        def router_ready():
-            with socket.create_connection(("127.0.0.1", port), timeout=.1):
-                return True
-        until(router_ready, "router")
         ns = f"/balancing_web_test_{os.getpid()}"
         start("balancing_web", "monitor", ["--port", str(http_port), "--ros-args", "-r", f"__ns:={ns}"])
         until(lambda: len(state()) == 10, "http ready")
