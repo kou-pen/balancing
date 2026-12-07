@@ -1,0 +1,271 @@
+#include "balancing/pi/PeerState.hpp"
+
+#include <balancing_interfaces/msg/power_status.hpp>
+#include <balancing_interfaces/msg/robot_status.hpp>
+#include <balancing_interfaces/msg/attitude_angle.hpp>
+#include <balancing_interfaces/msg/attitude_rate.hpp>
+#include <balancing_interfaces/msg/yaw_rate.hpp>
+#include <balancing_interfaces/msg/chassis_state.hpp>
+#include <balancing_interfaces/msg/wheel_state.hpp>
+#include <balancing_interfaces/msg/leg_state.hpp>
+#include <balancing_interfaces/msg/control_target.hpp>
+#include <can_msgs/msg/frame.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <rcl_interfaces/msg/parameter_descriptor.hpp>
+
+#include <array>
+#include <chrono>
+#include <cstdlib>
+#include <stdexcept>
+#include <type_traits>
+
+namespace balancing::pi {
+namespace msg = balancing_interfaces::msg;
+using namespace std::chrono;
+
+/** @brief CAN受信専用ROSノード。物理量と状態を別々に発行する。
+ * @spec{BOARD-PI-001}
+ * @spec{PROTO-REMOTE-001}
+ * @spec{PROTO-PWR-001}
+ * @warning 受信元は同一Pi上のros2_socketcan、use_bus_time=trueを前提とする。
+ * CAN送信・操作サービスは持たない。ROSの時刻は物理安全機構ではない。
+ */
+class CanReceiveNode final : public rclcpp::Node {
+public:
+    CanReceiveNode() : Node("balancing_can_receive") {
+        // 初期試験値。実機での通信期限は別途検証・確定する。
+        // 稼働中の設定変更でPeerStateの期限とROSパラメータが乖離しないよう読取専用。
+        statusAgeUs_ = readAge("status_max_age_ms", 500);
+        observationAgeUs_ = readAge("observation_max_age_ms", 250);
+        peer_ = PeerState({statusAgeUs_, 0});
+        const auto start = clockPair();
+        wallBoundaryNs_ = start.wallNs;
+        lastClock_ = start;
+
+        // 状態は周期更新して失効も通知する。履歴を再送するtransient_localは使用しない。
+        const auto stateQos = rclcpp::QoS(1).reliable().durability_volatile();
+        const auto observationQos = rclcpp::QoS(1).best_effort().durability_volatile();
+        power_ = create_publisher<msg::PowerStatus>("power/status", stateQos);
+        robot_ = create_publisher<msg::RobotStatus>("robot/status", stateQos);
+        angle_ = create_publisher<msg::AttitudeAngle>("robot/attitude", observationQos);
+        rate_ = create_publisher<msg::AttitudeRate>("robot/attitude_rate", observationQos);
+        yaw_ = create_publisher<msg::YawRate>("robot/yaw_rate", observationQos);
+        chassis_ = create_publisher<msg::ChassisState>("robot/chassis", observationQos);
+        wheel_ = create_publisher<msg::WheelState>("robot/wheel_state", observationQos);
+        left_ = create_publisher<msg::LegState>("robot/leg_left", observationQos);
+        right_ = create_publisher<msg::LegState>("robot/leg_right", observationQos);
+        target_ = create_publisher<msg::ControlTarget>("robot/control_target", observationQos);
+        // 受信バーストで異なるIDをすべてdepth=1に押し込めない。古いデータは時刻で拒否する。
+        rx_ = create_subscription<can_msgs::msg::Frame>(
+            "from_can_bus", rclcpp::QoS(64).best_effort().durability_volatile(),
+            [this](can_msgs::msg::Frame::ConstSharedPtr frame) { receive(*frame); });
+        timer_ = create_wall_timer(milliseconds(50), [this] {
+            const auto clock = checkedClock();
+            publishStatus(clock.steadyUs);
+        });
+    }
+
+private:
+    struct ClockPair {
+        std::int64_t wallNs;
+        std::uint64_t steadyUs;
+    };
+
+    /** @brief 同一ホストのCANカーネル時刻をローカル単調時刻へ換算するための採取。
+     * @spec{BOARD-PI-001}
+     */
+    static ClockPair clockPair() {
+        const auto wall = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+        const auto steady = duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+        return {wall, static_cast<std::uint64_t>(steady)};
+    }
+
+    std::uint64_t readAge(const char* name, std::int64_t defaultMs) {
+        rcl_interfaces::msg::ParameterDescriptor desc;
+        desc.read_only = true;
+        desc.description = "Receive-only freshness limit in ms; test configuration, not a hardware safety limit.";
+        const auto ms = declare_parameter<std::int64_t>(name, defaultMs, desc);
+        if (ms < 1 || ms > 60000) throw std::invalid_argument(std::string(name) + " must be 1..60000 ms");
+        return static_cast<std::uint64_t>(ms) * 1000;
+    }
+
+    void invalidate(const ClockPair& clock) {
+        // エラー・他基板ESTOP・壁時計の不連続で、キャッシュと境界以前のキューを失効。
+        // 生値は残るがfresh=false。新たな報告なしで復帰させない。
+        peer_.invalidate(clock.steadyUs);
+        wallBoundaryNs_ = clock.wallNs;
+        lastStampNs_.fill(0);
+    }
+
+    ClockPair checkedClock() {
+        const auto clock = clockPair();
+        // 壁時計はROS headerの比較だけに使い、期限は単調時計へ移す。
+        // 大きな時刻補正（20 ms超）を検知したら旧データを失効する。
+        // 小さな補正・未通知の欠落・送信元の真正性までは保証できない。
+        const auto wallDelta = clock.wallNs - lastClock_.wallNs;
+        const auto steadyDelta = static_cast<std::int64_t>(clock.steadyUs - lastClock_.steadyUs) * 1000;
+        if (wallDelta < 0 || std::llabs(wallDelta - steadyDelta) > 20000000) {
+            invalidate(clock);
+        }
+        lastClock_ = clock;
+        return clock;
+    }
+
+    /** @brief カーネル受信時刻から経過時間を求め、コールバック到着を新規受信と誤認しない。
+     * @spec{BOARD-PI-001}
+     */
+    void receive(const can_msgs::msg::Frame& input) {
+        const auto clock = checkedClock();
+        const auto& stamp = input.header.stamp;
+        if (stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
+        const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec;
+        if (stampNs <= wallBoundaryNs_ || stampNs > clock.wallNs) return;
+        // usへの切上げで期限ぎりぎりの古いデータを若返らせない。
+        const auto age = static_cast<std::uint64_t>(clock.wallNs - stampNs + 999) / 1000;
+        if (age >= statusAgeUs_ && age >= observationAgeUs_) return;
+        if (age > clock.steadyUs) return;
+        const auto receivedUs = clock.steadyUs - age;
+        if (input.is_error) {
+            if (age < statusAgeUs_) {
+                invalidate(clock);
+                publishStatus(clock.steadyUs);
+            }
+            return;
+        }
+
+        const CanFrame frame{input.id, input.data, input.dlc, input.is_extended};
+        const auto decoded = decodeIncoming(frame, input.is_rtr, false);
+        if (!decoded) return;
+        const auto index = decoded->index();
+        if (stampNs <= lastStampNs_[index]) return;
+
+        if (std::holds_alternative<protocol::NodeId>(*decoded)) {
+            if (age < statusAgeUs_) {
+                invalidate(clock);
+                publishStatus(clock.steadyUs);
+            }
+            return;
+        }
+        if (std::holds_alternative<protocol::PowerStatusPayload>(*decoded) ||
+            std::holds_alternative<protocol::RobotStatusPayload>(*decoded)) {
+            if (peer_.acceptStatus(*decoded, receivedUs, clock.steadyUs)) {
+                lastStampNs_[index] = stampNs;
+                publishStatus(clock.steadyUs);
+            }
+            return;
+        }
+        // 応答の照合・FAULT履歴再構成は後工程。結果から状態を生成しない。
+        if (age >= observationAgeUs_) return;
+        if (publishObservation(*decoded, receivedUs)) lastStampNs_[index] = stampNs;
+    }
+
+    void publishStatus(std::uint64_t nowUs) {
+        const auto snapshot = peer_.snapshot(nowUs);
+        const auto stamp = now();
+        msg::PowerStatus power;
+        power.stamp = stamp;
+        power.has_sample = snapshot.power.has_value();
+        power.fresh = snapshot.powerFresh;
+        power.request_pending = snapshot.powerPending;
+        if (snapshot.power) {
+            const auto& sample = *snapshot.power;
+            power.sample_age_us = nowUs - sample.receivedAtUs;
+            power.state = static_cast<std::uint8_t>(sample.value.state);
+            power.flags = sample.value.flags;
+            power.fault_bits = sample.value.faultBits;
+            power.sequence = sample.value.sequence;
+        }
+        power_->publish(power);
+        msg::RobotStatus robot;
+        robot.stamp = stamp;
+        robot.has_sample = snapshot.robot.has_value();
+        robot.fresh = snapshot.robotFresh;
+        robot.request_pending = snapshot.robotPending;
+        if (snapshot.robot) {
+            const auto& sample = *snapshot.robot;
+            robot.sample_age_us = nowUs - sample.receivedAtUs;
+            robot.state = static_cast<std::uint8_t>(sample.value.state);
+            robot.source = static_cast<std::uint8_t>(sample.value.source);
+            robot.flags = sample.value.flags;
+            robot.fault_bits = sample.value.faultBits;
+            robot.validity = sample.value.validity;
+        }
+        robot_->publish(robot);
+    }
+
+    template<class Message>
+    void publishSample(const typename rclcpp::Publisher<Message>::SharedPtr& publisher,
+                       Message value, std::uint64_t receivedUs) {
+        // stampは発行時刻。受信元時刻の絶対値ではなく経過usを渡す。
+        value.stamp = now();
+        value.sample_age_us = clockPair().steadyUs - receivedUs;
+        if (value.sample_age_us < observationAgeUs_) publisher->publish(value);
+    }
+
+    bool publishObservation(const Incoming& incoming, std::uint64_t receivedUs) {
+        // 各CAN観測は独立。姿勢・速度等を同じ計測時刻として合成しない。
+        return std::visit([this, receivedUs](const auto& v) {
+            using T = std::decay_t<decltype(v)>;
+            if constexpr (std::is_same_v<T, protocol::AttitudeAngle>) {
+                msg::AttitudeAngle m; m.pitch_rad = v.pitchRad; m.roll_rad = v.rollRad;
+                publishSample(angle_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::AttitudeRate>) {
+                msg::AttitudeRate m; m.pitch_rad_s = v.pitchRadS; m.roll_rad_s = v.rollRadS;
+                publishSample(rate_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::YawRate>) {
+                msg::YawRate m; m.yaw_rad_s = v.yawRadS; publishSample(yaw_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::ChassisState>) {
+                msg::ChassisState m; m.position_m = v.positionM; m.velocity_mps = v.velocityMps;
+                publishSample(chassis_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::WheelState>) {
+                msg::WheelState m; m.left_rad_s = v.leftRadS; m.right_rad_s = v.rightRadS;
+                publishSample(wheel_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::LeftLegState>) {
+                msg::LegState m; m.length_m = v.lengthM; m.angle_rad = v.angleRad;
+                publishSample(left_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::RightLegState>) {
+                msg::LegState m; m.length_m = v.lengthM; m.angle_rad = v.angleRad;
+                publishSample(right_, m, receivedUs);
+            } else if constexpr (std::is_same_v<T, protocol::ControlTarget>) {
+                msg::ControlTarget m; m.velocity_mps = v.velocityMps; m.yaw_rate_rad_s = v.yawRateRadS;
+                publishSample(target_, m, receivedUs);
+            } else {
+                return false;
+            }
+            return true;
+        }, incoming);
+    }
+
+    PeerState peer_;
+    std::uint64_t statusAgeUs_{};
+    std::uint64_t observationAgeUs_{};
+    ClockPair lastClock_{};
+    std::int64_t wallBoundaryNs_{};
+    std::array<std::int64_t, std::variant_size_v<Incoming>> lastStampNs_{};
+    rclcpp::Publisher<msg::PowerStatus>::SharedPtr power_;
+    rclcpp::Publisher<msg::RobotStatus>::SharedPtr robot_;
+    rclcpp::Publisher<msg::AttitudeAngle>::SharedPtr angle_;
+    rclcpp::Publisher<msg::AttitudeRate>::SharedPtr rate_;
+    rclcpp::Publisher<msg::YawRate>::SharedPtr yaw_;
+    rclcpp::Publisher<msg::ChassisState>::SharedPtr chassis_;
+    rclcpp::Publisher<msg::WheelState>::SharedPtr wheel_;
+    rclcpp::Publisher<msg::LegState>::SharedPtr left_, right_;
+    rclcpp::Publisher<msg::ControlTarget>::SharedPtr target_;
+    rclcpp::Subscription<can_msgs::msg::Frame>::SharedPtr rx_;
+    rclcpp::TimerBase::SharedPtr timer_;
+};
+} // namespace balancing::pi
+
+int main(int argc, char** argv) {
+    rclcpp::init(argc, argv);
+    try {
+        // PeerStateは単一所有者。購読とタイマーを単一スレッドで処理する。
+        rclcpp::spin(std::make_shared<balancing::pi::CanReceiveNode>());
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(rclcpp::get_logger("balancing_can_receive"), "%s", e.what());
+        rclcpp::shutdown();
+        return 1;
+    }
+    rclcpp::shutdown();
+    return 0;
+}
