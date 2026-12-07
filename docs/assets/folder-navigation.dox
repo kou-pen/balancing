@@ -101,6 +101,7 @@
 | [github-governance.md](../development/github-governance.md) | Issue、PR、タグ、レビュー、マージの運用規約 |
 | [github-setup.md](../development/github-setup.md) | GitHubの初期設定と設定確認 |
 | [pi-ros-setup.md](../development/pi-ros-setup.md) | Ubuntu/Jazzy環境構築スクリプトの実行 |
+| [pi-vcan-test.md](../development/pi-vcan-test.md) | 隔離vcan結合試験の実行 |
 */
 
 /** @page folder_docs_specs specs/
@@ -229,6 +230,7 @@
 | [pi-setup-host.md](../verification/pi-setup-host.md) | Pi環境構築の検証 |
 | [pi-ros-receive-host.md](../verification/pi-ros-receive-host.md) | CAN受信ノード・Zenoh通信の検証 |
 | [pi-ros-operation-host.md](../verification/pi-ros-operation-host.md) | 操作受付と人工フレームによる照合試験 |
+| [pi-vcan-host.md](../verification/pi-vcan-host.md) | 隔離vcan結合試験の検証記録 |
 | [pi-manual-mux-host.md](../verification/pi-manual-mux-host.md) | 手動mux・指令鮮度検査 |
 | [pi-web-monitor-host.md](../verification/pi-web-monitor-host.md) | Web状態キャッシュ・ROS購読・HTTP検証 |
 | [pi-web-recording-host.md](../verification/pi-web-recording-host.md) | 記録管理・MCAP読戻し検証 |

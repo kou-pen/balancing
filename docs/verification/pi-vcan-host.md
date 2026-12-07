@@ -1,0 +1,47 @@
+# Pi SocketCAN / vcan結合試験の検証（2026-12-07）
+
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。master 6ca51c8（#116統合後）。Balancing VM Ubuntu 24.04 / ROS 2 Jazzy / ros2_socketcan 1.4.0。製品ソースに変更なし。
+
+## 実装
+
+- tools/run_pi_vcan_test.sh：ユーザー端末から新規ネットワーク名前空間を作成し、loとvcanbaltestのみを起動。通常ユーザーへ権限を落として試験を実行。
+- tests/test_pi_vcan_integration.py：インターフェースの種類・個数・UP・非rootを先に検査し、隔離内のみros2_socketcanの実ノードをLifecycle制御。実vcan送信をRAW socketで観測し、人工応答を返す。
+- tests/test_pi_vcan_guard.py：隔離条件を標準Pythonのみで検査。通常ホスト試験とCTestに登録。
+
+## 実行結果
+
+| 試験 | 結果 |
+|---|---|
+| bash構文・Python構文 | PASS |
+| 隔離条件単体試験 | PASS 4/4 |
+| 現在のVM名前空間で直接実行 | PASS（起動前拒否、can0未使用） |
+| CTest | PASS 93/93（228ba6d35f944920） |
+| 通常・UBSan全回帰 | PASS（892abbcf05274f8c） |
+| 既存ROS受信・操作試験 | PASS（825bdb7ebae346c2） |
+| 仕様整合・Doxygen | PASS（13仕様、7 TODO、137 Markdown、599 API参照、文書リンク確認） |
+| vcan本結合試験 | PASS（2026-12-07、全4試験群を2回確認、2回目は最終成功メッセージあり） |
+
+カーネルvcanモジュールはmodinfoで確認済み。初回準備時のVMでは既存can0がUPでありgs_usbがロードされていた。MCPの実行環境はNoNewPrivs=1、sudo -n trueとunshare -Urn trueが失敗。権限制限を解除せず、ユーザーがVM通常端末で実行した。物理CANは開いていない。
+
+今回の試験手順・期限・名前空間構成は検証用の実装判断。実機通信や3機器のファームウェア統合試験の代用ではない。
+
+## ユーザー実行ログ（2026-12-07 20:28 JST）
+
+試験ブランチ HEAD 413d353142016eebdb3fb2287cec48fbb1ebb76a をVMで確認。master 3111512 とCANノード・型定義に差分なし。
+
+```text
+PASS vcan -> kernel timestamp -> ros2_socketcan -> status and attitude
+PASS service -> sender -> vcan -> matching response; accepted != ON
+PASS stop cancellation / late response rejection / DLC0 ESTOP on vcan
+PASS no response / stale status / no automatic CAN retransmission
+```
+
+受信・送信ともinterface=vcanbaltest、use bus time=1、Classic CAN、sender loopback=true。Zenoh session closeと各ROS子プロセスのSIGINT/SIGTERMを確認。貼付ログに最終行VCAN integration PASSとシェル終了コードは含まれていないため、4群の合格を記録し、終了コードは未確認とする。試験後の通常名前空間にvcanbaltestは存在しない。実機動作・3機器実ファームウェア結合は未検証。
+
+## master追従後の回帰
+
+master 3111512 を取り込んだ後、CTest 95/95、仕様整合（13仕様・7 TODO・143 Markdown・600 API参照）、Doxygen生成、差分検査に合格。Pi製品ソースはmasterと同一。
+
+## 再実行（2026-12-07 20:33 JST）
+
+master追従後のHEAD 46bb6863d4ecc85d4a7425d31a599d1e4643291fでユーザー実行ログを再確認。前記4試験群がすべてPASS、ZenohとROS子プロセスの終了処理後に最終成功メッセージ `VCAN integration PASS` が出力された。したがって、試験本体は全項目と終了処理を通過した。シェルの終了コードそのものは貼付ログに含まれない。実CAN・実機は未検証のまま。
