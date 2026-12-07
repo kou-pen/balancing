@@ -15,6 +15,8 @@
 
 速度指令候補のレビュー版は[Pi速度指令候補のホスト検証](pi-motion-candidate-host.md)を参照。ROS送信未接続。
 
+速度入力の試験用ROS接続は[Pi速度候補のROS結合検証](pi-ros-motion-host.md)を参照。実CAN送信未接続。
+
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 
 | 項目 | 結果 |
