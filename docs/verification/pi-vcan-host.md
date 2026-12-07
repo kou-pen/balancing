@@ -54,6 +54,12 @@ master e25aa4f。従来のvcan本試験をrouterなしのpeer方式へ変更し�
 |---|---|
 | Python構文・bash構文・隔離条件単体4/4 | PASS |
 | colcon 4パッケージ、通常監視Launch・受信・操作サービス回帰 | PASS（5d8b20cf5cbd40dc、exit 0） |
-| routerなしの隔離vcan送受信・監視Launch自動activate・MCAP読戻し | NOT_RUN（管理者操作が必要） |
+| routerなしの隔離vcan送受信・監視Launch自動activate・MCAP読戻し | PASS（ユーザー実行ログ 22:41 JST） |
 
 試験入口は従来と同じ tools/run_pi_vcan_test.sh。名前空間のloのみmulticastを有効にし、既存NICには触れない。graph発見後の試験待ち時間を1秒とする。実機・物理CAN・実際のブラウザは未検証。
+
+## peer方式の実行結果（2026-12-07 22:41 JST）
+
+試験HEAD b3d6271b5b2f0186b4cae43ada966d6cadf1cefaをVMで確認。ユーザー端末のログでは従来4試験群、receiverのみの探索、自動activate後のvcan→HTTP、MCAP確定・読戻しとノード停止の全項目がPASS、最終 VCAN integration PASS も確認。
+
+終了時にSIGINTからの応答がなく、受信2ノードは5秒後、Webは12秒後にSIGTERMへ切り替わった。その後すべて正常終了と記録され、MCAP読戻し・HTTP停止のassertも通過した。SIGINTだけで停止することは未確認。シェル終了コードは貼付ログに含まれない。実CAN・実機は未検証。

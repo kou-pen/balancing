@@ -68,7 +68,7 @@ CAN2通信、DualSense論理操作、表示・安全監視の既存ホスト検�
 | 作業 | 状態 |
 |---|---|
 | SocketCAN受信付き監視Launch | [#127](https://github.com/kou-pen/balancing/pull/127) 統合済み、受信成功側未検証 |
-| peer方式vcan・外部PCブラウザ | vcan再試験準備済み（レビュー版、本試験未実施）。ブラウザ未検証 |
+| peer方式vcan・外部PCブラウザ | peer vcan・監視Launch合格（#129レビュー版）。ブラウザ未検証 |
 | 実CAN送信・速度入力の接続 | 未完了 |
 | 実機用全体起動・3機器間結合 | 未完了 |
 
