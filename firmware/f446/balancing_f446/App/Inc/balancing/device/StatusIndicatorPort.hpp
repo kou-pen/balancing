@@ -22,7 +22,7 @@ struct IndicatorOutputSummary {
 class StatusIndicatorPort final {
 public:
     explicit StatusIndicatorPort(const IndicatorOutputConfig& c={}) noexcept;
-    /** @brief 4チャネル以内で出力。失敗時は全OFFを試み、失敗を保持。
+    /** @brief 4チャネル以内で出力。設定済みチャネルのみ出力。失敗時は全OFFを試み、次回再試行。
      * @spec{BOARD-F446-001}
      */
     bool apply(const IndicatorState& state) noexcept;
@@ -34,6 +34,7 @@ public:
 private:
     bool setAll(const std::array<bool,4>& levels) noexcept;
     std::array<Led,4> outputs_;
+    std::array<bool,4> enabled_{};
     IndicatorOutputSummary summary_{};
 };
 #if defined(__arm__) || defined(__thumb__)

@@ -38,6 +38,7 @@ bool allocateWheels(float total_balance_nm, float yaw_delta_nm,
                       right_limit_nm - std::fabs(base));
     yaw = std::fmax(-yaw_limit, std::fmin(yaw_limit, yaw_delta_nm));
 
+    result.available_yaw_nm = yaw_limit;
     result.base_each_nm = base;
     result.yaw_applied_nm = yaw;
     result.left_nm = base - yaw;
@@ -64,7 +65,8 @@ bool computeLqr(const LqrConfig& config, const LqrState& state,
     torque = {};
 
     if (!config.verified || !std::isfinite(config.max_position_error_m) ||
-        config.max_position_error_m <= 0.0f) {
+        config.max_position_error_m <= 0.0f ||
+        !std::isfinite(config.equilibrium_theta_rad) || !std::isfinite(config.equilibrium_pitch_rad)) {
         return false;
     }
 
@@ -187,7 +189,7 @@ bool computeLegSupport(const LegPdReference& reference, const LegPdGains& gains,
         !std::isfinite(gains.length_kd_n_s_m) ||
         !std::isfinite(gains.roll_kp_n_rad) ||
         !std::isfinite(gains.roll_kd_n_s_rad) ||
-        !std::isfinite(gains.gravity_feedforward_n) ||
+        !std::isfinite(gains.gravity_feedforward_n) || gains.gravity_feedforward_n < 0.0f ||
         gains.length_kp_n_m < 0.0f || gains.length_kd_n_s_m < 0.0f ||
         gains.roll_kp_n_rad < 0.0f || gains.roll_kd_n_s_rad < 0.0f) {
         return false;
@@ -266,6 +268,7 @@ bool stepYaw(YawPiState& state, const YawPiGains& gains,
         !std::isfinite(input.target_rate_rad_s) ||
         !std::isfinite(input.measured_rate_rad_s) ||
         !std::isfinite(input.dt_s) || input.dt_s <= 0.0f ||
+        !std::isfinite(gains.max_dt_s) || gains.max_dt_s<=0 || input.dt_s>=gains.max_dt_s ||
         !std::isfinite(input.available_delta_nm) ||
         input.available_delta_nm < 0.0f ||
         !std::isfinite(state.integral_nm)) {
@@ -326,14 +329,12 @@ LegPdFeedback legFeedback(const ControlSnapshot& state) noexcept
 LqrState lqrState(const ControlSnapshot& state) noexcept
 {
     // LQRの仮想脚θは左右平均、機体Pitchは別状態φ。
-    // 脚の機体相対θにPitchを加えた鉛直側の角を使い、取り付け軸の
-    // 実機符号と座標系は後続のCAD検証に委ねる。
+    // 推定器で鉛直基準へ揃えた角度・角速度をそのまま使う。
     const auto& left = state.legs[0];
     const auto& right = state.legs[1];
     return {
         0.5f * (left.thetaVerticalRad + right.thetaVerticalRad),
-        0.5f * (left.mechanism.thetaRateRadS + right.mechanism.thetaRateRadS) +
-            state.body.pitchRateRadS,
+        0.5f * (left.thetaVerticalRateRadS + right.thetaVerticalRateRadS),
         state.chassis.positionM, state.chassis.velocityMps,
         state.body.pitchRad, state.body.pitchRateRadS
     };
@@ -360,6 +361,23 @@ bool BalanceControl::initialize(const ControlSnapshot& snapshot) noexcept
     return balance_math::captureLegReference(legReference_, measured, true);
 }
 
+std::optional<float> BalanceControl::advancePositionReference(
+    float previous,float measured,float speed,float dt) const noexcept
+{
+    const float limit=config_.lqr.max_position_error_m;
+    const float tau=config_.positionReturnTimeS;
+    if (!std::isfinite(previous) || !std::isfinite(measured) || !std::isfinite(speed) ||
+        !std::isfinite(dt) || dt<=0 || !std::isfinite(limit) || limit<=0 ||
+        !std::isfinite(tau) || tau<=0) return {};
+    // 位置誤差を毎周期制限。停止時は旧誤差を時定数で滑らかに減らす。
+    const double error=static_cast<double>(previous)-measured;
+    const double next=speed==0 ? error*std::exp(-static_cast<double>(dt)/tau)
+                                : error+static_cast<double>(speed)*dt;
+    const double result=measured+std::clamp(next,-static_cast<double>(limit),static_cast<double>(limit));
+    if (!std::isfinite(result) || std::fabs(result)>std::numeric_limits<float>::max()) return {};
+    return static_cast<float>(result);
+}
+
 std::optional<BalanceControlOutput> BalanceControl::compute(
     const ControlSnapshot& snapshot, const BalanceReference& reference) noexcept
 {
@@ -371,7 +389,8 @@ std::optional<BalanceControlOutput> BalanceControl::compute(
     // 参照生成器はSILの外。固定位置へ戻るか移動基準を使うかを
     // 勝手に決定しないため、callerが渡した位置・速度をそのまま使う。
     const LqrState target{
-        0.0f, 0.0f, reference.positionM, reference.forwardVelocityMps, 0.0f, 0.0f
+        config_.lqr.equilibrium_theta_rad, 0.0f, reference.positionM,
+        reference.forwardVelocityMps, config_.lqr.equilibrium_pitch_rad, 0.0f
     };
     LqrTorque balance{};
     const auto state = lqrState(snapshot);
@@ -396,9 +415,7 @@ std::optional<BalanceControlOutput> BalanceControl::compute(
         reset();
         return std::nullopt;
     }
-    const float availableYawNm = std::min(
-        config_.wheelTorqueLimitNm[0] - std::fabs(base.base_each_nm),
-        config_.wheelTorqueLimitNm[1] - std::fabs(base.base_each_nm));
+    const float availableYawNm = base.available_yaw_nm;
     const YawPiInput yawInput{
         reference.yawRateRadS, snapshot.body.yawRateRadS,
         static_cast<float>(snapshot.elapsed.count()) * 1.0e-6f,
@@ -409,13 +426,9 @@ std::optional<BalanceControlOutput> BalanceControl::compute(
         reset();
         return std::nullopt;
     }
-    WheelAllocation allocated{};
-    if (!balance_math::allocateWheels(balance.wheel_total_nm, yaw.delta_nm,
-                          config_.wheelTorqueLimitNm[0],
-                          config_.wheelTorqueLimitNm[1], allocated)) {
-        reset();
-        return std::nullopt;
-    }
+    // stepYawは上の残余容量で制限済み。同じ共通成分の再配分は不要。
+    const float leftNm=base.base_each_nm-yaw.delta_nm;
+    const float rightNm=base.base_each_nm+yaw.delta_nm;
 
     // LQRは両脚合計の仮想トルクを返すので、初期の左右均等配分を適用。
     // VMCでは脚長/Roll支持力と均等な仮想トルクを機構軸へ変換する。
@@ -457,9 +470,9 @@ std::optional<BalanceControlOutput> BalanceControl::compute(
     }
     // 出力は機構軸の数学値であり、検証済みモータ指令には変換しない。
     return BalanceControlOutput{
-        joints, {allocated.left_nm, allocated.right_nm},
-        balance.wheel_total_nm, allocated.yaw_applied_nm,
-        base.saturated || yaw.saturated || allocated.saturated,
+        joints, {leftNm, rightNm},
+        balance.wheel_total_nm, yaw.delta_nm,
+        base.saturated || yaw.saturated,
         yaw.integral_frozen, true
     };
 }

@@ -36,7 +36,9 @@ bool PowerMonitor::validConfig() const noexcept {
            std::isfinite(config_.minOnBusV) && std::isfinite(config_.maxBusV) &&
            config_.minOnBusV > 0.0F && config_.maxBusV > config_.minOnBusV &&
            std::isfinite(config_.maxAbsCurrentA) && config_.maxAbsCurrentA > 0.0F &&
-           config_.overcurrentHoldUs > 0 && config_.observationMaxAgeUs > 0;
+           config_.overcurrentHoldUs > 0 && config_.observationMaxAgeUs > 0 &&
+           std::isfinite(config_.busZeroToleranceV) && config_.busZeroToleranceV>=0 &&
+           config_.busZeroToleranceV<config_.minOnBusV;
 }
 
 PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState state,
@@ -63,10 +65,12 @@ PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState stat
         !convert(config_.battery, s.batteryCount, out.batteryVoltageV) ||
         !convert(config_.driveBus, s.driveBusCount, out.driveBusVoltageV) ||
         !convert(config_.current, s.currentCount, out.currentA) ||
-        out.batteryVoltageV <= 0.0F || out.driveBusVoltageV < 0.0F) {
+        out.batteryVoltageV <= 0.0F || out.driveBusVoltageV < -config_.busZeroToleranceV) {
         currentHolding_ = false;
         return {};
     }
+    // ゼロ近傍のみ校正誤差として扱う。ONの低電圧保護はそのまま。
+    if (out.driveBusVoltageV<0) out.driveBusVoltageV=0;
     if (gap) currentHolding_ = false;
     if (newSample) {
         seenSample_ = true;

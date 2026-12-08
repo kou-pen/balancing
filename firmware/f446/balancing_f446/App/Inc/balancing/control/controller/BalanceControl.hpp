@@ -14,6 +14,7 @@ struct WheelAllocation {
     float base_each_nm{};
     float yaw_applied_nm{};
     bool saturated{};
+    float available_yaw_nm{}; ///< 共通成分配分後の左右差動余力
 };
 
 /** @brief LQRの状態ベクトル順序。行列添字には必ずこの定数を使う。 */
@@ -56,6 +57,8 @@ struct LqrConfig {
     std::array<float,LqrOutputCount> equilibrium{};
     float max_position_error_m{};
     bool verified{}; /**< 上位設定の実機検証状態。計算からは検証できない。 */
+    float equilibrium_theta_rad{}; ///< CAD/モデルの鉛直脚平衡角
+    float equilibrium_pitch_rad{}; ///< CAD/モデルの機体平衡角
 };
 
 /** @brief 左右脚の測定長・伸縮速度。位置[m]、速度[m/s]。 */
@@ -98,6 +101,7 @@ struct YawPiGains {
     float ki_nm_rad{}; /**< 積分係数 [N m / rad]。 */
     float integral_limit_nm{}; /**< 積分成分の絶対値上限 [N m]。 */
     bool verified{}; /**< 外部で実機妥当性を承認した場合のみtrue。 */
+    float max_dt_s{0.006f}; ///< 既存6ms制御途絶境界
 };
 
 /** @brief 単一所有者が維持する積分器。ISRで同時更新しない。 */
@@ -232,6 +236,7 @@ struct BalanceControlConfig {
     YawPiGains yawPi{};
     std::array<float, 2> wheelTorqueLimitNm{};
     GasCylinderCompensation gasCylinder{};
+    float positionReturnTimeS{0.25f}; ///< 停止時の位置基準収束時定数（操作則、実機ゲインではない）
 };
 
 /** @brief 機構側トルクの純粋な数学計算結果でありCAN指令ではない。
@@ -283,6 +288,10 @@ public:
      *  @spec{CTRL-LQR-001}
      */
     void reset() noexcept;
+    /** @brief 移動基準を現在位置の有限範囲に制限し、停止時は連続的に収束。
+     * @spec{CTRL-LQR-001}
+     */
+    std::optional<float> advancePositionReference(float previous,float measured,float speed,float dt) const noexcept;
 
 private:
     BalanceControlConfig config_;

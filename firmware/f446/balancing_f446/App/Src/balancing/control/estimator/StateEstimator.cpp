@@ -63,9 +63,11 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
             return leg == 0 ? StateEstimateError::LeftLegUnsolved :
                               StateEstimateError::RightLegUnsolved;
         }
-        // 数学fixtureのθは機体に固定した下向き0。実機取付姿勢の照合前に
-        // この角度和を絶対鉛直姿勢や安全限界として用いてはならない。
-        legs[leg] = {*solved.state, solved.state->thetaBodyRad + imu.pitchRad};
+        // X前・Z上、正Pitchは前傾。世界鉛直脚は機体座標でθ=Pitch。
+        // 角度と角速度を同じ場所で世界鉛直基準へ変換する。
+        legs[leg] = {*solved.state,
+                     solved.state->thetaBodyRad - imu.pitchRad,
+                     solved.state->thetaRateRadS - imu.pitchRateRadS};
     }
 
     std::array<WheelState, 2> wheels{};

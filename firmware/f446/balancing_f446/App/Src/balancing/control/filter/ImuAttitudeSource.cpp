@@ -50,8 +50,7 @@ static bool validConfig(const AttitudeFilterConfig& c) noexcept
            std::isfinite(c.gravity_min_m_s2) && c.gravity_min_m_s2 > 0.0f &&
            std::isfinite(c.gravity_max_m_s2) &&
            c.gravity_max_m_s2 > c.gravity_min_m_s2 &&
-           std::isfinite(c.gyro_alpha) &&
-           c.gyro_alpha >= 0.0f && c.gyro_alpha < 1.0f &&
+           std::isfinite(c.gyro_tau_s) && c.gyro_tau_s >= 0.0f &&
            std::isfinite(c.max_sample_dt_s) && c.max_sample_dt_s > 0.0f &&
            std::isfinite(c.stationary_gyro_max_rad_s) && c.stationary_gyro_max_rad_s > 0.0f;
 }
@@ -262,7 +261,7 @@ bool update(AttitudeFilterState& filter, const ImuSample& sample,
              * angle = predict + (1-alpha) * wrap(acc_angle - predict)。
              * 重力ノルムが範囲外のときは補正を止め、ジャイロのみ積分する。
              */
-            const float correction = 1.0f - filter.config.gyro_alpha;
+            const float correction = static_cast<float>(dt_s/(filter.config.gyro_tau_s+dt_s));
             next.pitch_rad = wrapAngle(
                 predicted_pitch + correction *
                 wrapAngle(acc_pitch - predicted_pitch));

@@ -49,7 +49,8 @@ struct ChassisState {
 
 struct LegState {
     LegEstimate mechanism;
-    float thetaVerticalRad; // fixture座標で機体Pitchを加算した数学値
+    float thetaVerticalRad; // 世界鉛直下向き0、前方正。機体相対θ−Pitch
+    float thetaVerticalRateRadS; // 同じ座標での角速度（機体相対θdot−Pitch rate）
 };
 
 struct WheelState {

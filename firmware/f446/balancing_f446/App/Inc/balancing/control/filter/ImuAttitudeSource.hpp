@@ -20,7 +20,7 @@ struct AttitudeFilterConfig {
     std::uint32_t bias_samples_required{}; /**< 事前に静止と証明した独立サンプル数。2以上。 */
     float gravity_min_m_s2{}; /**< 静止重力と見なす加速度ノルムの下限 [m/s^2]。 */
     float gravity_max_m_s2{}; /**< 静止重力と見なす加速度ノルムの上限 [m/s^2]。 */
-    float gyro_alpha{}; /**< 相補係数。予測側の重み。0..1未満。 */
+    float gyro_tau_s{}; /**< 相補フィルタの時定数 [s]。0なら加速度優先。 */
     float max_sample_dt_s{}; /**< 測定更新の最大許容間隔 [s]。 */
     bool verified{}; /**< 明示した実機校正、または人工数学fixture。 */
     float stationary_gyro_max_rad_s{}; /**< 静止校正時の3軸角速度ノルム上限。実機値は未設定。 */

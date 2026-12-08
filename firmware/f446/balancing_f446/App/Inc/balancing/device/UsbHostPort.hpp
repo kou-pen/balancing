@@ -42,7 +42,7 @@ struct UsbHostBackend {
     void* context{};
     bool (*start)(void*,const UsbHostConfig&) noexcept{};
     UsbHostEvent (*poll)(void*,std::uint64_t) noexcept{};
-    bool (*submit)(void*,UsbTransferToken,std::uint8_t) noexcept{};
+    bool (*submit)(void*,UsbTransferToken,std::uint8_t,std::uint64_t nowUs) noexcept{};
 };
 struct UsbHostSummary {
     bool started{},connected{},inFlight{};

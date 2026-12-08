@@ -45,7 +45,7 @@ struct LegEstimate {
     float thetaRateRadS{0.0f};
     std::array<float, 2> lengthJacobianM{};
     std::array<float, 2> thetaJacobian{};
-    float footXM{}; // 固定軸中点からの水平位置
+    float footXM{}; // 固定軸中点から機体+X（前方）
     float footYM{}; // 固定軸中点からの上向き位置
 };
 
