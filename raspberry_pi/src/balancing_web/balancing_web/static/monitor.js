@@ -1,5 +1,5 @@
 "use strict";
-// DOMに受信値をHTMLとして挿入しない。通信失敗時は全値を消去する。
+// DOMに受信値をHTMLとして挿入しない。通信途絶では最後の値をSTALE表示。
 const definitions = [
   ["power","F303 電源基板", [["state","電源状態","power"],["flags","フラグ","hex"],["fault_bits","FAULT","hex"],["sequence","連番","int"],["request_pending","応答待ち","bool"]]],
   ["robot","F446 制御基板", [["state","運転状態","robot"],["source","操作元","source"],["flags","フラグ","hex"],["fault_bits","FAULT","hex"],["validity","有効性","hex"],["request_pending","応答待ち","bool"]]],
@@ -49,11 +49,11 @@ function render(data) {
   for (const [key,p] of panels) {
     const s = data?.[key];
     const quality = ["fresh","stale","unknown"].includes(s?.quality) ? s.quality : "unknown";
-    const valid = quality === "fresh";
+    const known = quality !== "unknown";
     p.panel.className = "panel "+quality;
-    p.quality.textContent = ({fresh:"受信有効",stale:"期限切れ",unknown:"未取得"})[quality]
+    p.quality.textContent = ({fresh:"受信有効",stale:"STALE（最終受信値）",unknown:"未取得"})[quality]
       +(Number.isFinite(s?.age_ms) ? " / "+s.age_ms.toFixed(1)+" ms" : "");
-    for (const [name,format,cell] of p.rows) cell.textContent = display(valid ? s.values[name] : undefined,format);
+    for (const [name,format,cell] of p.rows) cell.textContent = display(known ? s.values?.[name] : undefined,format);
     p.primary.textContent = p.rows[0][2].textContent;
   }
 }
@@ -65,24 +65,23 @@ let epoch = 0;
 async function poll() {
   const token = ++epoch;
   const controller = new AbortController();
-  const deadline = setTimeout(()=>controller.abort(),500);
+  const deadline = setTimeout(()=>controller.abort(),1500);
   const sent = performance.now();
   try {
     const response = await fetch("/api/state",{cache:"no-store",signal:controller.signal});
     if (!response.ok) throw Error("HTTP");
     const data = await response.json();
     // 長時間滞留した応答を新規の状態表示に使わない。
-    if (token !== epoch || performance.now()-sent >= 250 || document.hidden) throw Error("stale response");
+    if (token !== epoch || performance.now()-sent >= 1000 || document.hidden) throw Error("stale response");
     lastSuccess = performance.now();
     latest = data;
     requestedAt = sent;
     renderCurrent();
     connection.textContent = "HTTP 接続中";
   } catch (_) {
-    latest = null;
     lastSuccess = -Infinity;
-    render(null);
-    connection.textContent = "HTTP 通信途絶";
+    renderCurrent();
+    connection.textContent = "HTTP 通信途絶（最終受信値）";
   } finally {
     clearTimeout(deadline);
     setTimeout(poll,100);
@@ -94,28 +93,24 @@ function renderCurrent() {
   const view = {};
   for (const [key,s] of Object.entries(latest)) {
     view[key] = {...s, age_ms: Number.isFinite(s.age_ms) ? s.age_ms+elapsed : null};
-    if (s.quality === "fresh" && (!Number.isFinite(s.remaining_ms) || elapsed >= s.remaining_ms)) {
+    if (s.quality === "fresh" && (!Number.isFinite(s.remaining_ms) || elapsed >= s.remaining_ms ||
+          performance.now()-lastSuccess >= 1000 || document.hidden)) {
       view[key].quality = "stale";
-      view[key].values = {};
     }
   }
   render(view);
 }
 setInterval(()=>{
-  if (performance.now()-lastSuccess >= 250 || document.hidden) {
-    latest = null;
-    render(null);
-    connection.textContent = "HTTP 状態未確認";
-  } else {
-    renderCurrent();
+  if (performance.now()-lastSuccess >= 1000 || document.hidden) {
+    connection.textContent = "HTTP 状態未確認（最終受信値）";
   }
+  renderCurrent();
 },50);
 document.addEventListener("visibilitychange",()=>{
   ++epoch;
-  latest = null;
   lastSuccess = -Infinity;
-  render(null);
-  connection.textContent = "HTTP 状態未確認";
+  renderCurrent();
+  connection.textContent = "HTTP 状態未確認（最終受信値）";
 });
 poll();
 
@@ -219,6 +214,7 @@ async function opPoll() {
       const data = await bagFetch("/api/operation");
       if (epoch === opEpoch && !opBusy) {
         opPanel.hidden = !data.enabled;
+        if (!data.enabled) { opEnabled=false; opToken=null; opUpdateButtons(); return; }
         opEnabled = data.enabled;
         opToken = data.token;
         opReady = data.enabled && data.ready;
@@ -265,7 +261,7 @@ const inputTurn = document.getElementById("input-turn");
 const inputStatus = document.getElementById("input-status");
 const inputValue = document.getElementById("input-value");
 let inputToken = null, inputSession = null, inputHeld = false, inputGeneration = 0;
-let inputSequence = 0, inputReady = false, inputOpening = false;
+let inputSequence = 0, inputReady = false, inputOpening = false, inputDisabled = false;
 for (const axis of [inputForward,inputTurn]) {
   axis.addEventListener("input",()=> {
     document.getElementById(axis.id+"-value").textContent = Number(axis.value).toFixed(2);
@@ -277,7 +273,7 @@ async function inputPost(action,body,token) {
   try {
     const response = await fetch("/api/input-test/"+action,{method:"POST",cache:"no-store",
       headers:{"Content-Type":"application/json","X-Recording-Token":token},
-      body:JSON.stringify(body),signal:controller.signal});
+      body:JSON.stringify(body),signal:controller.signal,keepalive:action==="release"});
     if (!response.ok) throw Error("input test rejected");
     return await response.json();
   } finally { clearTimeout(timer); }
@@ -356,6 +352,7 @@ async function inputPoll() {
     if (generation !== inputGeneration) return;
     if (performance.now()-sent >= 250) throw Error("stale input status");
     inputPanel.hidden = !data.enabled;
+    if (!data.enabled) { inputDisabled=true; inputReady=false; inputToken=null; inputHold.disabled=true; return; }
     inputToken = data.token;
     inputReady = data.enabled && !document.hidden;
     inputHold.disabled = !inputReady;
@@ -370,7 +367,7 @@ async function inputPoll() {
     inputStatus.textContent = "通信未確認";
     inputValue.textContent = "—";
   } finally {
-    setTimeout(inputPoll,100);
+    if (!inputDisabled) setTimeout(inputPoll,100);
   }
 }
 inputPoll();

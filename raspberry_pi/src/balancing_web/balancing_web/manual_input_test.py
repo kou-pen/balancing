@@ -18,10 +18,15 @@ class ManualInputTest:
         self._pending = None
 
     def _expire(self):
-        if self._clock() >= self._deadline:
-            self._session = None
-            self._value = None
-            self._pending = None
+        if self._session is not None and self._clock() >= self._deadline:
+            self._finish_session()
+
+    def _finish_session(self):
+        # 既に入力を受理したセッションの終了では、新規ゼロを一回だけ用意。
+        # UI試験用であり、送達保証・物理停止の代用ではない。
+        self._pending = (self._clock(), time.time_ns(), 0.0, 0.0) if self._value is not None else None
+        self._session = None
+        self._value = None
 
     def open(self):
         with self._lock:
@@ -56,12 +61,10 @@ class ManualInputTest:
             self._expire()
             if self._session is None or session != self._session:
                 raise ValueError("expired session")
-            self._session = None
-            self._value = None
-            self._pending = None
+            self._finish_session()
 
     def publish_pending(self, publish):
-        """人工試験用の最新値を一度だけ渡す。解放・期限切れ後は渡さない。"""
+        """人工試験用の最新値またはセッション終了時のゼロを一度だけ渡す。"""
         with self._lock:
             self._expire()
             pending, self._pending = self._pending, None

@@ -58,6 +58,9 @@ def generate_launch_description():
             "enable_can_fd": False,
             "use_bus_time": True,
             "warn_on_receive_timeout": False,
+            # v1の他基板からの状態・応答・停止通知。標準IDのC620をkernelで除外。
+            # EFF/RTRを含む完全一致、別にCAN error maskを指定。
+            "filters": "00047c01:DFFFFFFF,0004bc01:DFFFFFFF,0840bc03:DFFFFFFF,08408c04:DFFFFFFF,08804c06:DFFFFFFF,0cc04c01:DFFFFFFF,0cc04c02:DFFFFFFF,0cc04c03:DFFFFFFF,0cc04c04:DFFFFFFF,0cc04c05:DFFFFFFF,0cc04c06:DFFFFFFF,0cc04c07:DFFFFFFF,0cc04c08:DFFFFFFF,0cc04c09:DFFFFFFF,0cc04c0a:DFFFFFFF,04c04c20:DFFFFFFF,04c04c21:DFFFFFFF,04c04c22:DFFFFFFF,0cc04c82:DFFFFFFF,0d004c02:DFFFFFFF,0d004c03:DFFFFFFF,#1FFFFFFF",
         }],
         output="screen",
         on_exit=[stop_all("SocketCAN receiver exited")])
@@ -111,6 +114,9 @@ def generate_launch_description():
             RegisterEventHandler(OnStateTransition(
                 target_lifecycle_node=node, start_state="activating", goal_state="inactive",
                 entities=[stop_all(f"SocketCAN {label} activate failed")])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, goal_state="shuttingdown",
+                entities=[stop_all(f"SocketCAN {label} shutting down")])),
             RegisterEventHandler(OnStateTransition(
                 target_lifecycle_node=node, goal_state="errorprocessing",
                 entities=[stop_all(f"SocketCAN {label} lifecycle error")])),
