@@ -1,6 +1,6 @@
 # ソフトウェア構成
 
-**基準：2026-12-08、master bc6a0a1（#147まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+**基準：2026-12-08、master 779f834（#148まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
 
 ## 1. ロボット全体
 
@@ -65,7 +65,7 @@ flowchart LR
     T -. 仮想バスのみ .-> V
 </pre>
 
-ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作の実vcan送信を#145で統合。F303 Application・F446模擬HAL実行・Pi論理コアの3機器SILは#146統合済み（[検証記録](verification/three-peer-sil-host.md)）。FAULT解除の現周期観測・停止送達確認は#147統合済み（[検証](verification/f446-fault-clear-host.md)）。Web/ROS/実vcanとF303/F446実コードを同時に結合する試験はレビュー版（[検証](verification/pi-three-peer-vcan-host.md)）。物理CAN・実機用送信・外部ブラウザは未検証。
+ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作の実vcan送信を#145で統合。F303 Application・F446模擬HAL実行・Pi論理コアの3機器SILは#146統合済み（[検証記録](verification/three-peer-sil-host.md)）。FAULT解除の現周期観測・停止送達確認は#147統合済み（[検証](verification/f446-fault-clear-host.md)）。Web/ROS/実vcanとF303/F446実コードを同時に結合する試験は#148統合済み（[検証](verification/pi-three-peer-vcan-host.md)）。物理CAN・実機用送信・外部ブラウザは未検証。
 
 [Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
 
@@ -110,7 +110,7 @@ flowchart TB
 | BenchDebug | 試運転専用の起動経路 | 既定の未検証設定ではCAN開始前に停止。明示設定で停止確認。模擬操作経路は接続済み、実機パルス入力は未接続 |
 | PCのSIL | `tests/sil/DriveRuntime.cpp` と共通 `DriveExecution.cpp` | 人工モデルによるARMING・6軸指令を模擬CANで検証。人工設定とフレーム生成入口はSTM32にリンクしない |
 
-実行中に通常/試運転を切り替える機能はありません。通常ビルドにSILの人工ゲインを投入していません。
+実行中に通常/試運転を切り替える機能はありません。通常ビルドにSILの人工ゲインを投入していません。今回のレビュー版では通常FWとSILが `DriveRuntimeExecution` を共用し、結合・操作目標更新・周期実行・背景処理・終端配送を一元化します。設定選択と生成関数は各アダプタに分離したままです。[検証記録](verification/f446-drive-runtime-common-host.md)。
 
 ## 4. 周期と実装状況
 

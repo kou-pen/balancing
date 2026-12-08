@@ -146,7 +146,7 @@ stateDiagram-v2
     FAULT --> DISARMED: 明示CLEAR_FAULTと現周期観測・停止送達・保護条件成立
 </pre>
 
-これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。解除レビュー版ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常起動のARMING・BALANCING駆動接続は未完了です。物理非常停止は別系統です。
+これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。FAULT解除（#147）ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常FWとSILの周期実行所有者を共用するレビュー版を追加しました。実機ARMING・非ゼロ駆動には実機検証済みパラメータと独立機構安全判定・実機用生成境界が必要で、引き続き未接続です。物理非常停止は別系統です。
 
 ## 8. IWDG
 

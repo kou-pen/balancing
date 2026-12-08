@@ -264,6 +264,7 @@
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
 | [f446-fault-clear-host.md](../verification/f446-fault-clear-host.md) | 明示FAULT解除・停止送達・別ARMの検証 |
 | [three-peer-sil-host.md](../verification/three-peer-sil-host.md) | F303・F446・Piの実論理結合 |
+| [f446-drive-runtime-common-host.md](../verification/f446-drive-runtime-common-host.md) | 通常FWとSILの周期実行所有者共通化 |
 | [pi-three-peer-vcan-host.md](../verification/pi-three-peer-vcan-host.md) | Web・ROS・実vcanとF303/F446実コードの同時結合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
@@ -521,7 +522,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | <a href="ControlCycle_8cpp_source.html">ControlCycle.cpp</a> | 1周期の観測→ARM/FAULT→数学制御・指令変換の実行順 |
 | <a href="CycleHealthMonitor_8cpp_source.html">CycleHealthMonitor.cpp</a> | 欠落・重複・未完了の分離、更新要求照合 |
 | <a href="DiagnosticsService_8cpp_source.html">DiagnosticsService.cpp</a> | 重要通常FIFO、3部分の終端照合 |
-| <a href="DriveRuntime_8cpp_source.html">DriveRuntime.cpp</a> | 通常起動・停止専用の共通実行への結合。SILアダプタはtests/sil/ |
+| <a href="DriveRuntime_8cpp_source.html">DriveRuntime.cpp</a> | 通常起動・停止専用のDriveRuntimeExecutionへの結合。SILアダプタはtests/sil/に分離 |
 | <a href="DriveExecution_8cpp_source.html">DriveExecution.cpp</a> | 共通周期実行、停止専用条件、SIL駆動配送・4ms位相 |
 | <a href="DualSenseService_8cpp_source.html">DualSenseService.cpp</a> | 報告の連続性・操作元・長押しイベント |
 | <a href="MotorCanLink_8cpp_source.html">MotorCanLink.cpp</a> | 軸別受信・RS06有効化/停止と共通周期世代・受付・終端・期限管理 |
