@@ -612,6 +612,16 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
+# V3のGPIO極性・停止入力ラッチ・OFF専用出力。物理GPIOには接続しない。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_f303_board_gpio{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(ROOT / "tests/stubs_f303_gpio"), "-I", str(f303_app / "Inc"),
+                    str(f303_app / "Src/balancing/power/F303BoardGpio.cpp"),
+                    str(ROOT / "tests/test_f303_board_gpio.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
 # 全F303論理モジュールとF446受信サービスを模擬基板で接続。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable = OUT / f"test_f303_application{suffix}"

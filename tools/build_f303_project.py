@@ -25,7 +25,10 @@ def verify_metadata():
         "TIM2.TIM_MasterOutputTrigger": "TIM_TRGO_UPDATE", "ADC1.NbrOfConversion": "3",
         "ADC1.ExternalTrigConv": "ADC_EXTERNALTRIGCONV_T2_TRGO",
         "ADC1.DMAContinuousRequests": "ENABLE", "Dma.ADC1.0.Mode": "DMA_CIRCULAR",
-        "PB5.Signal": "GPIO_Input", "PB6.Signal": "GPIO_Input", "PB9.Signal": "GPIO_Input",
+        "PB5.Signal": "GPIO_Output", "PB6.Signal": "GPIO_Output", "PB9.Signal": "GPIO_Input",
+        "PB3.GPIO_ModeDefaultEXTI": "GPIO_MODE_IT_FALLING",
+        "PB4.GPIO_ModeDefaultEXTI": "GPIO_MODE_IT_FALLING",
+        "PB7.GPIO_ModeDefaultEXTI": "GPIO_MODE_IT_FALLING",
         "ProjectManager.KeepUserCode": "true",
     }
     for key, value in expected.items():
@@ -49,12 +52,12 @@ def verify_metadata():
                 assert any(o.get("value", "").endswith(".value.gnupp17") for o in tool.findall("option"))
     links = ET.parse(PROJECT / ".project").findall(".//linkedResources/link")
     assert {l.findtext("name") for l in links} == {"SharedCan", *("SharedCan/" + c for c in CODECS)}
-    # 初期ビルドは電源出力を物理GPIOへ適用せずCANを開始しない。
+    # 初期ビルドは電源GPIOのOFFのみ適用し、CANを開始しない。
     main = (PROJECT / "Core/Src/main.c").read_text()
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr)" in bridge
+    assert "runF303CanCycle(application, canPort, input, applyOffOnly, nullptr, nullptr)" in bridge
     assert "canPort.configure(*can)" in bridge and "canPort.start(" not in bridge
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
@@ -63,7 +66,14 @@ def verify_metadata():
     assert "watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr)" in bridge
     assert "IWDG" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
     assert "MX_IWDG_Init(" not in main
-    print("PASS generated .ioc / C++ metadata / input-only boundary", flush=True)
+    gpio = (PROJECT / "App/Src/balancing/power/F303BoardGpio.cpp").read_text()
+    assert "Application application{}" in bridge
+    assert "input.mainConfirmed =" not in bridge
+    assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
+    assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
+    assert "!output.prechargeOn && !output.mainOn" in gpio
+    assert main.index("HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET)") < main.index("GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;")
+    print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary", flush=True)
 
 
 def build(mode, toolchain):
@@ -112,7 +122,8 @@ def build(mode, toolchain):
                  "runF303CanCycle", "F303CanPort::configure", "F303CanPort::capture",
                  "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
                  "balancing_f303_capture_reset_flags", "F303Watchdog::start",
-                 "F303Watchdog::refreshAfterCycle", "HAL_IWDG_Init", "HAL_IWDG_Refresh"):
+                 "F303Watchdog::refreshAfterCycle", "HAL_IWDG_Init", "HAL_IWDG_Refresh",
+                 "F303BoardGpio::takeInputs", "F303BoardGpio::applyOffOnly", "HAL_GPIO_EXTI_Callback"):
         assert name in symbols, name
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
