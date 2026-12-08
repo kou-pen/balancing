@@ -50,7 +50,7 @@ flowchart LR
     P -->|"状態・観測・応答結果"| C
 </pre>
 
-すべて新規の名前空間内で実行。Zenohは製品と同じrmw_zenoh_cppのrouterなしpeer設定、loopback multicast探索、ROS domain 177、プロセス固有の名前空間。ros2_socketcanはLifecycleサービスでconfigure/activate。receiverはuse_bus_time=true、senderは仮想バス観測用loopback=true、Classic CANのみ。候補のremapはこの試験内だけ。通常起動は受信専用のまま。F303/F446の代わりに人工フレームを送信するため、実ファームウェア3機器のSILではない。
+すべて新規の名前空間内で実行。Zenohは製品と同じrmw_zenoh_cppのrouterなしpeer設定、loopback multicast探索、ROS domain 177、プロセス固有の名前空間。ros2_socketcanはLifecycleサービスでconfigure/activate。receiverはuse_bus_time=true、senderは仮想バス観測用loopback=true、Classic CANのみ。製品Launchのreceiverではv1の他基板からの状態・応答・停止通知を完全一致拡張IDフィルタで受信し、CAN error maskを指定する。標準C620フレーム1500fps相当の混載と人工Bus-Off、未完了HTTP接続の終了を追加試験する。候補のremapはこの試験内だけ。通常起動は受信専用のまま。F303/F446の代わりに人工フレームを送信するため、実ファームウェア3機器のSILではない。
 
 ## 監視Launchの結合試験（#129統合済み）
 
