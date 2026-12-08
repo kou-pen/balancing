@@ -51,7 +51,7 @@ AttitudeFilterState calibratedFilter()
     AttitudeFilterState filter{};
     const AttitudeFilterConfig config{
         {{0u, 1u, 2u}, {1, 1, 1}, true},
-        2u, 8.0f, 11.0f, 0.9f, 0.01f, true
+        2u, 8.0f, 11.0f, 0.9f, 0.01f, true, 0.5f
     };
     const ImuSample level{{0.0f, 0.0f, 9.81f}, {0.1f, -0.2f, 0.05f}};
     assert(attitude_math::initialize(filter, config));

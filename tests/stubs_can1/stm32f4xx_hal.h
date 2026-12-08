@@ -136,6 +136,15 @@ HAL_StatusTypeDef HAL_I2C_Mem_Read_IT(I2C_HandleTypeDef*,std::uint16_t,std::uint
 HAL_StatusTypeDef HAL_I2C_Mem_Write_IT(I2C_HandleTypeDef*,std::uint16_t,std::uint16_t,std::uint16_t,std::uint8_t*,std::uint16_t);
 void HAL_NVIC_SetPriority(int,int,int);
 void HAL_NVIC_EnableIRQ(int);
+void HAL_NVIC_DisableIRQ(int);
+void HAL_NVIC_ClearPendingIRQ(int);
+void __DSB();
+void __ISB();
+void __HAL_RCC_I2C1_FORCE_RESET();
+void __HAL_RCC_I2C1_RELEASE_RESET();
+HAL_StatusTypeDef HAL_I2C_Master_Abort_IT(I2C_HandleTypeDef*,std::uint16_t);
+HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef*);
+HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef*);
 
 // IWDG HAL境界の試験用。物理クロックやリセットは模擬しない。
 constexpr std::uint32_t FLASH_OPTCR_WDG_SW=1u<<5;

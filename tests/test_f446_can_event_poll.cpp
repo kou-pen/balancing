@@ -1647,6 +1647,7 @@ void testIntegratedObservationAndFrameScheduling()
     imuConfig.gyro_alpha=0.9f;
     imuConfig.max_sample_dt_s=0.05f;
     imuConfig.verified=true;
+    imuConfig.stationary_gyro_max_rad_s=0.5f;
     ImuAttitudeSource imu{imuConfig};
     TimedImuSample sensor{{{-0.98f,0,9.75f},{0,0,0}},0,0,true};
     assert(imu.accept(sensor,true,0));

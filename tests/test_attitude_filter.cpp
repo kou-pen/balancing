@@ -23,7 +23,8 @@ static AttitudeFilterConfig fixture_config(void)
          11.0f,
          0.9f,
          0.01f,
-         true
+         true,
+         0.5f
     };
     return cfg;
 }
@@ -83,18 +84,28 @@ static void test_initial_gates_and_static_provenance(void)
     ImuSample invalid = good;
     invalid.gyro_rad_s[1] = NAN;
     assert(!addStaticSample(filter, invalid, true, true,
-                                         1000u, 1000u));
+                                         1100u, 1100u));
     invalid = good;
     invalid.accel_m_s2[2] = 20.0f;
     assert(!addStaticSample(filter, invalid, true, true,
-                                         1000u, 1000u));
+                                         1200u, 1200u));
     assert(filter.bias_samples_collected == 0u);
     assert(addStaticSample(filter, good, true, true,
-                                        1000u, 1000u));
+                                        1300u, 1300u));
     assert(!addStaticSample(filter, good, true, true,
-                                         1000u, 2000u));
+                                         1300u, 2000u));
     assert(filter.bias_samples_collected == 1u);
     assert(!filter.bias_ready);
+    auto rotating=good;
+    rotating.gyro_rad_s[2]=0.6f;
+    assert(!addStaticSample(filter, rotating, true, true, 2000u, 2000u));
+    assert(filter.bias_samples_collected==0);
+    assert(addStaticSample(filter, good, true, true, 3000u, 3000u));
+    assert(!addStaticSample(filter, invalid, true, true, 4000u, 4000u));
+    assert(filter.bias_samples_collected==0);
+    assert(addStaticSample(filter, good, true, true, 5000u, 5000u));
+    assert(addStaticSample(filter, good, true, true, 20000u, 20000u));
+    assert(filter.bias_samples_collected==1); // 連続性喪失
 }
 
 /* 同一サンプルを繰り返し使用すると積分dtを捏造することになる。
