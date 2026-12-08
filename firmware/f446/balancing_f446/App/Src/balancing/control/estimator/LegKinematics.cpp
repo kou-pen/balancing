@@ -37,6 +37,14 @@ static bool validMotorMap(const LegMotorTransform& map) noexcept
     return true;
 }
 
+// 校正済みmap/ratioを前提とする単軸変換。範囲判定と順運動学で同一式を使う。
+static float jointAngle(const LegMotorTransform& map, unsigned axis,
+                        float ratio, float motorAngleRad) noexcept
+{
+    return ratio * map.direction[axis] * (motorAngleRad - map.motorZeroRad[axis]) +
+           map.jointOffsetRad[axis];
+}
+
 } // namespace
 
 bool LegKinematics::validCalibration(const LegMotorTransform& map) noexcept
@@ -44,6 +52,18 @@ bool LegKinematics::validCalibration(const LegMotorTransform& map) noexcept
     if (!validMotorMap(map)) return false;
     const float ratio=map.drivingTeeth/map.drivenTeeth;
     return std::isfinite(ratio) && ratio>0.0f;
+}
+
+std::optional<float> LegKinematics::motorAngleToJoint(const LegMotorTransform& map,
+                                                      unsigned axis, float angleRad) noexcept
+{
+    // 関節範囲の独立評価に相方の観測や速度を要求しない。
+    // 校正自体の妥当性と未正規化角の有限性は既存の変換と同じ条件。
+    if (axis >= 2 || !validCalibration(map) || !std::isfinite(angleRad))
+        return std::nullopt;
+    const float q = jointAngle(map, axis, map.drivingTeeth / map.drivenTeeth, angleRad);
+    if (!std::isfinite(q)) return std::nullopt;
+    return q;
 }
 
 bool LegKinematics::motorToJoint(const LegMotorTransform& map, const std::array<float,2>& motor_angle_rad,
@@ -62,8 +82,7 @@ bool LegKinematics::motorToJoint(const LegMotorTransform& map, const std::array<
     }
     for (unsigned i = 0; i < 2; ++i) {
         const float scale = ratio * map.direction[i];
-        const float q = scale * (motor_angle_rad[i] - map.motorZeroRad[i]) +
-                        map.jointOffsetRad[i];
+        const float q = jointAngle(map, i, ratio, motor_angle_rad[i]);
         const float qdot = scale * motor_rate_rad_s[i];
         if (!std::isfinite(q) || !std::isfinite(qdot)) {
             /* 途中の片軸だけ成功した状態を下流へ流さない。 */

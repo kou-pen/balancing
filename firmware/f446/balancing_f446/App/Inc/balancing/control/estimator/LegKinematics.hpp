@@ -95,6 +95,16 @@ public:
      */
     static bool validFixtureGeometry(const LegFixtureGeometry&) noexcept;
 
+    /** @brief 校正済み機構入力角を単軸で求める（速度や相方の観測は不要）。
+     * @param map 片脚の校正設定。両軸設定の形式検査を維持する。
+     * @param axis 片脚内のA=0、B=1。
+     * @param angleRad モータ軸角 [rad]。
+     * @return 機構入力角 [rad]。無効な校正・角度・軸は空。2π正規化しない。
+     * @spec{CTRL-EST-001}
+     */
+    static std::optional<float> motorAngleToJoint(const LegMotorTransform& map,
+                                                  unsigned axis, float angleRad) noexcept;
+
     /** @brief 校正済み歯数比・原点・方向を適用。失敗時は両軸ゼロ。
      * @spec{CTRL-EST-001}
      */
