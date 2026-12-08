@@ -38,10 +38,12 @@ bool startF303Peripherals(const F303RuntimeConfig& config, ADC_HandleTypeDef& ad
         if (!port.start(config.txDeadlineMs)) return fail();
         canStarted = true;
     }
+    // IWDG初期化のLSI同期中に1kHz周期を発生させない。
+    // 失敗時はOFFのまま周辺を停止し、開始済みIWDGは更新しない。
+    if (watchdog.start(config.watchdog) == F303WatchdogState::Failed) return fail();
+    // 初期化で残ったUPDATEを消して、最初の制御周期をここから開始する。
     __HAL_TIM_CLEAR_FLAG(&timer, TIM_FLAG_UPDATE);
     if (HAL_TIM_Base_Start_IT(&timer) != HAL_OK) return fail();
-    // 停止不能なIWDGは最後に開始する。未設定の自動開始option byteも拒否。
-    if (watchdog.start(config.watchdog) == F303WatchdogState::Failed) return fail();
     return true;
 }
 } // namespace balancing::power
