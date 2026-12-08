@@ -22,6 +22,13 @@ constexpr std::uint32_t HAL_CAN_ERROR_RX_FOV0=0x200, HAL_CAN_ERROR_BOF=4;
 constexpr std::uint32_t CAN_IT_RX_FIFO0_MSG_PENDING=2, CAN_IT_RX_FIFO0_OVERRUN=8,
     CAN_IT_BUSOFF=0x400, CAN_IT_ERROR=0x8000;
 constexpr std::uint32_t CAN_TX_MAILBOX0=1, CAN_TX_MAILBOX1=2, CAN_TX_MAILBOX2=4;
+constexpr std::uint32_t CAN_IT_TX_MAILBOX_EMPTY=1;
+constexpr std::uint32_t CAN_FLAG_RQCP0=0x500, CAN_FLAG_TXOK0=0x501, CAN_FLAG_ALST0=0x502, CAN_FLAG_TERR0=0x503,
+    CAN_FLAG_RQCP1=0x508, CAN_FLAG_TXOK1=0x509, CAN_FLAG_ALST1=0x50a, CAN_FLAG_TERR1=0x50b,
+    CAN_FLAG_RQCP2=0x510, CAN_FLAG_TXOK2=0x511, CAN_FLAG_ALST2=0x512, CAN_FLAG_TERR2=0x513;
+std::uint32_t HAL_GetTick();
+bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*, std::uint32_t);
+void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*, std::uint32_t);
 std::uint32_t __get_PRIMASK();
 void __disable_irq();
 void __set_PRIMASK(std::uint32_t);

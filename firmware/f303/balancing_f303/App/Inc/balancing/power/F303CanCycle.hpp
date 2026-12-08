@@ -16,6 +16,7 @@ using CanCommitAllowed = bool (*)(void* context) noexcept;
 struct F303CanCycleResult {
     CycleResult cycle{};
     std::size_t submitted{};
+    F303TxEvents terminals{}; ///< 受付とは独立した終端回収
     bool suppressed{false}; ///< 適用失敗・送信直前のガードによる抑止（受付件数とは別）
 };
 
@@ -27,7 +28,7 @@ struct F303CanCycleResult {
  * @param commit 出力適用後の安全再確認。nullptrでは送信しない。
  * @param context 両コールバックの共通コンテキスト。
  * @return 論理周期結果とメールボックス受付件数。古い候補は保存しない。
- * @warning 実機の即時物理遮断・TX終端/期限監視は未接続。実機起動を許可しない。
+ * @warning 実機の即時物理遮断・TX期限値確定・終端の実測は未実施。実機起動を許可しない。
  * @spec{BOARD-F303-001}
  * @spec{PROTO-PWR-001}
  */

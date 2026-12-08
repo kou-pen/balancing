@@ -12,9 +12,21 @@ struct F303CanSnapshot {
     PowerCommand shutdown{PowerCommand::None};
 };
 
+/** @brief メールボックス終端の観測。ビット0〜2が各メールボックス。
+ * @note expiredは期限切れ検出、cancelledは取消終端。送信成功とは区別する。
+ * @spec{PROTO-PWR-001}
+ */
+struct F303TxEvents {
+    std::uint32_t completed{};
+    std::uint32_t failed{};
+    std::uint32_t cancelled{};
+    std::uint32_t expired{};
+    bool unusable{false}; ///< 終端の帰属が不明、取消失敗等。再初期化まで送信禁止
+};
+
 /** @brief F303のbxCANと共通電源Codecの境界。GPIO操作は所有しない。
  * @warning configureは停止中のみ。capture/take/markRxLost/blocksCommit/cancelPending/submitは呼出側がIRQ排他する。
- *          実機接続には即時遮断ラッチ、送信期限、エラー復旧の統合が別途必要。
+ *          実機接続には即時遮断ラッチ、期限値の確定、エラー復旧が別途必要。
  * @spec{BOARD-F303-001}
  * @spec{PROTO-PWR-001}
  */
@@ -28,12 +40,13 @@ public:
     bool configure(CAN_HandleTypeDef& can) noexcept;
 
     /** @brief 設定済みCANを開始し、FIFO0受信・欠落・エラー通知を有効化する。
+     * @param txDeadlineMs 受付から終端観測までの上限 [ms]。0/半周以上は拒否。実機値は未確定。
      * @return 全処理が成功した場合true。開始失敗時はDeInitし、再初期化まで使用不可。
      * @warning 実機での呼出は安全遮断・GPIO接続確認後のみ。既定起動では呼ばない。
      * @spec{BOARD-F303-001}
      * @spec{PROTO-PWR-001}
      */
-    bool start() noexcept;
+    bool start(std::uint32_t txDeadlineMs) noexcept;
 
     /** @brief FIFO0の最大3フレームを採取。停止はバッチ容量に依存せず記録。
      * @warning IRQから呼ぶ場合も上位制御やGPIO操作を行わない。
@@ -61,11 +74,16 @@ public:
      */
     void cancelPending() noexcept;
 
+    /** @brief HAL tick基準でTX終端と期限を回収する。周期通知なしでも呼ぶ。
+     * @return 前回回収以降の終端イベント。IRQ排他下で使用する。
+     * @spec{PROTO-PWR-001}
+     */
+    F303TxEvents serviceTx() noexcept;
 
     /** @brief 当該周期のF303送信候補1枚をHALメールボックスに投入。
      * @param frame GPIO適用と停止ラッチ再確認後の最新候補。
      * @return Acceptedはメールボックス受付のみ。Busy時に蓄積・再送しない。
-     * @warning 送信完了監視、期限切れメールボックスの取消は上位責務。
+     * @warning このポートが唯一のTX所有者であること。TME割込は使用しない。
      * @spec{PROTO-PWR-001}
      */
     CanTxSubmitResult submit(const CanFrame& frame) noexcept;
@@ -73,6 +91,17 @@ public:
 private:
     CAN_HandleTypeDef* can_{nullptr};
     F303CanSnapshot pending_{};
-    bool cancelOutstanding_{false}; ///< 取消完了まで新規送信を受付けない
+    struct TxSlot {
+        bool active{};
+        bool cancelling{};
+        std::uint32_t acceptedMs{};
+        std::uint32_t cancelAtMs{};
+    };
+    std::array<TxSlot,3> tx_{};
+    F303TxEvents events_{};
+    std::uint32_t deadlineMs_{};
+    bool txUnusable_{false};
+    void inspectTx() noexcept;
+    void requestCancel(std::uint32_t mask) noexcept;
 };
 } // namespace balancing::power

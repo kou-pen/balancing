@@ -102,7 +102,14 @@ extern "C" void balancing_f303_poll(void) {
     // HAL tickの32bitラップを同一の単調時刻へ拡張。1ms分解能であり実機周期計測ではない。
     elapsedMs += static_cast<std::uint32_t>(now - lastMs);
     lastMs = now;
-    if (!ticks) return;
+    // TX終端と期限はタイマ通知がない主ループでも回収する。
+    if (!ticks) {
+        const auto saved = __get_PRIMASK();
+        __disable_irq();
+        (void)canPort.serviceTx();
+        __set_PRIMASK(saved);
+        return;
+    }
     CycleInput input{};
     input.pendingTicks = ticks;
     input.nowUs = elapsedMs * 1000ULL;

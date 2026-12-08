@@ -17,6 +17,17 @@ std::vector<CanFrame> sent;
 bool readFail{}, writeFail{};
 int failBank{-1};
 unsigned freeMailboxes{3};
+std::uint32_t pendingMask{}, nowMs{}, tsr{};
+bool completeDuringSubmit{};
+void terminal(unsigned index, unsigned flags) {
+    CHECK(pendingMask & (1u << index));
+    pendingMask &= ~(1u << index);
+    ++freeMailboxes;
+    tsr |= (1u | flags) << (index*8);
+}
+void finishAll(unsigned flags=2) {
+    for(unsigned i=0;i<3;++i) if(pendingMask & (1u<<i)) terminal(i, flags);
+}
 std::uint32_t primask{}, notificationMask{}, abortCount{};
 bool notificationFail{}, startFail{}, abortFail{};
 unsigned startCalls{}, stopCalls{}, deinitCalls{};
@@ -24,6 +35,7 @@ void clearFixture() {
     fifo.clear(); filters.clear(); sent.clear();
     readFail=writeFail=notificationFail=startFail=abortFail=false;
     failBank=-1; freeMailboxes=3;
+    pendingMask=nowMs=tsr=0; completeDuringSubmit=false;
     primask=notificationMask=abortCount=startCalls=stopCalls=deinitCalls=0;
 }
 void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
@@ -35,6 +47,12 @@ void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
     rx.bytes=f.data;
     fifo.push_back(rx);
 }
+}
+std::uint32_t HAL_GetTick() { return nowMs; }
+bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*, std::uint32_t f) { return tsr & (1u << (f & 31u)); }
+void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*, std::uint32_t f) {
+    // RQCP W1C clears the four terminal flags of that mailbox.
+    CHECK((f & 7u)==0); tsr &= ~(15u << (f & 31u));
 }
 std::uint32_t __get_PRIMASK() { return primask; }
 void __disable_irq() { primask=1; }
@@ -63,10 +81,10 @@ HAL_StatusTypeDef HAL_CAN_DeInit(CAN_HandleTypeDef* can) {
     notificationMask=0; can->State=HAL_CAN_STATE_RESET; return HAL_OK;
 }
 std::uint32_t HAL_CAN_IsTxMessagePending(const CAN_HandleTypeDef*, std::uint32_t mask) {
-    CHECK(mask==7); return freeMailboxes<3;
+    CHECK(mask && mask<=7); return (pendingMask & mask)!=0;
 }
 HAL_StatusTypeDef HAL_CAN_AbortTxRequest(CAN_HandleTypeDef*, std::uint32_t mask) {
-    CHECK(mask==7); ++abortCount;
+    CHECK(mask && mask<=7); ++abortCount;
     // 取消要求と完了を分離する。freeMailboxesは試験側が完了を通知する。
     return abortFail?HAL_ERROR:HAL_OK;
 }
@@ -90,10 +108,14 @@ HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTyp
                                      const std::uint8_t* d, std::uint32_t* mailbox) {
     CHECK(h->IDE==CAN_ID_EXT && h->RTR==CAN_RTR_DATA && h->TransmitGlobalTime==DISABLE);
     if (writeFail) return HAL_ERROR;
+    if (completeDuringSubmit) { terminal(0,2); completeDuringSubmit=false; }
     CHECK(freeMailboxes>0);
     CanFrame frame{}; frame.id=h->ExtId; frame.extended=true; frame.dlc=static_cast<std::uint8_t>(h->DLC);
     std::copy_n(d,8,frame.data.begin()); sent.push_back(frame);
-    *mailbox=1; --freeMailboxes; return HAL_OK;
+    unsigned index=0;
+    while(pendingMask & (1u<<index)) ++index;
+    CHECK(index<3);
+    *mailbox=1u<<index; pendingMask|=*mailbox; --freeMailboxes; return HAL_OK;
 }
 namespace {
 using State=balancing::power::PowerState;
@@ -138,22 +160,22 @@ void testCycle() {
         F303CanPort port;
         CHECK(port.configure(can));
         notificationFail=true;
-        CHECK(!port.start() && startCalls==0);
+        CHECK(!port.start(5) && startCalls==0);
         notificationFail=false;
         CHECK(port.configure(can));
         startFail=true;
-        CHECK(!port.start() && startCalls==1 && stopCalls==1 && deinitCalls==1 && notificationMask==0);
+        CHECK(!port.start(5) && startCalls==1 && stopCalls==1 && deinitCalls==1 && notificationMask==0);
         CHECK(can.State==HAL_CAN_STATE_RESET && !port.configure(can));
     }
     clearFixture();
     {
         CAN_HandleTypeDef can{};
         F303CanPort port;
-        CHECK(port.configure(can) && port.start());
+        CHECK(port.configure(can) && port.start(5));
         CHECK(notificationMask==(CAN_IT_RX_FIFO0_MSG_PENDING|CAN_IT_RX_FIFO0_OVERRUN|CAN_IT_BUSOFF|CAN_IT_ERROR));
         Application app(cycleConfig);
         MockBoard board;
-        auto run=[&](CycleInput i){return runF303CanCycle(app,port,i,applyCycle,commitCycle,&board);};
+        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,&board);};
         inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,123}));
         port.capture(); // CAN IRQを模擬。
         auto i=input(0,0); i.pendingTicks=0;
@@ -164,7 +186,7 @@ void testCycle() {
         CHECK(decodePowerStatus(sent[0])->state==WirePowerState::Precharge);
         auto reply=decodePowerResult(sent[1]);
         CHECK(reply && reply->requestId==123 && reply->result==ResultCode::Accepted);
-        freeMailboxes=3;
+        finishAll();
         for(std::uint64_t t=1000;t<=3000;t+=1000) {
             r=run(input(t)); CHECK(r.cycle.completed && r.submitted==0);
         }
@@ -179,11 +201,11 @@ void testCycle() {
         r=run(input(5000));
         CHECK(r.cycle.power.state==State::Off && !board.pre && !board.main);
         CHECK(r.submitted==0 && abortCount==1);
-        freeMailboxes=3; // 模擬取消完了。
+        finishAll(0); // 模擬取消終端。
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,125}));
         r=run(input(6000,0));
         CHECK(r.cycle.power.state==State::Precharge && r.submitted==2);
-        freeMailboxes=3;
+        finishAll();
         // 適用中に新規停止が到着したら古い候補を外へ出さず、次周期で消費。
         inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,126}));
         board.lateStop=true;
@@ -193,7 +215,7 @@ void testCycle() {
         r=run(input(8000));
         CHECK(r.cycle.power.state==State::Fault && !board.pre && !board.main);
         CHECK(r.submitted==1 && decodePowerStatus(sent.back())->state==WirePowerState::Fault);
-        freeMailboxes=3;
+        finishAll();
         // 明示許可なし、周期欠落、GPIO適用失敗では送信不可。
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,127}));
         board.allow=false;
@@ -209,7 +231,7 @@ void testCycle() {
     {
         CAN_HandleTypeDef can{};
         F303CanPort port;
-        CHECK(port.configure(can) && port.start());
+        CHECK(port.configure(can) && port.start(5));
         Application app; MockBoard board;
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7}));
         auto r=runF303CanCycle(app,port,input(0),nullptr,nullptr,nullptr);
@@ -248,7 +270,8 @@ int main() {
         }
     }
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
-    can.State=HAL_CAN_STATE_LISTENING; // 人工HAL状態。実CAN起動なし。
+    CHECK(!port.start(0) && !port.start(0x80000000u));
+    CHECK(port.start(5)); // 人工HAL状態。実CAN起動なし。
     inject(on); inject(off); inject(stop);
     port.capture();
     auto snap=port.take();
@@ -289,11 +312,86 @@ int main() {
     CHECK(port.submit(result)==CanTxSubmitResult::Accepted);
     CHECK(port.submit(*encodeEmergencyStop(NodeId::F303))==CanTxSubmitResult::Accepted);
     CHECK(port.submit(status)==CanTxSubmitResult::Busy && sent.size()==3);
-    freeMailboxes=3; writeFail=true;
+    finishAll(); writeFail=true;
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady && sent.size()==3);
     can.ErrorCode=HAL_CAN_ERROR_BOF; writeFail=false;
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
     CHECK(sent.size()==3);
     std::cout<<"PASS F303 CAN HAL boundary, filters, stop retention, loss and no queued retries\n";
     testCycle();
+    // TX受付とは独立した終端監視。期限値5msは人工fixture。
+    clearFixture();
+    {
+        CAN_HandleTypeDef handle{};
+        F303CanPort tx;
+        CHECK(tx.configure(handle) && tx.start(5));
+        nowMs=100;
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        CHECK(tx.serviceTx().completed==0);
+        nowMs=101; terminal(0,2);
+        auto e=tx.serviceTx();
+        CHECK(e.completed==1 && !e.failed && !e.expired);
+        CHECK(tx.serviceTx().completed==0);
+        // 3メールボックスを独立に照合し、完了順を受付順に仮定しない。
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        terminal(2,2); terminal(1,8);
+        e=tx.serviceTx(); CHECK(e.completed==4 && e.failed==2);
+        terminal(0,2); e=tx.serviceTx(); CHECK(e.completed==1);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        terminal(0,4); // Arbitration lost, no automatic retry.
+        e=tx.serviceTx(); CHECK(e.failed==1 && !e.completed);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        terminal(0,8); e=tx.serviceTx(); CHECK(e.failed==1);
+        // 32bit tick wrap; at exactly the configured deadline request abort.
+        nowMs=0xfffffffeu; CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        nowMs=2; CHECK(!tx.serviceTx().expired);
+        nowMs=3; e=tx.serviceTx(); CHECK(e.expired==1 && abortCount==1);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Busy);
+        terminal(0,0); e=tx.serviceTx(); CHECK(e.cancelled==1 && !e.completed);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        nowMs=8; terminal(0,2); e=tx.serviceTx();
+        CHECK(e.expired==1 && e.failed==1 && !e.completed);
+        // Cancellation request failure must permanently inhibit TX until reinit.
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        abortFail=true; tx.cancelPending(); CHECK(tx.serviceTx().unusable);
+        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+    }
+    clearFixture();
+    {
+        CAN_HandleTypeDef handle{};
+        F303CanPort tx;
+        CHECK(tx.configure(handle) && tx.start(5));
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        nowMs=5; CHECK(tx.serviceTx().expired==1);
+        nowMs=10; CHECK(tx.serviceTx().unusable);
+        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+    }
+    clearFixture();
+    {
+        CAN_HandleTypeDef handle{};
+        F303CanPort tx;
+        CHECK(tx.configure(handle) && tx.start(5));
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        // HAL選択と前回終端の競合を人工的に再現。成功へ誤帰属しない。
+        completeDuringSubmit=true;
+        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+        auto e=tx.serviceTx(); CHECK(e.unusable && !e.completed);
+        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+    }
+    clearFixture();
+    {
+        CAN_HandleTypeDef handle{};
+        F303CanPort tx; Application app;
+        CHECK(tx.configure(handle) && tx.start(5));
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        nowMs=5;
+        auto i=input(5000); i.pendingTicks=0;
+        auto r=runF303CanCycle(app,tx,i,nullptr,nullptr,nullptr);
+        CHECK(!r.cycle.ran && r.terminals.expired==1 && abortCount==1);
+        handle.State=HAL_CAN_STATE_ERROR;
+        CHECK(tx.serviceTx().unusable);
+    }
+    std::cout<<"PASS F303 TX terminal, expiry, wrap, cancellation and collision\n";
 }
