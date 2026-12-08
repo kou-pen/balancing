@@ -262,6 +262,8 @@
 | [pi-web-input-test-host.md](../verification/pi-web-input-test-host.md) | 非駆動入力・HTTP期限検証 |
 | [pi-remote-monitor-host.md](../verification/pi-remote-monitor-host.md) | 外部監視HTTP境界 |
 | [f446-drive-cycle-sil.md](../verification/f446-drive-cycle-sil.md) | F446 Application通常運転のSIL統合 |
+| [f446-fault-clear-host.md](../verification/f446-fault-clear-host.md) | 明示FAULT解除・停止送達・別ARMの検証 |
+| [three-peer-sil-host.md](../verification/three-peer-sil-host.md) | F303・F446・Piの実論理結合 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
 | [f446-file-consolidation.md](../verification/f446-file-consolidation.md) | F446の小規模ファイル統合 |

@@ -7,7 +7,7 @@
 
 通常運転SILレビュー版でCTest 44/44、通常/UBSan全件PASS。CAN2通信・制御・6軸模擬送信・異常停止を結合し、CubeIDE Debug/Release全47 AppソースのARMビルドも合格（[記録](../verification/f446-drive-cycle-sil.md)）。実機試験は未実施。以下の全チェック欄は実機証拠を取得するまで未完了とする。
 
-2026-12-08の[3機器統合SIL](../verification/three-peer-sil-host.md)では、F303/Piの実論理とF446実Application・模擬CANを独立周期で接続し、通常投入・ARM・指令・停止を確認した。F446のCLEAR_FAULT解除許可が未接続で復帰は拒否される。実機証拠・ROS/HTTPとの同時結合ではない。
+2026-12-08の[3機器統合SIL](../verification/three-peer-sil-host.md)では、F303/Piの実論理とF446実Application・模擬CANを独立周期で接続し、通常投入・ARM・指令・停止を確認した。#146を統合。F446のCLEAR_FAULT解除許可を接続した[レビュー版](../verification/f446-fault-clear-host.md)では停止未確認時の拒否、条件成立後の明示解除、別ARMを確認した。実機証拠・ROS/HTTPとの同時結合ではない。
 
 作業順: 最新FWビルドと非駆動観測 → 電源/非常停止確認 → 原点・符号・微小出力 → 周期/通信異常 → 支持治具での統合制御 → 倒立・走行。詳細は [検証記録](../verification/index.md) と [ロードマップ](roadmap.md)。
 

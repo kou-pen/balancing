@@ -143,10 +143,10 @@ stateDiagram-v2
     DISARMED --> FAULT: 故障
     ARMING --> FAULT: 故障/期限/有効化失敗
     BALANCING --> FAULT: 故障
-    FAULT --> DISARMED: 原因解消と明示解除許可
+    FAULT --> DISARMED: 明示CLEAR_FAULTと現周期観測・停止送達・保護条件成立
 </pre>
 
-これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済みですが、通常起動のARMING・BALANCING駆動接続は未完了です。物理非常停止は別系統です。
+これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。解除レビュー版ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常起動のARMING・BALANCING駆動接続は未完了です。物理非常停止は別系統です。
 
 ## 8. IWDG
 
