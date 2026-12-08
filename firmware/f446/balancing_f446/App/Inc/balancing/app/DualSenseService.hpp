@@ -14,7 +14,7 @@ public:
      */
     bool connect(std::uint64_t generation,std::uint64_t atUs) noexcept;
     bool disconnect(std::uint64_t generation,std::uint64_t atUs) noexcept;
-    /** @brief 完了済みの新規転送のみ。欠落・不正レポート時は連続性を取り消す。
+    /** @brief 新規HID配送のみ（serialは配送連番）。欠落・不正レポート時は連続性を取り消す。
      * @spec{PROTO-PS5-001}
      */
     std::optional<DualSenseInput> receive(std::uint64_t generation,std::uint64_t serial,

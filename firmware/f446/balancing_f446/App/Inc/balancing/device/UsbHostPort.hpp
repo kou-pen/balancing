@@ -12,7 +12,8 @@ struct UsbTransferToken { std::uint64_t generation{},serial{}; };
  * @spec{PROTO-PS5-001}
  */
 struct UsbHostReport {
-    UsbTransferToken token{};
+    UsbTransferToken token{}; ///< 下位の転送識別子（NAKも含む）
+    std::uint64_t sequence{}; ///< 上位への配送連番（NAKは配送しない）
     std::uint64_t receivedAtUs{};
     std::size_t length{};
     std::array<std::uint8_t,64> data{};
@@ -72,7 +73,7 @@ private:
     UsbHostConfig config_{};
     UsbHostBackend backend_{};
     UsbHostSummary summary_{};
-    std::uint64_t attachment_{},generation_{},serial_{},submittedAt_{},lastBoundary_{};
+    std::uint64_t attachment_{},generation_{},serial_{},reportSequence_{},submittedAt_{},lastBoundary_{};
     std::optional<std::uint64_t> lastPoll_{},lastSubmit_{};
     std::optional<UsbHostConnection> connection_{};
     std::optional<UsbHostReport> report_{};
