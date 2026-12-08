@@ -14,7 +14,7 @@ struct F303RuntimeConfig {
     F303WatchdogConfig watchdog{};
 };
 
-/** @brief 起動済みHALハンドルからADC DMA、CAN、TIM2、IWDGを順序付きで開始。
+/** @brief 起動済みHALハンドルからADC DMA、CAN、IWDG、TIM2を順序付きで開始。
  * @param config 起動固定設定。能動電源には検証済み電源設定・CAN・IWDGが必要。
  * @param adc ADC1ハンドル。
  * @param timer TIM2ハンドル。
