@@ -47,6 +47,16 @@ bool F303BoardGpio::safetyClear() const noexcept {
            (EXTI->PR & safety) == 0u;
 }
 
+bool F303BoardGpio::matchesApplied(const BoardOutput& output) const noexcept {
+    const auto requested = static_cast<std::uint32_t>(
+        (output.prechargeOn ? MCU_PRECHARGE_EN_Pin : 0u) |
+        (output.mainOn ? MCU_MAIN_EN_Pin : 0u));
+    // 正常なFAULT/OFF保持を報告・更新できるよう、OFFでは停止解除を要求しない。
+    return output.accepted && (GPIOB->MODER & modeMask) == outputMode &&
+           (GPIOB->ODR & enables) == requested &&
+           (!requested || (activeOutputsVerified_ && safetyClear()));
+}
+
 bool F303BoardGpio::apply(const BoardOutput& output, CommitAllowed allowed,
                          void* context) noexcept {
     const auto saved = __get_PRIMASK();

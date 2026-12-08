@@ -54,6 +54,14 @@ public:
     bool apply(const BoardOutput& output, CommitAllowed allowed = nullptr,
                void* context = nullptr) noexcept;
 
+    /** @brief 適用後の出力ラッチと能動出力時の安全入力を確認する。
+     * @param output 適用が成功した当該周期の要求。
+     * @return モード・ODRと必要な安全条件が一致すればtrue。
+     * @pre IRQ排他中。OFFの一致は物理電源の遮断証明ではない。
+     * @spec{BOARD-F303-001}
+     */
+    bool matchesApplied(const BoardOutput& output) const noexcept;
+
     /** @brief 両ENを同時にLow要求する。ISRでも使用可能、ONは行わない。
      * @pre GPIOBクロック有効。状態遷移はApplicationで処理する。
      * @spec{BOARD-F303-001}
