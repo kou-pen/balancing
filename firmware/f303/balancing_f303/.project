@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<projectDescription>
+	<name>balancing_f303</name>
+	<comment></comment>
+	<projects>
+	</projects>
+	<buildSpec>
+		<buildCommand>
+			<name>org.eclipse.cdt.managedbuilder.core.genmakebuilder</name>
+			<triggers>clean,full,incremental,</triggers>
+			<arguments>
+			</arguments>
+		</buildCommand>
+		<buildCommand>
+			<name>org.eclipse.cdt.managedbuilder.core.ScannerConfigBuilder</name>
+			<triggers>full,incremental,</triggers>
+			<arguments>
+			</arguments>
+		</buildCommand>
+	</buildSpec>
+	<natures>
+		<nature>com.st.stm32cube.ide.mcu.MCUProjectNature</nature>
+		<nature>com.st.stm32cube.ide.mcu.MCUCubeProjectNature</nature>
+		<nature>org.eclipse.cdt.core.cnature</nature>
+		<nature>org.eclipse.cdt.core.ccnature</nature>
+		<nature>com.st.stm32cube.ide.mcu.MCUCubeIdeServicesRevAev2ProjectNature</nature>
+		<nature>com.st.stm32cube.ide.mcu.MCUAdvancedStructureProjectNature</nature>
+		<nature>com.st.stm32cube.ide.mcu.MCUSingleCpuProjectNature</nature>
+		<nature>com.st.stm32cube.ide.mcu.MCURootProjectNature</nature>
+		<nature>org.eclipse.cdt.managedbuilder.core.managedBuildNature</nature>
+		<nature>org.eclipse.cdt.managedbuilder.core.ScannerConfigNature</nature>
+	</natures>
+<linkedResources>
+		<link><name>SharedCan</name><type>2</type><locationURI>virtual:/virtual</locationURI></link>
+		<link><name>SharedCan/PowerBoardCodec.cpp</name><type>1</type><locationURI>PARENT-2-PROJECT_LOC/f446/balancing_f446/App/Src/balancing/communication/can/PowerBoardCodec.cpp</locationURI></link>
+		<link><name>SharedCan/ProtocolId.cpp</name><type>1</type><locationURI>PARENT-2-PROJECT_LOC/f446/balancing_f446/App/Src/balancing/communication/can/ProtocolId.cpp</locationURI></link>
+		<link><name>SharedCan/ProtocolPayload.cpp</name><type>1</type><locationURI>PARENT-2-PROJECT_LOC/f446/balancing_f446/App/Src/balancing/communication/can/ProtocolPayload.cpp</locationURI></link>
+	</linkedResources>
+</projectDescription>
