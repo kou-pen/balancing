@@ -10,7 +10,8 @@ for path in APP.rglob("*"):
     if path.suffix not in (".cpp", ".hpp", ".c", ".h"):
         continue
     content = path.read_text(encoding="utf-8")
-    for token in ("BALANCING_HOST_SIL", "DriveSilProfile", "DriveSilResult",
+    for token in ("BALANCING_HOST_SIL", "BALANCING_HOST_DRIVE_SIL", "DriveSilProfile", "DriveSilResult",
+                  "DriveSil.hpp", "composeFixture",
                   "initializeDriveSil", "driveSilObservation", "DriveCycle.hpp"):
         assert token not in content, f"{path.relative_to(ROOT)} contains {token}"
 
@@ -27,12 +28,20 @@ assert "tests/sil/DriveCycle.cpp" not in cmake
 assert "${F446_APP}/Src/balancing/app/DriveExecution.cpp" in cmake
 normal=(APP / "Src/balancing/app/DriveRuntime.cpp").read_text()
 sil=(ROOT / "tests/sil/DriveRuntime.cpp").read_text()
-assert "std::optional<DriveExecution>" in normal and "std::optional<DriveExecution>" in sil
-assert "stop.emplace(sequence,motors,link,can1,can2);" in normal
+# 同じ実行所有者を呼ぶが、人工設定と生成関数は引き続き試験側に限定。
+assert "DriveRuntimeExecution runtime;" in normal and "DriveRuntimeExecution runtime;" in sil
+assert "DriveControlConfig configuration() noexcept { return {}; }" in normal
+assert "runtime.bind(sequence,motors,link,can1,can2);" in normal
 assert "composeFixture" not in normal
-assert "drive.emplace(sequence,motors,link,tx1,tx2,profile->tx,composeFixture);" in sil
-assert "stop->step(cycle,observation,input)" in normal
-assert "drive->step(cycle,observation,input)" in sil
+assert "runtime.bind(sequence,motors,link,tx1,tx2,profile->tx,composeFixture);" in sil
+for adapter in (normal, sil):
+    assert "runtime.step(cycle,sequence,remote,observation,input)" in adapter
+    assert "runtime.finishCycle(sequence,remote,observation,nowUs)" in adapter
+    assert "runtime.poll();" in adapter and "runtime.onTxTerminal(" in adapter
+common = (APP / "Inc/balancing/app/DriveExecution.hpp").read_text()
+assert "std::optional<DriveExecution> execution_;" in common
+assert "DriveExecution::Compose compose=nullptr" in common
+assert "BALANCING_HOST_DRIVE_SIL" not in cmake
 assert "MotorFramePlan::compose" not in (APP / "Src/balancing/app/DriveExecution.cpp").read_text()
 
 print("PASS: firmware and host drive runtime source boundary")
