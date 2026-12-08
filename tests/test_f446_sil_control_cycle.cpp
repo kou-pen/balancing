@@ -49,11 +49,9 @@ MotorCommandConfig motorFixture()
     // モータ/車輪の換算比と6軸上限はホスト内の人工値。実機定数ではない。
     MotorCommandConfig config{};
     for (auto& axis : config.rs06) {
-        axis = {1.5f, 1.0f, 4.0f, true};
+        axis = {1.0f, 1.0f, 4.0f, true};
     }
-    for (auto& axis : config.c620) {
-        axis = {0.4f, 1.0f, 4.0f, true};
-    }
+    config.c620={{{0.5f,1.0f,10.0f,true},{0.5f,-1.0f,10.0f,true}}};
     return config;
 }
 
@@ -123,6 +121,29 @@ void testControllerMathAndReset()
     assert(std::fabs(computed->jointTorqueNm[0]) > 0.01f);
     assert(std::fabs(computed->wheelTorqueNm[0] +
                      computed->wheelTorqueNm[1] + 0.2f) < 1e-5f);
+    // 非ゼロ平衡点で誤差ゼロなら u_eq だけを出す。
+    auto equilibrium=controlFixture();
+    equilibrium.lqr.equilibrium_theta_rad=snapshot.legs[0].thetaVerticalRad;
+    equilibrium.lqr.equilibrium_pitch_rad=snapshot.body.pitchRad;
+    equilibrium.lqr.gain[LqrWheelTotal][LqrTheta]=10;
+    equilibrium.lqr.equilibrium={0.6f,0.2f};
+    BalanceControl eq{equilibrium}; assert(eq.initialize(snapshot));
+    auto steady=eq.compute(snapshot,{snapshot.chassis.positionM,0,0});
+    assert(steady && std::fabs(steady->wheelBalanceTotalNm-0.6f)<1e-6f);
+    auto feedforward=equilibrium; feedforward.lqr.gain={};
+    BalanceControl ff{feedforward}; assert(ff.initialize(snapshot));
+    const auto expected=ff.compute(snapshot,{snapshot.chassis.positionM,0,0});
+    assert(expected && steady->jointTorqueNm==expected->jointTorqueNm);
+    float ref=0;
+    for (int i=0;i<1000;++i) {
+        ref=*eq.advancePositionReference(ref,0,1,0.002f);
+        assert(std::fabs(ref)<=0.200001f);
+    }
+    const float before=ref;
+    ref=*eq.advancePositionReference(ref,0,0,0.002f);
+    assert(ref<before && ref>before-0.002f);
+    for (int i=0;i<1000;++i) ref=*eq.advancePositionReference(ref,0,0,0.002f);
+    assert(std::fabs(ref)<0.0001f);
     // Yawは倒立を確保した左右残余の中だけで割り当てる。
     assert(computed->wheelTorqueNm[0] >= -5.0f);
     assert(computed->wheelTorqueNm[1] <= 5.0f);

@@ -1644,7 +1644,7 @@ void testIntegratedObservationAndFrameScheduling()
     imuConfig.bias_samples_required=2;
     imuConfig.gravity_min_m_s2=9;
     imuConfig.gravity_max_m_s2=11;
-    imuConfig.gyro_alpha=0.9f;
+    imuConfig.gyro_tau_s=0.018f;
     imuConfig.max_sample_dt_s=0.05f;
     imuConfig.verified=true;
     imuConfig.stationary_gyro_max_rad_s=0.5f;

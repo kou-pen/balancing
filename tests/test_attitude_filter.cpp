@@ -21,7 +21,7 @@ static AttitudeFilterConfig fixture_config(void)
          4u,
          8.0f,
          11.0f,
-         0.9f,
+         0.018f,
          0.01f,
          true,
          0.5f
@@ -144,6 +144,12 @@ static void test_complementary_math_and_gyro_only(void)
     disturbed.accel_m_s2[0] = 0.0f;
     disturbed.accel_m_s2[1] = 0.0f;
     disturbed.accel_m_s2[2] = 20.0f;
+    // 同じ時定数なら1msの補正は2msより小さい。別状態で実測dtを検証。
+    AttitudeFilterState shortStep{}; calibrated_filter(shortStep);
+    AttitudeEstimate shortOut{};
+    assert(update(shortStep,level,true,5000,5000,shortOut));
+    assert(update(shortStep,tilting,true,6000,6000,shortOut));
+    close_to(shortOut.pitch_rad,0.0005f+(pitch-0.0005f)/19.0f,2e-5f);
     const float before = out.pitch_rad;
     assert(update(filter, disturbed, true, 9000u, 9000u, out));
     assert(!out.accel_fused && out.stamp_us == 9000u);
@@ -215,7 +221,7 @@ static void test_invalid_configs_and_missing_gravity(void)
     assert(!initialize(f, cfg));
     assert(!f.initialized);
     cfg = fixture_config();
-    cfg.gyro_alpha = 1.0f;
+    cfg.gyro_tau_s = -1.0f;
     assert(!initialize(f, cfg));
     cfg = fixture_config();
     cfg.gravity_min_m_s2 = NAN;

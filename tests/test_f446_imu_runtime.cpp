@@ -95,7 +95,7 @@ AttitudeFilterConfig filterConfig()
     config.bias_samples_required=2;
     config.gravity_min_m_s2=9;
     config.gravity_max_m_s2=11;
-    config.gyro_alpha=0.9f;
+    config.gyro_tau_s=0.018f;
     config.max_sample_dt_s=0.05f;
     config.verified=true;
     config.stationary_gyro_max_rad_s=2.0f;

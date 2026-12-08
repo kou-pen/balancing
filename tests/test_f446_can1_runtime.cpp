@@ -262,6 +262,7 @@ int main(int argc, char** argv)
         UsbHostEvent event{};
         UsbTransferToken token{};
         unsigned starts{},polls{},submits{};
+        std::uint64_t submittedAt{};
         bool pending{};
         bool failSubmit{};
         UsbHostBackend backend() noexcept {
@@ -279,10 +280,10 @@ int main(int argc, char** argv)
                          result.kind!=UsbHostEventKind::Ready)) b.pending=false;
                     return result;
                 },
-                [](void* c,UsbTransferToken token,std::uint8_t) noexcept {
+                [](void* c,UsbTransferToken token,std::uint8_t,std::uint64_t now) noexcept {
                     auto& b=*static_cast<MockUsbHost*>(c);
                     if (b.failSubmit || b.pending) return false;
-                    b.token=token; b.pending=true; ++b.submits; return true;
+                    b.token=token; b.submittedAt=now; b.pending=true; ++b.submits; return true;
                 }};
         }
     };
@@ -353,7 +354,9 @@ int main(int argc, char** argv)
         port.poll(407001); assert(mock.submits==5 && mock.token.generation==2 && mock.token.serial==1);
         mock.event={UsbHostEventKind::Done,1,407010,{},first,4};
         port.poll(407020); assert(!port.takeReport() && port.summary().inFlight);
-        port.poll(417001); conn=port.takeConnectionEvent();
+        assert(mock.submittedAt==407001);
+        port.poll(mock.submittedAt+9999); assert(port.summary().inFlight);
+        port.poll(mock.submittedAt+10000); conn=port.takeConnectionEvent();
         assert(conn && !conn->connected && !port.summary().inFlight);
         assert(port.summary().reports==1 && port.summary().faults==2);
         std::puts("PASS: USB HID descriptors, finite polling, generation/serial, NAK, stall, timeout");
@@ -1211,7 +1214,7 @@ int main(int argc, char** argv)
             res=tick(at); drain();
         }
         assert(res.control.appliedReference->forwardVelocityMps==0);
-        assert(res.control.appliedReference->positionM==res.control.estimate->chassis.positionM);
+        assert(std::fabs(res.control.appliedReference->positionM-res.control.estimate->chassis.positionM)<=0.2f+1e-5f);
         assert(applicationObservation()->operatorTarget->waiting_neutral);
         // 通信復帰でも非中立入力だけでは再開しない。2回の中立報告後だけ再開。
         pre(66000,true); rx(*encodeMotionCommand({0.3f,0.1f})); res=tick(66000); drain();

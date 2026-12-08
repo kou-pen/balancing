@@ -191,7 +191,12 @@ int main()
     assert(!gpio[3].high);
     auto n=gpio[0].calls;
     observed.motors.sampledAtUs=36000;
-    balancing_app_control_tick(); assert(gpio[0].calls==n);
+    balancing_app_control_tick(); assert(gpio[0].calls>n);
+    gpio[0].fail=false;
+    observed.motors.sampledAtUs=38000;
+    balancing_app_control_tick();
+    assert(!applicationObservation()->indicatorOutput.failed && applicationObservation()->indicatorOutput.applied);
+    assert(applicationObservation()->fault->primaryCause==FaultFlags::BusOff);
     assert(applicationObservation()->diagnostics.latest->state==RobotState::Fault);
     std::puts("合格：CubeMX C -> C++ application ABI bridge");
     return 0;
