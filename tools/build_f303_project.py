@@ -63,12 +63,13 @@ def verify_metadata():
     assert "runF303CanCycle(*application, canPort, input," in bridge
     assert "applyBoard, canCommitAllowed, forceOff, &applied)" in bridge
     startup = (PROJECT / "App/Src/balancing/power/F303Startup.cpp").read_text()
-    assert "startF303Peripherals(runtimeConfig" in bridge
+    assert "startF303Runtime(productionConfig,adc,timer,can)" in bridge
+    assert "startF303Peripherals(config" in bridge
     assert "if (config.canEnabled)" in startup and "port.start(config.txDeadlineMs)" in startup
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
     assert main.index("balancing_f303_capture_reset_flags();") < main.index("HAL_Init();")
-    assert "F303RuntimeConfig runtimeConfig{}" in bridge
+    assert "constexpr balancing::power::F303RuntimeConfig productionConfig{}" in bridge
     assert "watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied)" in bridge
     config = (PROJECT / "App/Inc/balancing/power/F303Startup.hpp").read_text()
     for default in ("ApplicationConfig application{}", "bool canEnabled{}", "std::uint32_t txDeadlineMs{}", "F303WatchdogConfig watchdog{}"):
@@ -77,13 +78,14 @@ def verify_metadata():
     assert "MX_IWDG_Init(" not in main
     gpio = (PROJECT / "App/Src/balancing/power/F303BoardGpio.cpp").read_text()
     assert "std::optional<Application> application;" in bridge
-    assert "appConfig.resetCause = watchdog.resetCause(runtimeConfig.batteryResetFlags);" in bridge
+    assert "appConfig.resetCause = watchdog.resetCause(config.batteryResetFlags);" in bridge
     assert "application.emplace(appConfig);" in bridge
     assert "std::optional<std::uint32_t> batteryResetFlags{}" in config
     assert "mainConfirmed" not in bridge
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
-    assert "F303BoardGpio boardGpio{runtimeConfig.application.powerPinsVerified}" in bridge
+    assert "F303BoardGpio boardGpio{}" in bridge
+    assert "boardGpio.configureOutputs(config.application.powerPinsVerified)" in bridge
     assert "activeOutputsVerified_ && allowed" in gpio
     assert "GPIOB->BSRR = requested" in gpio
     assert main.index("HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET)") < main.index("GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;")

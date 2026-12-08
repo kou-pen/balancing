@@ -525,6 +525,7 @@ target_include_directories(balancing_f303_runtime_startup_tests PRIVATE tests/st
 target_link_libraries(balancing_f303_runtime_startup_tests PRIVATE balancing_f303_application)
 target_compile_options(balancing_f303_runtime_startup_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_f303_runtime_startup_tests COMMAND balancing_f303_runtime_startup_tests)
+add_test(NAME balancing_f303_runtime_active_tests COMMAND balancing_f303_runtime_startup_tests active)
 
 # F303実applicationとF446実状態機械の独立周期を仮想時計で接続する。
 add_executable(balancing_f303_f446_power_sil tests/test_f303_f446_power_sil.cpp

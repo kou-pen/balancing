@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <deque>
 
 using namespace balancing::power;
 #define CHECK(x) do { if (!(x)) { std::cerr << "line " << __LINE__ << ": " << #x << '\n'; std::exit(1); } } while(false)
@@ -23,7 +24,12 @@ IWDG_TypeDef iwdg;
 std::uint32_t primask{},tick{};
 std::vector<std::string> calls;
 std::string failure;
-bool dmaRunning{},timerRunning{};
+bool dmaRunning{},timerRunning{},skipDmaStart{},activeFixture{};
+bool lateTick{};
+std::optional<balancing::CanFrame> lateRx;
+std::deque<balancing::CanFrame> fifo;
+TIM_HandleTypeDef* activeTimer{};
+std::uint32_t pendingTx{},terminalTx{};
 std::uint16_t* dma{};
 constexpr auto enables=GPIO_PIN_5|GPIO_PIN_6;
 HAL_StatusTypeDef record(const char* name) {
@@ -38,7 +44,9 @@ void resetFixture() {
     b.IDR=GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_7;
     e.PR=0; flash.OBR=FLASH_OBR_IWDG_SW; dbg.APB1FZ=0;
     primask=tick=0; fakeDwt={}; fakeCoreDebug={}; SystemCoreClock=72000000u;
-    calls.clear(); failure.clear(); dmaRunning=timerRunning=false; dma=nullptr;
+    calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=false; dma=nullptr;
+    lateRx.reset(); fifo.clear(); activeTimer=nullptr; pendingTx=terminalTx=0;
+    for(unsigned i=0;i<2;++i){fakeIrqEnabled[i]=true;fakeIrqPending[i]=false;}
 }
 }
 GPIO_TypeDef* GPIOA=&a;
@@ -48,7 +56,13 @@ RCC_TypeDef* RCC=&rcc;
 FLASH_TypeDef* FLASH=&flash;
 DBGMCU_TypeDef* DBGMCU=&dbg;
 IWDG_TypeDef* IWDG=&iwdg;
-void FakeBsrr::operator=(std::uint32_t) { CHECK(false); } // この起動試験では能動要求なし
+void FakeBsrr::operator=(std::uint32_t word) {
+    CHECK(activeFixture && primask==1);
+    *odr=(*odr & ~(word>>16)) | (word&0xffffu);
+    // BSRR直後、IRQ排他中にもFIFO到着・TIM更新フラグは生じる。
+    if(lateRx){fifo.push_back(*lateRx);lateRx.reset();}
+    if(lateTick){activeTimer->flags|=TIM_FLAG_UPDATE;lateTick=false;}
+}
 void HAL_GPIO_WritePin(GPIO_TypeDef* p,std::uint16_t pins,GPIO_PinState state) {
     if(p==GPIOB) CHECK(pins==enables && state==GPIO_PIN_RESET);
     if(state==GPIO_PIN_RESET) p->ODR&=~static_cast<std::uint32_t>(pins); else p->ODR|=pins;
@@ -58,11 +72,22 @@ std::uint32_t __get_PRIMASK(){return primask;}
 void __disable_irq(){primask=1;}
 void __set_PRIMASK(std::uint32_t p){primask=p;}
 HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef*,std::uint32_t){return record("calibrate");}
-HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef*,std::uint32_t* buffer,std::uint32_t count){
-    CHECK(buffer && count==6); dmaRunning=true; dma=reinterpret_cast<std::uint16_t*>(buffer);
+HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef* adc,std::uint32_t* buffer,std::uint32_t count){
+    CHECK(buffer && count==6); dmaRunning=!skipDmaStart; dma=reinterpret_cast<std::uint16_t*>(buffer);
+    adc->DMA_Handle->State=dmaRunning?HAL_DMA_STATE_BUSY:HAL_DMA_STATE_READY;
+    if(dmaRunning) adc->DMA_Handle->Instance->CCR|=DMA_CCR_EN;
     return record("dma");
 }
-HAL_StatusTypeDef HAL_ADC_Stop_DMA(ADC_HandleTypeDef*){dmaRunning=false;return record("dma-stop");}
+HAL_StatusTypeDef HAL_ADC_Stop_DMA(ADC_HandleTypeDef* adc){
+    CHECK(primask==0);
+    dmaRunning=false; adc->DMA_Handle->State=HAL_DMA_STATE_READY;
+    __HAL_DMA_DISABLE(adc->DMA_Handle);return record("dma-stop");
+}
+HAL_StatusTypeDef HAL_DMA_Init(DMA_HandleTypeDef* d){
+    CHECK(primask==0 && !fakeIrqEnabled[0] && !fakeIrqEnabled[1]);
+    CHECK(!(d->Instance->CCR&DMA_CCR_EN) && !d->flags);
+    d->State=HAL_DMA_STATE_READY;return record("dma-init");
+}
 HAL_StatusTypeDef HAL_TIM_Base_Start_IT(TIM_HandleTypeDef* t){CHECK(dmaRunning && !t->flags);timerRunning=true;return record("timer");}
 HAL_StatusTypeDef HAL_TIM_Base_Stop_IT(TIM_HandleTypeDef*){timerRunning=false;return record("timer-stop");}
 HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef*,const CAN_FilterTypeDef*){return record("filter");}
@@ -71,15 +96,32 @@ HAL_StatusTypeDef HAL_CAN_DeactivateNotification(CAN_HandleTypeDef*,std::uint32_
 HAL_StatusTypeDef HAL_CAN_Start(CAN_HandleTypeDef* c){auto s=record("can");c->State=s==HAL_OK?HAL_CAN_STATE_LISTENING:HAL_CAN_STATE_ERROR;return s;}
 HAL_StatusTypeDef HAL_CAN_Stop(CAN_HandleTypeDef* c){c->State=HAL_CAN_STATE_READY;return record("can-stop");}
 HAL_StatusTypeDef HAL_CAN_DeInit(CAN_HandleTypeDef* c){c->State=HAL_CAN_STATE_RESET;return record("can-deinit");}
-std::uint32_t HAL_CAN_GetRxFifoFillLevel(const CAN_HandleTypeDef*,std::uint32_t){return 0;}
+std::uint32_t HAL_CAN_GetRxFifoFillLevel(const CAN_HandleTypeDef*,std::uint32_t){return fifo.size();}
 std::uint32_t HAL_CAN_GetError(const CAN_HandleTypeDef* c){return c->ErrorCode;}
-std::uint32_t HAL_CAN_GetTxMailboxesFreeLevel(const CAN_HandleTypeDef*){return 3;}
-std::uint32_t HAL_CAN_IsTxMessagePending(const CAN_HandleTypeDef*,std::uint32_t){return 0;}
-HAL_StatusTypeDef HAL_CAN_AbortTxRequest(CAN_HandleTypeDef*,std::uint32_t){return record("abort");}
-HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*,std::uint32_t,CAN_RxHeaderTypeDef*,std::uint8_t*){CHECK(false);return HAL_ERROR;}
-HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderTypeDef*,const std::uint8_t*,std::uint32_t*){CHECK(false);return HAL_ERROR;}
-bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*,std::uint32_t){return false;}
-void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*,std::uint32_t){}
+std::uint32_t HAL_CAN_GetTxMailboxesFreeLevel(const CAN_HandleTypeDef*){
+    unsigned free=0;for(unsigned i=0;i<3;++i) if(!(pendingTx&(1u<<i))) ++free;return free;
+}
+std::uint32_t HAL_CAN_IsTxMessagePending(const CAN_HandleTypeDef*,std::uint32_t mask){return (pendingTx&mask)!=0;}
+HAL_StatusTypeDef HAL_CAN_AbortTxRequest(CAN_HandleTypeDef*,std::uint32_t mask){
+    for(unsigned i=0;i<3;++i) if(pendingTx&mask&(1u<<i)) terminalTx|=1u<<(i*8);
+    pendingTx&=~mask;return record("abort");
+}
+HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*,std::uint32_t,CAN_RxHeaderTypeDef* h,std::uint8_t* bytes){
+    CHECK(activeFixture && primask==1 && !fifo.empty());
+    auto f=fifo.front();fifo.pop_front();h->ExtId=f.id;h->IDE=CAN_ID_EXT;h->RTR=CAN_RTR_DATA;h->DLC=f.dlc;
+    std::copy(f.data.begin(),f.data.end(),bytes);return HAL_OK;
+}
+HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderTypeDef*,const std::uint8_t*,std::uint32_t* mailbox){
+    CHECK(activeFixture && primask==1);
+    for(unsigned i=0;i<3;++i) if(!(pendingTx&(1u<<i))){
+        *mailbox=1u<<i;pendingTx|=*mailbox;return HAL_OK;
+    }
+    return HAL_ERROR;
+}
+bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*,std::uint32_t f){
+    return f!=CAN_FLAG_BOF && (terminalTx&(1u<<(f&31u)))!=0;
+}
+void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*,std::uint32_t f){terminalTx&=~(15u<<(f&31u));}
 HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
     // LSI同期が複数制御周期かかってもTIM2/ADCトリガはまだ開始しない。
     CHECK(!timerRunning && dmaRunning);
@@ -87,7 +129,49 @@ HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
     return record("watchdog");
 }
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
-int main(){
+int main(int argc,char** argv){
+    if(argc==2 && std::string(argv[1])=="active"){
+        using namespace balancing::protocol;
+        // 全値は既存SILの人工fixture。製品設定は空のまま。
+        resetFixture();activeFixture=true;
+        F303RuntimeConfig cfg{};
+        cfg.application={{true,1.0F,2000,10000,3000,3000,1000,5000},
+            {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
+             40,52,40,54,10,2000,3000},ResetCause::AbnormalOrUnknown,true};
+        cfg.canEnabled=true;cfg.txDeadlineMs=5;cfg.watchdog={true,true,32,124};
+        ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
+        activeTimer=&timer;
+        balancing_f303_capture_reset_flags();
+        CHECK(startF303Runtime(cfg,&adc,&timer,&can));
+        const auto on=*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,1});
+        auto step=[&](bool sample=true,std::uint32_t elapsed=1000){
+            tick+=elapsed/1000;DWT->CYCCNT+=72u*elapsed;
+            for(unsigned i=0;i<3;++i) if(pendingTx&(1u<<i)) terminalTx|=3u<<(i*8);
+            pendingTx=0;
+            if(sample){dma[0]=40;dma[1]=384;dma[2]=0;HAL_ADC_ConvHalfCpltCallback(&adc);}
+            timer.flags=0;HAL_TIM_PeriodElapsedCallback(&timer);balancing_f303_poll();
+        };
+        fifo.push_back(on);step();
+        CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // 通常ONのFIFO到着と単一UIFは即FAULTにしない。
+        lateRx=on;lateTick=true;step();
+        CHECK((b.ODR&enables)==GPIO_PIN_5 && fifo.empty());
+        step();CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // 実際のADCエラーは即OFF。復旧失敗後に再試行しても自動ONしない。
+        HAL_ADC_ErrorCallback(&adc);CHECK((b.ODR&enables)==0);
+        failure="dma-init";step(false);
+        CHECK(!fakeIrqEnabled[0] && !fakeIrqEnabled[1] && (b.ODR&enables)==0);
+        failure.clear();step(false,100000);
+        CHECK(fakeIrqEnabled[0] && fakeIrqEnabled[1] && (b.ODR&enables)==0);
+        step();CHECK((b.ODR&enables)==0);
+        fifo.push_back(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,2}));step();
+        CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // 出力書込み中の明示停止は即OFF、次周期にも残る。
+        lateRx=*encodeEmergencyStop(NodeId::Pi);step();
+        CHECK((b.ODR&enables)==0);step();CHECK((b.ODR&enables)==0);
+        std::cout<<"PASS F303 active bridge recovery, normal RX/UIF and immediate stop\n";
+        return 0;
+    }
     resetFixture();
     {
         F303Clock clock;
@@ -153,6 +237,24 @@ int main(){
         CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
         CHECK(calls.empty());
     }
+    // 停止失敗・DMA初期化失敗・HALが成功でもDMA未開始の場合は復旧しない。
+    for(const auto* fail: {"","dma-stop","dma-init","dma","hidden-dma-start"}) {
+        resetFixture();
+        ADC_HandleTypeDef adc;
+        alignas(4) std::uint16_t samples[6]{};
+        adc.flags=ADC_FLAG_OVR|ADC_FLAG_EOC;
+        adc.State=0x100; adc.ErrorCode=1; adc.dma.flags=7;
+        fakeIrqPending[0]=fakeIrqPending[1]=true;
+        failure=fail; skipDmaStart=failure=="hidden-dma-start";
+        const bool ok=restartF303Adc(adc,reinterpret_cast<std::uint32_t*>(samples));
+        CHECK(ok==failure.empty() && !fakeIrqEnabled[0] && !fakeIrqEnabled[1]);
+        if(ok){
+            CHECK(dmaRunning && !adc.flags && !adc.ErrorCode && !adc.dma.flags);
+            CHECK(!fakeIrqPending[0] && !fakeIrqPending[1]);
+            CHECK(calls==std::vector<std::string>({"dma-stop","dma-init","dma"}));
+        }
+        if(failure=="hidden-dma-start") CHECK(!dmaRunning && calls.back()=="dma-stop");
+    }
     // 実際のCブリッジを空の製品設定で起動。送信/更新を呼ばずOFF保持する。
     resetFixture();
     ADC_HandleTypeDef adc; TIM_HandleTypeDef timer; CAN_HandleTypeDef can;can.Instance=CAN;
@@ -176,6 +278,19 @@ int main(){
     b.ODR=enables;
     HAL_ADC_ErrorCallback(&adc);
     CHECK(b.ODR==0);
+    failure="dma-init";
+    DWT->CYCCNT+=72000; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
+    CHECK(b.ODR==0 && !called("refresh") && called("dma-init"));
+    CHECK(!fakeIrqEnabled[0] && !fakeIrqEnabled[1]);
+    // 連続異常時に毎周期HAL再初期化しない。失敗中は旧DMA callbackも無効。
+    const auto attempts=std::count(calls.begin(),calls.end(),"dma-init");
+    DWT->CYCCNT+=72000; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
+    CHECK(std::count(calls.begin(),calls.end(),"dma-init")==attempts);
+    failure.clear();
+    DWT->CYCCNT+=7200000; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
+    CHECK(dmaRunning && fakeIrqEnabled[0] && fakeIrqEnabled[1] && b.ODR==0);
+    // 新しいDMA観測を受けても空の製品設定で自動投入しない。
+    HAL_ADC_ConvHalfCpltCallback(&adc);
     DWT->CYCCNT+=72000; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
     CHECK(b.ODR==0 && !called("refresh"));
     std::cout<<"PASS F303 startup ordering, cleanup, disabled default bridge and one-shot startup\n";
