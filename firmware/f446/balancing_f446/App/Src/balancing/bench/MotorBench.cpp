@@ -65,7 +65,7 @@ void MotorBench::stop(bool fault) noexcept
     const bool wasActive=active();
     if (wasActive) stopSent_=false;
     output_=0;
-    if (bus()==CanBus::Can1) rs06_.requestStop();
+    if (bus()==CanBus::Can1) rs06_.requestStop(lastPoll_.value_or(0));
     // 旧Type3や非ゼロが停止より後に送られないよう、終端まで待つ。
     if (pending_ && pending_->accepted && pending_->kind!=TxKind::Stop &&
         !pending_->abortRequested) {
@@ -126,6 +126,7 @@ void MotorBench::poll(std::uint64_t now,Operation operation) noexcept
         (lastPoll_ && elapsed(now,*lastPoll_,kControlGapUs))))) stop(true);
     if (backwards) now=*lastPoll_;
     lastPoll_=now;
+    port_.pollBus(now);
     pollCanEvents(bus()==CanBus::Can1?&port_:nullptr,
                   bus()==CanBus::Can2?&port_:nullptr,router_);
 
@@ -153,6 +154,14 @@ void MotorBench::poll(std::uint64_t now,Operation operation) noexcept
         else if (elapsed(now,pulseAt_,std::uint64_t{config_.pulseDurationMs}*1000u)) stop(false);
     }
 
+    // 非駆動中の確認途絶を再要求に結び付ける。FAULTを自動解除しない。
+    if (bus()==CanBus::Can1 && !active()) {
+        rs06_.requestStop(now);
+        if (rs06_.status(now).stopPending) {
+            stopSent_=false;
+            if (state_==BenchState::Idle) state_=BenchState::Stopping;
+        }
+    }
     if (state_==BenchState::Stopping && stopSent_ &&
         (bus()==CanBus::Can2 || rs06_.status(now).disableConfirmed))
         state_=BenchState::Idle;
@@ -238,8 +247,8 @@ void MotorBench::onCanTransmit(CanBus b,TxToken token,CanTxOutcome result,std::u
 void MotorBench::onCanPortStatus(CanBus b,CanEventKind kind,std::uint64_t) noexcept
 {
     if (b!=bus()) return;
-    if (kind==CanEventKind::BusOff) { busOff_=true; stop(true); }
+    if (kind==CanEventKind::BusOff) { busOff_=true; rs06_.invalidateConfirmation(); stop(true); }
     else if (kind==CanEventKind::BusRecovered) busOff_=false;
-    else if (kind==CanEventKind::RxLost) { c620_.invalidateContinuity(); stop(true); }
+    else if (kind==CanEventKind::RxLost) { rs06_.invalidateConfirmation(); c620_.invalidateContinuity(); stop(true); }
 }
 }

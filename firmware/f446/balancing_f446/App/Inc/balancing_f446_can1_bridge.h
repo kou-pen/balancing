@@ -89,6 +89,12 @@ bool balancing_f446_can2_capture_irq(void);
  */
 void balancing_f446_can_service(void);
 
+/** @brief 周期外のCANイベント回収。観測世代は進めない。
+ * @pre 主ループのみ。制御周期外にも呼ぶ。
+ * @spec{BOARD-F446-001}
+ */
+void balancing_f446_can_poll(void);
+
 #ifdef __cplusplus
 }
 

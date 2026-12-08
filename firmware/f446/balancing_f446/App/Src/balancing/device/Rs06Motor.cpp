@@ -20,10 +20,14 @@ void Rs06Motor::requestEnable() noexcept
     }
 }
 
-void Rs06Motor::requestStop() noexcept
+void Rs06Motor::requestStop(std::uint64_t nowUs) noexcept
 {
-    if (phase_ == Phase::StopQueued || phase_ == Phase::StopSent) {
-        return;
+    if (phase_ == Phase::StopQueued) return;
+    if (phase_ == Phase::StopSent) {
+        // 初回のType2を取りこぼした場合や連続観測が切れた場合は
+        // 既存の30ms確認期限で停止を再要求する。正常なReset観測中は送らない。
+        if (nowUs < txCompletedAtUs_ || nowUs - txCompletedAtUs_ < feedbackTimeoutUs ||
+            status(nowUs).disableConfirmed) return;
     }
 
     // 受付済みType 3は物理的に取り消せない。旧トークンの終端を確認後、
@@ -102,6 +106,12 @@ bool Rs06Motor::onFeedback(const Rs06StateReport& feedback, std::uint64_t receiv
         (latest_ && receivedAtUs < latest_->receivedAtUs)) {
         return false;
     }
+    // Type2の確認を維持できるのは、以降の新規報告が同一モード・無故障で
+    // 連続している間だけ。矛盾または30msの途絶後には新しいType2を必要とする。
+    if (latestStatus_ && (!latest_ ||
+        receivedAtUs - latest_->receivedAtUs >= feedbackTimeoutUs ||
+        feedback.mode != latestStatus_->mode || feedback.faultBits != 0))
+        latestStatus_.reset();
     latest_ = Rs06FeedbackSample{feedback, receivedAtUs};
     if (feedback.report == Rs06Report::Status) {
         // Type 24が届いた後もType 2の照合情報は必要。物理量は最新報告だけに保持する。
@@ -117,10 +127,13 @@ Rs06MotorStatus Rs06Motor::status(std::uint64_t nowUs) const noexcept
     const auto confirms = [&](Rs06Mode mode) {
         // Type 24の定期報告は鮮度・故障監視に使う。Tx後の状態遷移は
         // Type 2で確認し、より新しい報告のモードや故障とも一致させる。
+        // 同一IRQのTxとType2は順序不明。停止だけは、その後の新規Reset報告
+        // があれば現在の非駆動状態を確認できる。有効化の確認条件は緩めない。
         return fresh && !fault && latest_->report.mode == mode && latestStatus_ &&
-               latestStatus_->receivedAtUs > txCompletedAtUs_ &&
+               (latestStatus_->receivedAtUs > txCompletedAtUs_ ||
+                (mode == Rs06Mode::Reset && latestStatus_->receivedAtUs == txCompletedAtUs_ &&
+                 latest_->receivedAtUs > txCompletedAtUs_)) &&
                latestStatus_->receivedAtUs <= nowUs &&
-               nowUs - latestStatus_->receivedAtUs < feedbackTimeoutUs &&
                latestStatus_->mode == mode && latestStatus_->faultBits == 0;
     };
     auto enabled = Rs06EnableStatus::Pending;

@@ -38,4 +38,12 @@
 - CMake/CTest：**23/23 PASS**（停止復帰不能の試験1件を追加）。
 - 通常ホスト・UBSan：**PASS**（実行終了コード0）。
 - 仕様・文書リンク、CubeIDE設定監査、Doxygen生成：**PASS**（既知の日本語翻訳警告あり）。
-- ARMクロスビルド、実機試験：未実施。
+- ARMクロスビルド、実機試験：未実施（当初PRの記録）。
+
+## Gemini F446-R1/R2/R3対応（Issue #154、基準master c0d8838）
+
+- R1: 停止Tx後のType2確認を、正常で連続するType24/2報告で維持する。矛盾・故障・受信断・受信欠落で確認破棄。同時刻Type2単独は拒否するが後続Reset報告で停止のみ補強可能。停止Txから30ms以降も未確認ならType4再要求。MotorServiceとMotorBenchの非駆動経路へ接続。500msのType24継続・矛盾・同一us・再要求・途絶試験を追加。CLEAR_FAULTの全体許可条件の簡素化は別対応。
+- R2: CanRuntime::pollとserviceを分離。mainの周期外pollは両バスのIRQイベント/終端を回収し、観測世代はserviceだけ進める。SILの送信終端回収を周期外pollに変更し、世代不変と4軸送達の回帰を確認。pollBusでIRQのないESR復帰も観測。実機処理時間は未計測。
+- R3: CAN1/2 main.c/.iocでAutoBusOffとAutoRetransmissionをENABLE。周期・通常イベント・背景フレームの既存期限を受付済みTXにも引き継ぎ、期限で取消要求。MotorCanLinkはARM終了時の旧Type3も取消、終端まで照合保持。Bus-Offで旧周期候補を破棄し、復帰通知後も旧全メールボックス空きと終端回収まで新規TXを拒否。停止要求は保持。新規操作要求の自動再発行や自動ARMは行わない。取消要求は既送信フレームを取り消す保証ではない。
+
+最終検証: CTest 103/103 PASS（job d2a2e1f198eb4970）、対象UBSan 26/26 PASS（job a5f6667d8323498e / 3a5579263217401c）。CubeIDE managed Debug/Release/BenchDebugの最終クリーンビルド、全Appソース・新規ARM ELF・排他的モードシンボル照合PASS（job bacefb56a20b4e8d）。初回の並行ビルドは作業中のソース更新でBenchDebugの鮮度検査NG、最終固定ソースで再実行して解消。実バスでの自動再送、調停、取消、復帰時間・実機周期・実機モータ、全UBSanスクリプト、CubeMXコード再生成は未検証。既定の非ゼロ駆動禁止と未確定実機設定は維持。

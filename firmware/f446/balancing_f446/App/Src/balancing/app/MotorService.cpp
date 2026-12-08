@@ -24,9 +24,9 @@ void MotorService::applySequence(const RobotSequenceResult& sequence, std::uint6
 {
     if (sequence.desiredMotorState == DesiredMotorState::StopAll ||
         (armActive_ && sequence.armSession != armSession_)) {
-        // 継続的なStopAllで送信済み軸を再キューしない。軸自身が完了を保持する。
+        // 確認済みの停止は保持する。確認不能が続く軸は停止要求を再生成する。
         for (auto& motor : rs06_) {
-            motor.requestStop();
+            motor.requestStop(nowUs);
         }
         armActive_ = false;
         return;
@@ -110,12 +110,14 @@ void MotorService::setCan1BusOff(bool busOff) noexcept
     can1BusOff_ = busOff;
     if (busOff) {
         pendingFaults_ = pendingFaults_ | FaultFlags::BusOff;
+        for (auto& motor : rs06_) motor.invalidateConfirmation();
     }
 }
 
 void MotorService::reportCan1RxLost() noexcept
 {
     // 次の受信が正常でも、欠落した報告の内容は分からない。制御周期まで異常を保持する。
+    for (auto& motor : rs06_) motor.invalidateConfirmation();
     pendingFaults_ = pendingFaults_ | FaultFlags::ExternalFault;
 }
 

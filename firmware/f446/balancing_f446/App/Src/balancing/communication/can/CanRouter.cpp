@@ -100,6 +100,11 @@ void CanRouter::dispatch(CanBus bus, const CanEvent& event) noexcept
         break;
     }
     case CanEventKind::BusOff:
+        // 復帰後に旧周期指令を送らない。停止要求は別枠に保持する。
+        if (auto* scheduler=bus==CanBus::Can1?can1Tx_:can2Tx_)
+            scheduler->invalidatePeriodic();
+        sink_.onCanPortStatus(bus, event.kind, event.atUs);
+        break;
     case CanEventKind::BusRecovered:
     case CanEventKind::RxLost:
         sink_.onCanPortStatus(bus, event.kind, event.atUs);

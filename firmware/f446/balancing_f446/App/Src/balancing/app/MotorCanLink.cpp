@@ -48,6 +48,9 @@ MotorCanLink::MotorCanLink(MotorService& motors, CanTxScheduler& can1Tx) noexcep
 
 void MotorCanLink::submitPending(std::uint64_t nowUs) noexcept
 {
+    // ARMセッション終了後に旧Type3の再送を残さない。
+    if (motors_.rs06ArmFeedback(nowUs).session==0)
+        for (const auto token : acceptedEnables_) can1Tx_.cancelAccepted(token);
     const auto requests = motors_.pendingRs06Requests();
     for (std::size_t axis = 0; axis < requests.size(); ++axis) {
         if (!requests[axis]) {
@@ -76,6 +79,7 @@ void MotorCanLink::submitPending(std::uint64_t nowUs) noexcept
         // 未受付の候補はスケジューラに残さず、次周期の指令から取り直す。
         const auto result = can1Tx_.trySubmit(frame, token, nowUs);
         if (result == CanTxSubmitResult::Accepted) {
+            acceptedEnables_[axis]=token;
             motors_.onRs06TxResult(request.token, Rs06TxResult::Accepted, nowUs);
         } else if (result == CanTxSubmitResult::Invalid) {
             motors_.onRs06TxResult(request.token, Rs06TxResult::Failed, nowUs);
@@ -124,6 +128,7 @@ void MotorCanLink::onCanTransmit(CanBus bus, TxToken token, CanTxOutcome outcome
 {
     // 同じモータIDとシリアルを含んでいても、別バスや他の発行元は軸の状態を進めない。
     if (bus == CanBus::Can1 && (token.origin & ~kMotorIdMask) == kRs06Origin) {
+        for (auto& enable : acceptedEnables_) if (enable==token) enable={};
         motors_.onRs06TxResult(decodeToken(token), toRs06Outcome(outcome), atUs);
     }
 }

@@ -81,6 +81,10 @@ public:
      *  @spec{BOARD-F446-001}
      */
     void captureInterrupt(std::uint64_t atUs) noexcept;
+    /** @brief IRQのない区間でも現在のBus-Offと復帰を採取する。
+     * @spec{BOARD-F446-001}
+     */
+    void pollBus(std::uint64_t atUs) noexcept;
 
     /** @brief メインループへイベントを返す。
      *  @param[out] event 取り出したイベント。空の場合は変更しない。
@@ -116,6 +120,7 @@ private:
     std::size_t size_{0};
     bool busOff_{false};
     bool busOffDelivered_{false};
+    bool recoveryTxDrain_{}; ///< Bus-Off時の旧メールボックス終端回収待ち
     std::optional<std::uint64_t> pendingBusOff_{};
     std::uint64_t busRecoveredAtUs_{0};
     std::optional<std::uint64_t> rxLostAtUs_{};

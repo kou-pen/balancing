@@ -122,7 +122,16 @@ public:
      * @spec{BOARD-F446-001}
      */
     CanTxSubmitResult trySubmitBackground(const CanFrame& frame, TxToken token,
-                                         std::uint64_t nowUs) noexcept;
+                                         std::uint64_t nowUs, std::uint64_t expiresAtUs=0) noexcept;
+    /** @brief 受付済みの有限期限付きフレームを期限到達時に取消要求する。
+     * @note 終端までは照合を保持する。期限0は停止または上位所有の取消境界。
+     * @spec{BOARD-F446-001}
+     */
+    void expireAccepted(std::uint64_t nowUs) noexcept;
+    /** @brief 指定トークンの受付済み送信を取消要求する。終端を待つ。
+     * @spec{BOARD-F446-001}
+     */
+    void cancelAccepted(TxToken token) noexcept;
     /** @brief 新しい周期のフレーム一式で、このバスの周期送信待ちを置き換える。
      *  @param[in] batch 非ゼロで単調増加する世代番号、絶対期限 [us]、対象別フレーム。
      *  @param[in] nowUs CanPortと共通の単調時計の時刻 [us]。
@@ -190,6 +199,7 @@ private:
         bool background{false};
         bool cancellationPending{false};
         std::size_t periodicTarget{0};
+        std::uint64_t expiresAtUs{}; ///< HW受付後も有効な絶対期限
     };
 
     enum class StopState : std::uint8_t { Idle, Pending, InFlight, RetryRequired };

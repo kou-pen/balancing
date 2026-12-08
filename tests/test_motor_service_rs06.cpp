@@ -107,13 +107,41 @@ void testStopTransmissionAndResetFeedbackAreSeparate()
     assert(f.motors.rs06ArmFeedback(5).stopPending);  // 残る3軸は独立。
     assert(!f.motors.rs06Status(5)[0].disableConfirmed);
     f.motors.onRs06Frame(report(11, 0, 24), 6);
-    assert(!f.motors.rs06Status(6)[0].disableConfirmed);
+    // 同一usのType2単独では不十分だが、後続Reset報告で停止を確認できる。
+    assert(f.motors.rs06Status(6)[0].disableConfirmed);
     f.motors.onRs06Frame(report(11, 0), 7);
     assert(f.motors.rs06Status(7)[0].disableConfirmed);
     assert(f.motors.rs06Status(30006)[0].feedbackFresh);
     assert(!f.motors.rs06Status(30007)[0].feedbackFresh);
     assert(!f.motors.rs06Status(30007)[0].disableConfirmed);
     assert(!f.motors.pendingRs06Requests()[0]);
+
+    // 一度のType2で確認後は100Hz Type24のみを500ms継続しても停止確認が有効。
+    for (std::uint64_t t=10007;t<=500007;t+=10000) {
+        f.motors.onRs06Frame(report(11,0,24),t);
+        assert(f.motors.rs06Status(t)[0].disableConfirmed);
+        f.motors.applySequence({RobotState::Disarmed,DesiredMotorState::StopAll,0},t);
+        assert(!f.motors.pendingRs06Requests()[0]);
+    }
+    // モード矛盾後にType24 Resetへ戻るだけでは停止を再確認できない。
+    f.motors.onRs06Frame(report(11,2,24),510007);
+    f.motors.onRs06Frame(report(11,0,24),520007);
+    assert(!f.motors.rs06Status(520007)[0].disableConfirmed);
+    f.motors.applySequence({RobotState::Fault,DesiredMotorState::StopAll,0},520007);
+    const auto retry=f.request(0);
+    assert(retry.command==Rs06Command::Stop && retry.token.serial!=stop.token.serial);
+    f.send(retry,520010,520020);
+    // 同一usのRX/TXは順序不明なので確認にせず、期限後に再要求できる。
+    f.motors.onRs06Frame(report(11,0),520020);
+    assert(!f.motors.rs06Status(520020)[0].disableConfirmed);
+    f.motors.applySequence({RobotState::Fault,DesiredMotorState::StopAll,0},550020);
+    const auto retry2=f.request(0);
+    f.send(retry2,550021,550022);
+    f.motors.onRs06Frame(report(11,0),550023);
+    assert(f.motors.rs06Status(550023)[0].disableConfirmed);
+    // 30msを超えた受信間隔の後にType24だけで復活させない。
+    f.motors.onRs06Frame(report(11,0,24),580023);
+    assert(!f.motors.rs06Status(580023)[0].disableConfirmed);
 }
 
 void testEnableRequiresFourNewRunningReports()

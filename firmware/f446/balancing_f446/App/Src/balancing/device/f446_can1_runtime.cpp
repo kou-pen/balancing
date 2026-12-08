@@ -87,12 +87,23 @@ public:
         return clock_.sample();
     }
 
-    void service() noexcept
+    void poll() noexcept
     {
-        sampleClock();
+        const auto now=sampleClock();
+        // ABOM復帰では新しいIRQが発生するとは限らない。
+        port1.pollBus(now);
+        port2.pollBus(now);
         balancing::CanRouter router{*this, &tx1_, &tx2_};
         // 片側の受信集中でも両バスを交互に回収し、有限回で戻る。
         balancing::pollCanEvents(&port1, &port2, router);
+        const auto after=sampleClock();
+        tx1_.expireAccepted(after);
+        tx2_.expireAccepted(after);
+    }
+
+    void service() noexcept
+    {
+        poll();
         // RX時刻と同じ時計を回収後に読む。回収中のIRQで取得した時刻が
         // 評価時刻より未来にならないよう、回収前の時刻では代用しない。
         const auto now = sampleClock();
@@ -330,6 +341,11 @@ extern "C" bool balancing_f446_can2_capture_irq(void)
     }
     runtime->port2.captureInterrupt(runtime->sampleClock());
     return true;
+}
+
+extern "C" void balancing_f446_can_poll(void)
+{
+    if (started) runtime->poll();
 }
 
 extern "C" void balancing_f446_can_service(void)

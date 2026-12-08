@@ -696,6 +696,50 @@ PeriodicTxBatch periodicBatch(std::uint64_t generation, std::uint64_t deadline)
     return batch;
 }
 
+void testAcceptedDeadlineAndBusOffDrain()
+{
+    Fixture can1;
+    Recorder sink;
+    CanTxScheduler tx{can1.port};
+    CanRouter router{sink,&tx};
+    auto batch=periodicBatch(1,4000);
+    assert(tx.replacePeriodic(batch,0)==PeriodicBatchResult::Queued);
+    assert(tx.service(0).result==ScheduledTxResult::Accepted);
+    can1.occupy(0);
+    tx.expireAccepted(3999);
+    assert(can1.registers.TSR.aborts==0);
+    tx.expireAccepted(4000);
+    assert(can1.registers.TSR.aborts==CAN_TSR_ABRQ0);
+    can1.registers.ESR=CAN_ESR_BOFF;
+    can1.port.pollBus(4001);
+    pollCanEvents(&can1.port,nullptr,router);
+    assert(sink.count==1 && sink.entries[0].kind==CanEventKind::BusOff);
+    can1.registers.ESR=0;
+    can1.port.pollBus(4002);
+    pollCanEvents(&can1.port,nullptr,router);
+    assert(sink.count==2 && sink.entries[1].kind==CanEventKind::BusRecovered);
+    auto next=periodicBatch(2,8000);
+    assert(tx.replacePeriodic(next,4002)==PeriodicBatchResult::Queued);
+    // 回復通知が出て別枠が空いていても旧送信終端まで受付しない。
+    assert(tx.service(4002).result==ScheduledTxResult::Busy);
+    can1.complete(0,0,4003);
+    pollCanEvents(&can1.port,nullptr,router);
+    assert(sink.count==3 && sink.entries[2].outcome==CanTxOutcome::NotTransmitted);
+    assert(tx.service(4003).token==next.requests[0]->token);
+    can1.occupy(0);
+    can1.complete(0,CAN_TSR_TXOK0,4004);
+    pollCanEvents(&can1.port,nullptr,router);
+    // 背景送信にも既存の有効期限を引き継ぐ。
+    Fixture can2;
+    CanTxScheduler background{can2.port};
+    assert(background.trySubmitBackground({}, {1,3}, 10,20)==CanTxSubmitResult::Accepted);
+    can2.occupy(0);
+    background.expireAccepted(19);
+    assert(!can2.registers.TSR.aborts);
+    background.expireAccepted(20);
+    assert(can2.registers.TSR.aborts==CAN_TSR_ABRQ0);
+}
+
 void testFullCan1ReplacesTheFourthPeriodicFrame()
 {
     Fixture can1;
@@ -918,6 +962,7 @@ void testNormalEventFifoFullExpiryAndWrap()
     can1.occupy(0);
     const auto overdue = tx.service(70);
     assert(overdue.result == ScheduledTxResult::Expired && overdue.token == third.token);
+    assert(can1.registers.TSR.aborts & CAN_TSR_ABRQ0); // 受付済みsecondも期限を超えて残さない。
     can1.complete(0, CAN_TSR_TXOK0, 71);
     pollCanEvents(&can1.port, nullptr, router);
     assert(sink.count == 1u && sink.entries[0].token == second.token);
@@ -1375,6 +1420,7 @@ void testMotorCanLinkDisarmDropsUnacceptedEnableAndWaitsForSameAxis()
     assert(unaccepted && unaccepted->command == Rs06Command::Enable);
     f.can1.registers.TSR.bits |= (CAN_TSR_TME0 << 1u) | (CAN_TSR_TME0 << 2u);
     assert(f.beginCycle(11, OperatorEvents{false, true}) == RobotState::Disarmed);
+    assert(f.can1.registers.TSR.aborts & CAN_TSR_ABRQ0); // 旧Type3のHW再送も取消す。
     assert(!f.motors.pendingRs06Requests()[0]);
     assert(f.service(11).result == ScheduledTxResult::Accepted);
     f.expectFrame(1, 4, 12);
@@ -1901,6 +1947,7 @@ int main()
     testTerminalOnlyReleasesTheOriginatingBus();
     testSchedulerIgnoresUnacceptedAndStaleEvents();
     testNonSendTerminalEventsReleaseTheEntry();
+    testAcceptedDeadlineAndBusOffDrain();
     testFullCan1ReplacesTheFourthPeriodicFrame();
     testFourthPeriodicFrameCanUseTheFirstReleasedMailbox();
     testPeriodicDeadlineAndAtomicValidation();

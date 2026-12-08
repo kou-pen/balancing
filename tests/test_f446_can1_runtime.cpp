@@ -594,7 +594,10 @@ int main(int argc, char** argv)
                 if (!any) break;
                 DWT->CYCCNT+=168u;
                 assert(balancing_f446_can1_capture_irq()); assert(balancing_f446_can2_capture_irq());
-                balancing_f446_can_service(); balancing_app_poll();
+                const auto generation=balancing::motorObservation()->generation;
+                balancing_f446_can_poll(); balancing_app_poll();
+                // 第4軸の送出は500Hzの観測世代を進めずに進行する。
+                assert(balancing::motorObservation()->generation==generation);
             }
             return counts;
         };
@@ -1721,9 +1724,12 @@ int main(int argc, char** argv)
     assert(!snapshot.bus_off && snapshot.rx_loss_events == 1u);
     assert(snapshot.sampled_at_us == wheels.sampled_at_us);
     can2.ESR = 0;
-    assert(balancing_f446_can2_capture_irq());
-    balancing_f446_can_service();
+    // ABOM復帰に新規IRQがない場合も周期外pollで検出する。
+    const auto beforeRecovery=balancing::motorObservation()->generation;
+    balancing_f446_can_poll();
+    assert(balancing::motorObservation()->generation==beforeRecovery);
     assert(balancing_f446_can2_snapshot(&wheels) && !wheels.bus_off);
+    balancing_f446_can_service();
     assert(wheels.bus_off_events == 1u);
     balancing_app_control_tick();
     assert(balancing_app_timing_snapshot(&timing));
