@@ -18,7 +18,7 @@ bool readFail{}, writeFail{};
 int failBank{-1};
 unsigned freeMailboxes{3};
 std::uint32_t pendingMask{}, nowMs{}, tsr{};
-bool completeDuringSubmit{};
+bool completeDuringSubmit{}, liveBusOff{};
 void terminal(unsigned index, unsigned flags) {
     CHECK(pendingMask & (1u << index));
     pendingMask &= ~(1u << index);
@@ -35,7 +35,7 @@ void clearFixture() {
     fifo.clear(); filters.clear(); sent.clear();
     readFail=writeFail=notificationFail=startFail=abortFail=false;
     failBank=-1; freeMailboxes=3;
-    pendingMask=nowMs=tsr=0; completeDuringSubmit=false;
+    pendingMask=nowMs=tsr=0; completeDuringSubmit=liveBusOff=false;
     primask=notificationMask=abortCount=startCalls=stopCalls=deinitCalls=0;
 }
 void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
@@ -49,7 +49,9 @@ void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
 }
 }
 std::uint32_t HAL_GetTick() { return nowMs; }
-bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*, std::uint32_t f) { return tsr & (1u << (f & 31u)); }
+bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*, std::uint32_t f) {
+    return f==CAN_FLAG_BOF ? liveBusOff : (tsr & (1u << (f & 31u)))!=0;
+}
 void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*, std::uint32_t f) {
     // RQCP W1C clears the four terminal flags of that mailbox.
     CHECK((f & 7u)==0); tsr &= ~(15u << (f & 31u));
@@ -211,6 +213,10 @@ void testCycle() {
         CHECK(r.cycle.power.state==State::Off && !board.pre && !board.main);
         CHECK(r.submitted==0 && abortCount==1);
         finishAll(0); // 模擬取消終端。
+        // OFF状態の最新報告は100ms待たずに再生成する。
+        r=run(input(8500)); // 人工時刻、取消終端回収
+        CHECK(r.submitted==1 && decodePowerStatus(sent.back())->state==WirePowerState::Off);
+        finishAll();
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,125}));
         r=run(input(9000,0));
         CHECK(r.cycle.power.state==State::Precharge && r.submitted==2);
@@ -249,6 +255,34 @@ void testCycle() {
         r=runF303CanCycle(app,port,input(1000),applyCycle,nullptr,forceOffCycle,&board);
         CHECK(r.suppressed && r.submitted==0 && sent.empty() && !board.pre && !board.main);
     }
+    clearFixture();
+    {
+        CAN_HandleTypeDef can{};
+        F303CanPort port;
+        CHECK(port.configure(can) && port.start(5));
+        Application app(cycleConfig); MockBoard board;
+        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,forceOffCycle,&board);};
+        inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,10}));
+        auto r=run(input(0,0));
+        CHECK(r.submitted==2);
+        auto stopInput=input(1000); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        r=run(stopInput); CHECK(r.submitted==0 && !board.pre && !board.main && abortCount==1);
+        finishAll(0);
+        stopInput=input(2000); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        r=run(stopInput);
+        CHECK(r.submitted==2 && decodeEmergencyStop(sent[sent.size()-2])==NodeId::F303);
+        CHECK(decodePowerStatus(sent.back())->state==WirePowerState::Off);
+        stopInput=input(3000); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        r=run(stopInput);
+        CHECK(r.submitted==0 && abortCount==1); // 持続停止で通知自身を取消さない。
+        terminal(0,8); terminal(1,2); // 停止通知の失敗、状態報告は成功。
+        stopInput=input(4000); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        r=run(stopInput);
+        CHECK(r.terminals.emergencyLost && r.submitted==1 && decodeEmergencyStop(sent.back())==NodeId::F303);
+        finishAll();
+        stopInput=input(5000); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        r=run(stopInput); CHECK(r.submitted==0);
+    }
     std::cout<<"PASS F303 HAL CAN to 1kHz application and guarded TX cycle\n";
 }
 }
@@ -260,9 +294,12 @@ int main() {
     auto stop=*encodeEmergencyStop(NodeId::Pi);
     auto status=*encodePowerStatus({WirePowerState::Fault,0,0,42});
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
-    can.Init.AutoRetransmission=ENABLE;
-    CHECK(!port.configure(can) && filters.empty());
     can.Init.AutoRetransmission=DISABLE;
+    CHECK(!port.configure(can) && filters.empty());
+    can.Init.AutoRetransmission=ENABLE;
+    can.Init.AutoBusOff=DISABLE;
+    CHECK(!port.configure(can) && filters.empty());
+    can.Init.AutoBusOff=ENABLE;
     failBank=2;
     CHECK(!port.configure(can) && port.submit(status)==CanTxSubmitResult::NotReady);
     filters.clear(); failBank=-1;
@@ -317,11 +354,16 @@ int main() {
     port.capture(); CHECK(!port.take().rx.lost);
     inject(on); port.capture(); snap=port.take();
     CHECK(!snap.rx.lost && snap.rx.count==1);
-    // Bus-Offは別の継続障害。FOV0だけ消してもBOFを隠さない。
+    // sticky BOFを消費しても現在のESR.BOFが立つ限り通信回復扱いしない。
+    liveBusOff=true;
     can.ErrorCode=HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF;
-    port.capture(); CHECK(port.take().rx.lost && can.ErrorCode==HAL_CAN_ERROR_BOF);
+    port.capture(); CHECK(port.take().rx.lost && can.ErrorCode==0);
+    port.capture(); CHECK(port.take().rx.lost && port.serviceTx().recovering);
+    liveBusOff=false;
+    CHECK(!port.serviceTx().recovering);
+    // 復帰前に記録した欠落は次周期に一度通知してから解除する。
     port.capture(); CHECK(port.take().rx.lost);
-    can.ErrorCode=0; // このケースのみ模擬Bus-Offを終了。実機復旧は別の試験。
+    port.capture(); CHECK(!port.take().rx.lost);
     // 出力は受付結果のみ。未許可ID・満杯・HAL失敗を再送しない。
     CHECK(port.submit(on)==CanTxSubmitResult::Invalid);
     CHECK(port.submit(stop)==CanTxSubmitResult::Invalid);
@@ -333,9 +375,12 @@ int main() {
     CHECK(port.submit(status)==CanTxSubmitResult::Busy && sent.size()==3);
     finishAll(); writeFail=true;
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady && sent.size()==3);
-    can.ErrorCode=HAL_CAN_ERROR_BOF; writeFail=false;
+    can.ErrorCode=HAL_CAN_ERROR_BOF; liveBusOff=true; writeFail=false;
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
-    CHECK(sent.size()==3);
+    CHECK(sent.size()==3 && port.serviceTx().recovering);
+    liveBusOff=false; CHECK(!port.serviceTx().recovering);
+    CHECK(port.submit(status)==CanTxSubmitResult::Accepted);
+    finishAll();
     std::cout<<"PASS F303 CAN HAL boundary, filters, stop retention, loss and no queued retries\n";
     testCycle();
     // TX受付とは独立した終端監視。期限値5msは人工fixture。
@@ -396,8 +441,12 @@ int main() {
         // HAL選択と前回終端の競合を人工的に再現。成功へ誤帰属しない。
         completeDuringSubmit=true;
         CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
-        auto e=tx.serviceTx(); CHECK(e.unusable && !e.completed);
+        auto e=tx.serviceTx(); CHECK(e.recovering && !e.unusable && !e.completed && e.statusLost);
         CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+        finishAll(0);
+        e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && !e.completed);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        finishAll(); CHECK(tx.serviceTx().completed==1);
     }
     clearFixture();
     {
@@ -412,5 +461,23 @@ int main() {
         handle.State=HAL_CAN_STATE_ERROR;
         CHECK(tx.serviceTx().unusable);
     }
-    std::cout<<"PASS F303 TX terminal, expiry, wrap, cancellation and collision\n";
+    clearFixture();
+    {
+        CAN_HandleTypeDef handle{}; F303CanPort tx;
+        CHECK(tx.configure(handle) && tx.start(5));
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        CHECK(tx.submit(*encodeEmergencyStop(NodeId::F303))==CanTxSubmitResult::Accepted);
+        liveBusOff=true; handle.ErrorCode=HAL_CAN_ERROR_BOF;
+        tx.observeBusOff(); // IRQからの処理を模擬。旧メールボックスを即時取消。
+        auto e=tx.serviceTx();
+        CHECK(e.recovering && !e.unusable && e.emergencyLost && e.statusLost && abortCount==1);
+        nowMs=100; CHECK(tx.serviceTx().recovering && tx.submit(status)==CanTxSubmitResult::NotReady);
+        liveBusOff=false;
+        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady); // BOF解除だけでは旧TXを通さない。
+        finishAll(0);
+        e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && !e.completed);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        finishAll(); CHECK(tx.serviceTx().completed==1);
+    }
+    std::cout<<"PASS F303 TX terminal, expiry, wrap, cancellation, collision and bus-off recovery\n";
 }
