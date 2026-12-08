@@ -240,7 +240,7 @@ stateDiagram-v2
     FAULT --> Charging: 明示POWER_ONと新規正常観測
 </pre>
 
-Charging・Overlap・BusCheckは外部へPRECHARGEと報告する。ONはBUS READYであり独立導通証明ではない。CAN ESTOP/保護異常は全段階でFAULT。物理ESTOPによるOFFでは投入意図を維持し、CAN OFFでは消去する。GPIOは#141でOFF専用経路を統合。能動出力適用はレビュー版、ONは既定禁止。
+Charging・Overlap・BusCheckは外部へPRECHARGEと報告する。ONはBUS READYであり独立導通証明ではない。CAN ESTOP/保護異常は全段階でFAULT。物理ESTOPによるOFFでは投入意図を維持し、CAN OFFでは消去する。GPIOは#141でOFF専用経路を統合。能動出力適用は#143で統合、ONは既定禁止。
 
 ## F303 ADC観測から電源状態判定まで（論理コア）
 
@@ -327,7 +327,7 @@ sequenceDiagram
     end
 </pre>
 
-既定mainはフィルタ設定のみでCAN開始APIを呼ばず、送信許可はnullptr。V3 GPIO入力とfalling EXTIによる両EN Lowを#141で統合。能動出力はBSRRによる一回の適用と前後再確認をレビュー中（既定ON禁止）。実機の物理遮断は未検証。IWDG起動・周期更新は#140統合済み（既定無効）。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
+起動経路レビュー版ではCAN開始/送信・IWDG開始/更新を固定設定と適用証跡の最終確認に接続する。既定設定はCAN未開始・IWDG無効・電源ON禁止。V3 GPIO入力とfalling EXTIによる両EN Lowを#141、BSRRによる出力適用と前後再確認を#143で統合。実機の物理遮断は未検証。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
 
 ## F303 IWDG起動・更新（レビュー版）
 
