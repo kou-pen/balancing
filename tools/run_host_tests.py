@@ -651,6 +651,22 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
+# F303実起動経路と既定ブリッジを人工HALで検査。実機開始なし。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_f303_runtime_startup{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(ROOT / "tests/stubs_f303_runtime"), "-I", str(ROOT / "tests/stubs_f303_gpio"),
+                    "-I", str(f303_app / "Inc"), "-I", str(F446_APP / "Inc"),
+                    *[str(f303_app / ("Src/balancing/power/" + name)) for name in
+                      ("F303Startup.cpp", "F303InputBridge.cpp", "F303BoardGpio.cpp",
+                       "F303Watchdog.cpp", "F303CanPort.cpp", "F303CanCycle.cpp",
+                       "application.cpp", "PowerController.cpp", "PowerMonitor.cpp", "PowerCan.cpp", "BoardIO.cpp")],
+                    *[str(app_source / ("communication/can/" + name)) for name in
+                      ("PowerBoardCodec.cpp", "ProtocolId.cpp", "ProtocolPayload.cpp")],
+                    str(ROOT / "tests/test_f303_runtime_startup.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
 # 独立周期のF303/F446電源連携SIL。物理モータやCANポートは未接続。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable = OUT / f"test_f303_f446_power_sil{suffix}"
