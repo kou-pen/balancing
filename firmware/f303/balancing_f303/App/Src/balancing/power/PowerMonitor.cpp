@@ -75,11 +75,13 @@ PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState stat
     out.valid = true;
     out.observedAtUs = s.observedAtUs;
 
-    // バス低電圧はONでのみ故障。OFF/PRECHARGE/FAULTでは未充電が正常。
+    // BUS CHECKでも使用する独立した電圧範囲判定。充電中の低電圧は故障ではない。
+    out.busVoltageReady = out.driveBusVoltageV >= config_.minOnBusV &&
+                          out.driveBusVoltageV <= config_.maxBusV;
     const bool voltageOk = out.batteryVoltageV >= config_.minBatteryV &&
         out.batteryVoltageV <= config_.maxBatteryV &&
         out.driveBusVoltageV <= config_.maxBusV &&
-        (state != PowerState::On || out.driveBusVoltageV >= config_.minOnBusV);
+        (state != PowerState::On || out.busVoltageReady);
 
     const bool overcurrent = std::fabs(out.currentA) > config_.maxAbsCurrentA;
     bool currentOk = !overcurrent;

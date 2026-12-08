@@ -22,10 +22,10 @@ void check(PowerObservation o, bool valid, bool safe) {
                       o.currentA==0 && o.observedAtUs==0);
 }
 PowerOutput tick(PowerController& c, PowerMonitor& m, PowerAdcSample s,
-                 PowerCommand cmd=PowerCommand::None, bool confirmed=false) {
+                 PowerCommand cmd=PowerCommand::None) {
     const auto obs=m.evaluate(s,c.output().state,s.observedAtUs);
     PowerInputs in{};
-    in.command=cmd; in.estopOk=true; in.mainConfirmed=confirmed;
+    in.command=cmd; in.estopOk=true; in.busVoltageReady=obs.busVoltageReady;
     in.observationValid=obs.valid; in.protectionOk=obs.protectionOk;
     in.batteryVoltageV=obs.batteryVoltageV; in.driveBusVoltageV=obs.driveBusVoltageV;
     in.observedAtUs=obs.observedAtUs;
@@ -51,6 +51,7 @@ int main() {
         PowerMonitor m(cfg);
         auto o=m.evaluate(sample(100,376,60),PowerState::Off,100);
         check(o,true,true);
+        CHECK(o.busVoltageReady);
         CHECK(o.batteryVoltageV==48 && o.driveBusVoltageV==47 && o.currentA==5 && o.observedAtUs==100);
     }
     {
@@ -113,24 +114,28 @@ int main() {
     }
     {
         // 実際のControllerにMonitorの結果を入力。物理出力・HALはなし。
-        PowerController c({true,1.0F,2000,10000,3000,3000},ResetCause::BatteryConnection);
+        PowerController c({true,1.0F,2000,10000,3000,3000,1000,5000},ResetCause::BatteryConnection);
         PowerMonitor m(cfg);
         CHECK(tick(c,m,sample(0,0)).state==PowerState::Precharge);
         CHECK(tick(c,m,sample(1000,376)).state==PowerState::Precharge);
         CHECK(tick(c,m,sample(2000,376)).state==PowerState::Precharge);
         auto o=tick(c,m,sample(3000,376));
         CHECK(o.state==PowerState::Precharge && o.mainRequested && o.prechargeRequested);
-        CHECK(tick(c,m,sample(4000,376),PowerCommand::None,true).state==PowerState::On);
-        CHECK(tick(c,m,sample(5000,376,81)).state==PowerState::On);
-        CHECK(tick(c,m,sample(6000,376,81)).state==PowerState::On);
-        o=tick(c,m,sample(7000,376,81));
+        o=tick(c,m,sample(4000,376));
+        CHECK(o.state==PowerState::Precharge && o.mainRequested && !o.prechargeRequested);
+        CHECK(tick(c,m,sample(5000,376)).state==PowerState::Precharge);
+        CHECK(tick(c,m,sample(6000,376)).state==PowerState::Precharge);
+        CHECK(tick(c,m,sample(7000,376)).state==PowerState::On);
+        CHECK(tick(c,m,sample(8000,376,81)).state==PowerState::On);
+        CHECK(tick(c,m,sample(9000,376,81)).state==PowerState::On);
+        o=tick(c,m,sample(10000,376,81));
         CHECK(o.state==PowerState::Fault && !o.mainRequested && !o.prechargeRequested);
-        CHECK(tick(c,m,sample(8000,376,81),PowerCommand::On).commandResult==PowerCommandResult::SafetyRejected);
-        CHECK(tick(c,m,sample(9000,0)).state==PowerState::Fault);
-        o=tick(c,m,sample(10000,0),PowerCommand::On);
+        CHECK(tick(c,m,sample(11000,376,81),PowerCommand::On).commandResult==PowerCommandResult::SafetyRejected);
+        CHECK(tick(c,m,sample(12000,0)).state==PowerState::Fault);
+        o=tick(c,m,sample(13000,0),PowerCommand::On);
         CHECK(o.state==PowerState::Precharge && !o.mainRequested && o.prechargeRequested);
         // 再投入後のADC欠測もControllerで遮断する。
-        auto missing=sample(11000); missing.valid=false;
+        auto missing=sample(14000); missing.valid=false;
         o=tick(c,m,missing); CHECK(o.state==PowerState::Fault && !o.mainRequested && !o.prechargeRequested);
     }
     std::cout<<"F303 PowerMonitor conversion, protection and Controller integration PASS\n";

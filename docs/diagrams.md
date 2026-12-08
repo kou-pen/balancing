@@ -226,18 +226,21 @@ stateDiagram-v2
     [*] --> FAULT: 異常または未判別リセット
     OFF --> Charging: 投入意図と新規正常観測
     Charging --> Overlap: 電圧差の連続成立
-    Overlap --> ON: 新規主電源成立確認
+    Overlap --> BusCheck: 新規観測と切替待機成立 / プリチャージ解除
+    BusCheck --> ON: 解除後の新規正常観測が連続成立
     Charging --> FAULT: 保護異常または期限
     Overlap --> FAULT: 保護異常または期限
+    BusCheck --> FAULT: 電圧異常・欠測・期限
     ON --> FAULT: 保護異常
     Charging --> OFF: 通常OFFまたは物理ESTOP
     Overlap --> OFF: 通常OFFまたは物理ESTOP
+    BusCheck --> OFF: 通常OFFまたは物理ESTOP
     ON --> OFF: 通常OFFまたは物理ESTOP
     OFF --> FAULT: CAN ESTOPまたは保護異常
     FAULT --> Charging: 明示POWER_ONと新規正常観測
 </pre>
 
-ChargingとOverlapは外部へPRECHARGEと報告する。CAN ESTOP/保護異常は全段階でFAULT。物理ESTOPによるOFFでは投入意図を維持し、CAN OFFでは消去する。実際のGPIO駆動は未接続。
+Charging・Overlap・BusCheckは外部へPRECHARGEと報告する。ONはBUS READYであり独立導通証明ではない。CAN ESTOP/保護異常は全段階でFAULT。物理ESTOPによるOFFでは投入意図を維持し、CAN OFFでは消去する。GPIOは#141のOFF専用経路のみ。ONは未有効化。
 
 ## F303 ADC観測から電源状態判定まで（論理コア）
 
@@ -246,7 +249,7 @@ flowchart LR
     ADC["ADC/DMA（未接続）"] -.-> S["PowerAdcSample 生値と取得時刻"]
     S --> M["PowerMonitor.evaluate"]
     C["PowerController"] -->|現在状態| M
-    M --> O["PowerObservation 物理量・valid・protectionOk"]
+    M --> O["PowerObservation 物理量・valid・protectionOk・busVoltageReady"]
     O --> I["PowerInputs（結合試験で接続）"]
     I --> C
     C --> R["論理出力要求"]

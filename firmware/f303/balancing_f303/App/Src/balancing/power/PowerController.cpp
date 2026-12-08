@@ -16,7 +16,8 @@ bool PowerController::validConfig() const noexcept {
     return config_.verified && std::isfinite(config_.maxVoltageDifferenceV) &&
            config_.maxVoltageDifferenceV > 0.0F && config_.stableUs > 0 &&
            config_.prechargeTimeoutUs > config_.stableUs &&
-           config_.overlapTimeoutUs > 0 && config_.observationMaxAgeUs > 0;
+           config_.overlapSettleUs > 0 && config_.overlapTimeoutUs > config_.overlapSettleUs &&
+           config_.busCheckTimeoutUs > config_.stableUs && config_.observationMaxAgeUs > 0;
 }
 
 bool PowerController::validObservation(const PowerInputs& in, std::uint64_t nowUs) const noexcept {
@@ -52,6 +53,7 @@ PowerOutput PowerController::result(PowerCommandResult commandResult) const noex
     case Stage::Off: return {PowerState::Off, false, false, commandResult};
     case Stage::Charging: return {PowerState::Precharge, true, false, commandResult};
     case Stage::Overlap: return {PowerState::Precharge, true, true, commandResult};
+    case Stage::BusCheck: return {PowerState::Precharge, false, true, commandResult};
     case Stage::On: return {PowerState::On, false, true, commandResult};
     case Stage::Fault: return {PowerState::Fault, false, false, commandResult};
     }
@@ -91,7 +93,7 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
         enterFault();
         return result(rejected);
     }
-    const bool active = stage_ == Stage::Charging || stage_ == Stage::Overlap || stage_ == Stage::On;
+    const bool active = stage_ == Stage::Charging || stage_ == Stage::Overlap || stage_ == Stage::BusCheck || stage_ == Stage::On;
     if (active && (!observed || observationGap)) {
         enterFault();
         return result(rejected);
@@ -145,7 +147,7 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
                 voltageHolding_ = true;
                 voltageHoldStartedUs_ = in.observedAtUs;
             } else if (in.observedAtUs - voltageHoldStartedUs_ >= config_.stableUs) {
-                // 両要求ONの区間は別内部段階。外部へON報告するのは成立確認後。
+                // 両要求ONの区間は別内部段階。外部へON報告するのは解除後のバス確認完了後。
                 stage_ = Stage::Overlap;
                 stageStartedUs_ = nowUs;
                 voltageHolding_ = false;
@@ -158,10 +160,31 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
             enterFault();
             return result(rejected);
         }
-        // 既に充電済みのバス電圧だけでは主電源の導通確認にならない。
-        // 回路に基づく独立確認を、投入要求より後の新規観測で受け取る。
-        if (newObservation && in.observedAtUs > stageStartedUs_ && in.mainConfirmed) {
-            stage_ = Stage::On;
+        // 主電源要求の後に新規観測と明示的な切替待機時間を要求。
+        // V3では導通帰還がないため、ここで導通したとは判定しない。
+        if (newObservation && in.observedAtUs > stageStartedUs_ &&
+            in.observedAtUs - stageStartedUs_ >= config_.overlapSettleUs) {
+            stage_ = Stage::BusCheck;
+            stageStartedUs_ = nowUs;
+            voltageHolding_ = false;
+        }
+    } else if (stage_ == Stage::BusCheck) {
+        // プリチャージを解除した後の新規観測だけを確認に使用する。
+        // 電圧低下・過電圧・異常があれば待機せず両出力OFF。
+        if (nowUs - stageStartedUs_ >= config_.busCheckTimeoutUs ||
+            !in.busVoltageReady ||
+            std::fabs(in.batteryVoltageV - in.driveBusVoltageV) > config_.maxVoltageDifferenceV) {
+            enterFault();
+            return result(rejected);
+        }
+        if (newObservation && in.observedAtUs > stageStartedUs_) {
+            if (!voltageHolding_) {
+                voltageHolding_ = true;
+                voltageHoldStartedUs_ = in.observedAtUs;
+            } else if (in.observedAtUs - voltageHoldStartedUs_ >= config_.stableUs) {
+                // BUS READYは観測条件成立のみ。無負荷MOSFET導通の証明ではない。
+                stage_ = Stage::On;
+            }
         }
     }
     return result(activeResult);

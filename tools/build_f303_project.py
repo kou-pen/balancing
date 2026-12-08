@@ -68,7 +68,7 @@ def verify_metadata():
     assert "MX_IWDG_Init(" not in main
     gpio = (PROJECT / "App/Src/balancing/power/F303BoardGpio.cpp").read_text()
     assert "Application application{}" in bridge
-    assert "input.mainConfirmed =" not in bridge
+    assert "mainConfirmed" not in bridge
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
     assert "!output.prechargeOn && !output.mainOn" in gpio

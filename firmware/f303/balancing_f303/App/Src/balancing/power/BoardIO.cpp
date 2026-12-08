@@ -10,7 +10,8 @@ bool consistent(const PowerOutput& request) noexcept {
     case PowerState::Fault:
         return !request.prechargeRequested && !request.mainRequested;
     case PowerState::Precharge:
-        return request.prechargeRequested;
+        // BUS CHECKは主電源要求のみだが、外部報告はまだPRECHARGE。
+        return request.prechargeRequested || request.mainRequested;
     case PowerState::On:
         return !request.prechargeRequested && request.mainRequested;
     }

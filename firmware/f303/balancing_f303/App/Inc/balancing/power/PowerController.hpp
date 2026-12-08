@@ -4,7 +4,7 @@
 
 namespace balancing::power {
 
-/** @brief CAN報告と対応する電源状態。重複導通中もPRECHARGEとする。
+/** @brief CAN報告と対応する電源状態。切替待機・バス確認中もPRECHARGEとする。
  * @spec{BOARD-F303-001}
  */
 enum class PowerState : std::uint8_t { Off, Precharge, On, Fault };
@@ -33,12 +33,14 @@ struct PowerConfig {
     float maxVoltageDifferenceV{0.0F}; ///< 許容絶対電圧差 [V]
     std::uint64_t stableUs{0}; ///< 電圧差の連続成立時間 [us]
     std::uint64_t prechargeTimeoutUs{0}; ///< プリチャージ全体の期限 [us]
-    std::uint64_t overlapTimeoutUs{0}; ///< 主電源成立確認の期限 [us]
+    std::uint64_t overlapTimeoutUs{0}; ///< 両ON要求区間の期限 [us]
     std::uint64_t observationMaxAgeUs{0}; ///< 観測有効期限 [us]、等号は失効
+    std::uint64_t overlapSettleUs{0}; ///< 主電源要求後の切替待機 [us]
+    std::uint64_t busCheckTimeoutUs{0}; ///< プリチャージ解除後の確認期限 [us]
 };
 
 /** @brief 一周期の論理観測。ADC換算・状態別保護判定はPowerMonitorの責務。
- * @warning hardwareFault/mainConfirmedは生GPIOではなく、回路に照合した論理値。
+ * @warning hardwareFaultは回路に照合した論理値。busVoltageReadyはMonitorのON電圧範囲判定。
  * @spec{BOARD-F303-001}
  */
 struct PowerInputs {
@@ -47,7 +49,7 @@ struct PowerInputs {
     bool hardwareFault{false}; ///< 確認済みのハードウェア異常
     bool observationValid{false}; ///< ADC観測と時刻が有効
     bool protectionOk{false}; ///< 現在状態でのソフトウェア保護条件成立
-    bool mainConfirmed{false}; ///< 主電源投入成立の独立した確認（手段未確定）
+    bool busVoltageReady{false}; ///< ON時の許容バス電圧範囲内。導通証明ではない
     float batteryVoltageV{0.0F};
     float driveBusVoltageV{0.0F};
     std::uint64_t observedAtUs{0}; ///< 単調時計上の観測時刻 [us]
@@ -91,7 +93,7 @@ public:
     PowerOutput output() const noexcept;
 
 private:
-    enum class Stage { Off, Charging, Overlap, On, Fault };
+    enum class Stage { Off, Charging, Overlap, BusCheck, On, Fault };
     bool validConfig() const noexcept;
     bool validObservation(const PowerInputs& input, std::uint64_t nowUs) const noexcept;
     void enterFault() noexcept;

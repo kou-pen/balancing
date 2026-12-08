@@ -12,7 +12,7 @@ namespace f303 = balancing::power;
 
 // 独立した二つの周期を単調な仮想時計で接続する。実機定数ではない。
 constexpr f303::ApplicationConfig config{
-    {true,1.0F,2000,10000,3000,3000},
+    {true,1.0F,2000,10000,3000,3000,1000,5000},
     {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
      40,52,40,54,10,2000,3000},
     f303::ResetCause::BatteryConnection,true};
@@ -47,14 +47,14 @@ struct Bench {
         CHECK(frame);send(*frame);
     }
     void tick() {
-        // ADCと導通確認は論理fixture。前周期の適用出力から観測を生成し、
-        // 主電源成立を要求前に先取りしない。RC時定数を模擬する物理モデルではない。
+        // ADCは論理fixture。前周期の適用出力から観測を生成する。
+        // RC時定数やMOSFET導通故障を模擬する物理モデルではない。
         f303::CycleInput in{};
         in.pendingTicks=1;in.nowUs=now;
         in.adc={true,384,static_cast<std::uint16_t>(pre||main?376:0),current,now};
         in.estopOk=estopOk;in.hardwareFault=hardwareFault;
         in.shutdownPending=!estopOk||hardwareFault;
-        in.mainConfirmed=main;in.rx=pending;pending={};
+        in.rx=pending;pending={};
         powerResult=power.runCycle(in,apply,this);
         if(powerResult.tx.status&&!dropStatus) {
             CHECK(receiver.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,
@@ -103,8 +103,8 @@ void start(Bench& b) {
     b.events.arm=true;
     b.until(0);
     CHECK(b.robotResult.state==RobotState::Disarmed);
-    b.until(5000);
-    CHECK(b.main&&!b.pre && b.receiver.snapshot(5000).ready);
+    b.until(7000);
+    CHECK(b.main&&!b.pre && b.receiver.snapshot(7000).ready);
     CHECK(b.robotResult.state==RobotState::Disarmed);
     b.arm();
 }
@@ -122,7 +122,7 @@ void recover(Bench& b) {
     CHECK(!b.receiver.snapshot(b.now-1000).ready);
     checkFault(b);
     // 充電完了は独立した観測を経由する。電源ONだけではRobotSequenceは復帰しない。
-    b.until(b.now+6000);
+    b.until(b.now+8000);
     CHECK(b.now%2000==0);
     CHECK(b.main && b.receiver.snapshot(b.now-1000).ready);
     checkFault(b);
@@ -154,15 +154,15 @@ int main() {
         b.estopOk=false;b.tick();b.tick();
         CHECK(!b.main&&!b.pre);checkFault(b);
         CHECK(b.robot.currentFault()->primaryCause==FaultFlags::EmergencyStop);
-        b.estopOk=true;b.until(b.now+5000);
+        b.estopOk=true;b.until(b.now+7000);
         CHECK(b.main&&b.receiver.snapshot(b.now-1000).ready);
         checkFault(b);b.clear();b.arm();
     }
     {
         Bench b;start(b);
         // F303の100ms報告を途中から全て欠落。F303自身は独立でONを維持。
-        b.until(105000);const auto last=b.lastStatus;
-        CHECK(last==104000 && b.statusCount==3);
+        b.until(109000);const auto last=b.lastStatus;
+        CHECK(last==107000 && b.statusCount==3);
         b.dropStatus=true;
         // 最後の報告の正確な500ms境界を受信サービスで確認。
         const auto expires=last+500000;
@@ -198,7 +198,7 @@ int main() {
     }
     {
         Bench b;
-        b.until(5000);
+        b.until(7000);
         b.events.arm=true;b.tick();
         CHECK(b.robotResult.state==RobotState::Arming);
         b.request(NodeId::F446,PowerRequestKind::Off,1);
