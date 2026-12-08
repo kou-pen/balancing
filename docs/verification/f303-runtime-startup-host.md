@@ -35,4 +35,12 @@ F303Startup.hpp/.cppは起動固定設定と周辺開始を担当する。実機
 - F303-5: NMI/HardFault/MemManage/BusFault/UsageFaultからGPIOBクロックが有効な場合にBRRを直接書き両EN Lowを要求。通常制御・HAL状態機械に依存しない。IRQ禁止とDSB後に従来の例外待機。CPU例外からの遮断は独立したハードウェア保護の代替ではない。
 - F303-7: RCC CSR保存後にRMVFを発行し、起動時にApplicationをemplace。8種フラグの256組合せと設定候補を検証。未確認の正常電池接続パターンは設定せず異常/未判別起動を維持。POR/PDRだけではブラウンアウトとの識別ができない可能性があり、実機で確認できなければ自動投入を設定しない。
 
-検証：CTest 103/103 PASS（最終ビルド job d31a763aff594d8a）、対象UBSan 3/3 PASS（CAN port/watchdog/runtime startup、job c200927d3c164965 と b7b674a43a8d4a33）。直接ARM Debug/Release終了0（job 62013a5db28e450e / 7d799f442f874595）、ADC1_2および5 CPU例外の強いシンボル・ベクタ照合とソース上の例外OFF経路検査を追加。Release text 26044 B。実機例外注入、逆アセンブリによるBRR命令の確認、ADC/IRQ実時間、実回路での遮断、全UBSanスクリプト、実機CANは未実施。F303-1/2/8/9等は別途対応。
+検証：CTest 103/103 PASS（最終ビルド job d31a763aff594d8a）、対象UBSan 3/3 PASS（CAN port/watchdog/runtime startup、job c200927d3c164965 と b7b674a43a8d4a33）。直接ARM Debug/Release終了0（job 62013a5db28e450e / 7d799f442f874595）、ADC1_2および5 CPU例外の強いシンボル・ベクタ照合とソース上の例外OFF経路検査を追加。Release text 26044 B。実機例外注入、逆アセンブリによるBRR命令の確認、ADC/IRQ実時間、実回路での遮断、全UBSanスクリプト、実機CANは未実施。F303-1/2/8/9等は別途対応（当時の残件）。
+
+## Gemini F303-1・制約-9対応（Issue #154、基準master 593b67b）
+
+ADC取得と制御周期の時刻をHAL_GetTickから共通DWT時計に変更。F446と同様に32bit CYCCNT差分を64bit積算し、SystemCoreClockでµsへ換算する。TIM2の1kHz TRGO・制御通知は変更しない。TIM2のUIFクリアとDMA割込みの競合を避けるため、レビューのTIM2周回方式ではなく既存F446で採用済みのDWT方式を選択。ADC時刻は取得IRQで記録し、主ループでの再刻印は行わない。時刻・観測のコピーはIRQ排他内。時計初期化失敗では周辺を開始せずOFFを維持。CAN送信期限やHAL内部の待機は従来のms時計を使用する。
+
+FAULT中の明示POWER_ONは、最新観測が有効・鮮度内・保護正常なら受付可能。物理停止・ハード異常・無効設定・期限切れ・時刻逆行は従来通り拒否。開始前の観測でプリチャージの安定成立を進めない。自動投入条件・実機設定は変更しない。
+
+模擬DWTではSysTick停止中の別々のADC/周期時刻、32bit周回、IRQマスク復元、SysTick遅延、時計起動拒否を確認。実ブリッジは既定OFF構成で試験。PowerControllerで鮮度内の同一観測による明示ON、期限等号・逆行・物理停止・保護不成立の拒否、旧観測での成立進行禁止を確認。最終CTest103/103 PASS、対象UBSan4/4 PASS（job 18f47e1ec3714fcd）、直接ARM Debug/Releaseリンク・ベクタPASS（job 4f3d1bffb5f24052 / 104508ee875e47ed、Release text 27036 B）。DWT実機動作・ADC採取/IRQ遅延・クロック誤差・デバッガ停止中の実時間・全UBSanスクリプトは未検証。CYCCNT一周未満の採取間隔が前提。ADC/DMA異常からの再同期は別件。

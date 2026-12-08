@@ -25,7 +25,7 @@ F446は状態ONの報告をARMの前提とし、BALANCING中に500 ms報告が�
 | F303-02 A | VBATとDRIVE_BUSの絶対電圧差が許容範囲内に一定時間連続して成立したら完了。新規有効観測を使用し、充電期限到達時はFAULT。 |
 | F303-03 改訂 | 充電完了後に主電源ON要求、検証済み切替待機、プリチャージOFF、解除後の新規有効観測によるバス正常条件の連続成立、ON報告の順。重複区間と解除後確認中はPRECHARGE報告。各段階の期限・異常で両出力OFF。無負荷でのMOSFET独立導通診断は必須にしない。実回路の重複導通許容は別途検証。 |
 | F303-04 B | ハードウェア保護と物理ESTOPを優先。ソフトウェアでも状態別の過電圧・低電圧・持続過電流・ADC無効/失効を監視。温度はTPS異常通知。積算・熱推定・詳細診断なし。 |
-| F303-05 B | タイマ駆動ADC＋DMA、1 kHz主制御周期、CAN受信IRQ、100 ms POWER_STATUS、RTOSなし。 |
+| F303-05 B | タイマ駆動ADC＋DMA、1 kHz主制御周期、CAN受信IRQ、100 ms POWER_STATUS、RTOSなし。ADC完了時刻と周期評価時刻は共通DWT単調時計（µs）を使用し、SysTickの1ms量子化に依存しない。 |
 | F303-06 B | ISRは周期・観測・受信記録と重大異常時のOFFのみ。ON/状態遷移はメインループで一元管理し、遮断ラッチとの競合を防ぐ。 |
 | F303-07 B | PowerBoardCodec・ProtocolId・ProtocolPayload・CanTypesをF446と単一実装で共用。F303の送受信管理は専用で最小限。CAN v1のID・payloadを変更しない。 |
 | F303-08 B | LED_STATUSはOFF消灯、PRECHARGE 2 Hz、ON常時点灯、FAULT 5 Hz（点滅デューティ50%）。状態と時刻で更新し、遅延待機なし。 |
@@ -47,7 +47,7 @@ F446は状態ONの報告をARMの前提とし、BALANCING中に500 ms報告が�
 
 BUS CHECKでは、プリチャージOFF要求を適用した周期より後の新規観測で、ON電圧範囲・VBATとの差・保護正常を確認する。連続成立時間はF303-02のstableUsを共用し、別の確認期限を設ける。電圧範囲/差の逸脱、保護異常、欠測または期限到達ではFAULT。重複区間の待機時間・期限とBUS CHECK期限は検証済み起動固定設定とし、既定は投入不可。ONは観測条件が成立したBUS READYであり、MOSFET導通の独立証明ではない。実負荷試験は必須。CAN ID・状態番号は変更しない。
 
-ONとOFF/ESTOPが同周期ならESTOP、OFF、ONの順で扱う（複数イベントの集約はPowerCan/applicationの今後の責務）。既存FAULTを通常OFFで解除しない。無効設定・観測不足のまま電源投入しない。応答受理と実際のONは区別する。
+ONとOFF/ESTOPが同周期ならESTOP、OFF、ONの順で扱う（複数イベントの集約はPowerCan/applicationの今後の責務）。既存FAULTを通常OFFで解除しない。FAULT中の明示POWER_ONは有効・鮮度内・保護正常な最新観測で受理する。同一周期に新規ADC完了を要求しないが、プリチャージ開始後の電圧差・切替待機・BUS CHECKの成立には従来どおり新規観測が必要。無効設定・観測不足のまま電源投入しない。応答受理と実際のONは区別する。
 
 ### 発注版と回路境界
 
