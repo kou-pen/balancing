@@ -58,6 +58,7 @@ struct F446Host {
         // HCD_Stop/USB_StopHostは待機ループを含むためここでは呼ばない。
         // IRQを止め、チャネル停止要求だけ発行し、完了は後続pollで確認する。
         HAL_NVIC_DisableIRQ(OTG_HS_IRQn);
+        __DSB(); __ISB();
         __HAL_HCD_DISABLE(board.hcd);
         releaseReset();
         activeTransfer=false; terminalPending=false; terminalOverflow=false;
@@ -74,7 +75,7 @@ struct F446Host {
 
     void advanceDrain(std::uint64_t now) noexcept;
     UsbHostEvent poll(std::uint64_t now) noexcept;
-    bool submit(UsbTransferToken newToken,std::uint8_t bytes) noexcept;
+    bool submit(UsbTransferToken newToken,std::uint8_t bytes,std::uint64_t nowUs) noexcept;
     void captureTerminal(std::uint8_t ch,HCD_URBStateTypeDef state) noexcept;
 };
 F446Host runtime{};
@@ -226,18 +227,17 @@ UsbHostEvent F446Host::poll(std::uint64_t now) noexcept
     return {};
 }
 
-bool F446Host::submit(UsbTransferToken newToken,std::uint8_t bytes) noexcept
+bool F446Host::submit(UsbTransferToken newToken,std::uint8_t bytes,std::uint64_t nowUs) noexcept
 {
     if (!announced || quarantined || !pipeValid(pipe) || bytes!=config.packetBytes ||
         bytes>buffer.size() || !physicallyPresent() || !portEnabled()) return false;
-    const auto now=observationClockUs();
-    if (!now) return false;
+    // 上下層で同一の受付時刻を使用する。
     const auto irqMask=__get_PRIMASK();
     __disable_irq();
     if (activeTransfer || terminalPending || (channel(pipe).HCCHAR&USB_OTG_HCCHAR_CHENA)!=0u) {
         __set_PRIMASK(irqMask); return false;
     }
-    token=newToken; transferStarted=*now; activeTransfer=true;
+    token=newToken; transferStarted=nowUs; activeTransfer=true;
     __set_PRIMASK(irqMask);
     // HALは一件の固定バッファを借用。受付と完了を混同しない。
     const bool accepted=USBH_LL_SubmitURB(&host,pipe,1u,USBH_EP_INTERRUPT,USBH_PID_DATA,
@@ -310,8 +310,8 @@ bool balancing::startF446UsbHost(const F446UsbHostBoardConfig& board,const UsbHo
     runtime.board=board;
     const UsbHostBackend backend{&runtime,backendStart,
         [](void* c,std::uint64_t now) noexcept { return static_cast<F446Host*>(c)->poll(now); },
-        [](void* c,UsbTransferToken token,std::uint8_t bytes) noexcept {
-            return static_cast<F446Host*>(c)->submit(token,bytes);
+        [](void* c,UsbTransferToken token,std::uint8_t bytes,std::uint64_t now) noexcept {
+            return static_cast<F446Host*>(c)->submit(token,bytes,now);
         }};
     return startApplicationUsbHost(config,backend);
 }

@@ -60,6 +60,15 @@ int main() {
         auto o=m.evaluate(sample(0,384,60),PowerState::Off,0);
         check(o,true,true); CHECK(o.currentA==-5);
     }
+    {
+        auto zero=cfg; zero.driveBus.offset=-0.125f; zero.busZeroToleranceV=0.125f;
+        PowerMonitor m(zero);
+        auto v=m.evaluate(sample(0,0),PowerState::Off,0);
+        check(v,true,true); CHECK(v.driveBusVoltageV==0);
+        check(m.evaluate(sample(1000,0),PowerState::On,1000),true,false);
+        zero.driveBus.offset=-0.25f;
+        PowerMonitor invalid(zero); check(invalid.evaluate(sample(0,0),PowerState::Off,0),false,false);
+    }
     // 充電前・途中・FAULTでは低バス電圧を正常と扱い、ONでは拒否。
     for (auto state : {PowerState::Off,PowerState::Precharge,PowerState::On,PowerState::Fault}) {
         PowerMonitor m(cfg);

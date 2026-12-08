@@ -50,17 +50,34 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
     require(issues,balance_math::computeLegSupport({1.0f,0.0f,true},cfg.controller.legPd,
                   {1.0f,1.0f,0,0,0,0},leg),Issue::LegPd);
     YawPiState state{};YawPiOutput yaw{};
-    require(issues,balance_math::stepYaw(state,cfg.controller.yawPi,{0,0,1,0,true},yaw),Issue::YawPi);
+    require(issues,balance_math::stepYaw(state,cfg.controller.yawPi,{0,0,0.002f,0,true},yaw),Issue::YawPi);
     WheelAllocation wheels{};
     require(issues,balance_math::allocateWheels(0,0,cfg.controller.wheelTorqueLimitNm[0],
                     cfg.controller.wheelTorqueLimitNm[1],wheels),Issue::WheelTorqueLimits);
     constexpr std::array<Issue,4> rsIssues{Issue::LeftLegAConversion,Issue::LeftLegBConversion,
         Issue::RightLegAConversion,Issue::RightLegBConversion};
-    for (unsigned i=0;i<4;++i)
-        require(issues,MotorCommand::valid(cfg.converter.rs06[i]),rsIssues[i]);
-    for (unsigned i=0;i<2;++i)
-        require(issues,MotorCommand::valid(cfg.converter.c620[i]),
+    for (unsigned i=0;i<4;++i) {
+        const auto& axis=cfg.converter.rs06[i];
+        const auto& map=cfg.estimator.legs[i/2].motor;
+        const bool consistent=!LegKinematics::validCalibration(map) ||
+            (axis.motorDirection==map.direction[i%2] &&
+             std::fabs(axis.motorRevsPerJointRev-map.drivenTeeth/map.drivingTeeth)
+                <= 1e-6f*axis.motorRevsPerJointRev);
+        require(issues,MotorCommand::valid(axis) && consistent,rsIssues[i]);
+    }
+    for (unsigned i=0;i<2;++i) {
+        const auto& axis=cfg.converter.c620[i];
+        const auto& map=cfg.estimator.wheels[i];
+        const auto valid=MotorCommand::valid(axis);
+        require(issues,valid && (!WheelOdometry::validConfig(map) || axis.currentDirection==map.direction),
                 i==0?Issue::LeftWheelConversion:Issue::RightWheelConversion);
+        if (valid) require(issues,cfg.controller.wheelTorqueLimitNm[i]<=
+            axis.wheelTorqueNmPerAmp*axis.maxAbsCurrentA,Issue::WheelTorqueLimits);
+    }
+    const auto& gas=cfg.controller.gasCylinder;
+    require(issues,!gas.installed || (gas.verified && gas.evaluate),Issue::GasCylinder);
+    require(issues,std::isfinite(cfg.controller.positionReturnTimeS) &&
+            cfg.controller.positionReturnTimeS>0,Issue::Lqr);
     return issues;
 }
 
@@ -174,6 +191,13 @@ public:
         // CANが成功した起動の固定値だけを保存。拒否した設定で診断を上書きしない。
         motorIssues_=inspectArmMotorConfiguration(cfg,can2Configured);
         observation_.armReadiness.configuration=driveIssues_|motorIssues_;
+    }
+
+    bool imuRecoveryAllowed() const noexcept
+    {
+        return initialized_ && control_ &&
+            (control_->sequence.state()==RobotState::Disarmed ||
+             control_->sequence.state()==RobotState::Fault);
     }
 
     bool resetWheelReference() noexcept
@@ -542,6 +566,11 @@ std::optional<ApplicationObservation> applicationObservation() noexcept
 extern "C" {
 
 /* CubeMX CからC++を初期化するブリッジ。リンク境界以外の処理を持たない。 */
+bool balancing_app_imu_recovery_allowed(void)
+{
+    return balancing::application.imuRecoveryAllowed();
+}
+
 bool balancing_app_init(void)
 {
     // 明示設定済みなら既存構成を保持。既定初期化の拒否はmainへ返す。

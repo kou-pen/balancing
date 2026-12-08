@@ -113,7 +113,7 @@ void UsbHostPort::poll(std::uint64_t nowUs) noexcept
     const UsbTransferToken token{generation_,++serial_};
     submittedAt_=nowUs; lastSubmit_=nowUs;
     // 下位は受付のみ。完了通知が来るまで同じバッファを再使用しない。
-    if (backend_.submit(backend_.context,token,config_.packetBytes)) summary_.inFlight=true;
+    if (backend_.submit(backend_.context,token,config_.packetBytes,nowUs)) summary_.inFlight=true;
     else { ++summary_.faults; loseConnection(nowUs); }
 }
 

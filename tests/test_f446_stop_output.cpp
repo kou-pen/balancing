@@ -117,7 +117,7 @@ int main(int argc,char** argv){
         cfg.controller.legPd={1,1,1,1,1,true};
         cfg.controller.yawPi={1,1,1,true};
         cfg.controller.wheelTorqueLimitNm={1,1};
-        for(auto& axis:cfg.converter.rs06) axis={1,1,1,true};
+        for(unsigned i=0;i<4;++i) cfg.converter.rs06[i]={1.5f,i%2?-1.0f:1.0f,1,true};
         for(auto& axis:cfg.converter.c620) axis={1,1,1,true};
         assert(inspectArmConfiguration(cfg)==I::DrivePathUnavailable);
         const auto check=[&](const DriveControlConfig& c,I expected){
@@ -140,8 +140,14 @@ int main(int argc,char** argv){
         }
         bad=cfg;bad.controller.lqr.gain[0][0]=std::numeric_limits<float>::quiet_NaN();check(bad,I::Lqr);
         bad=cfg;bad.controller.legPd.length_kp_n_m=-1;check(bad,I::LegPd);
+        bad=cfg;bad.controller.legPd.gravity_feedforward_n=-1;check(bad,I::LegPd);
         bad=cfg;bad.controller.yawPi.integral_limit_nm=-1;check(bad,I::YawPi);
         bad=cfg;bad.controller.wheelTorqueLimitNm[0]=0;check(bad,I::WheelTorqueLimits);
+        bad=cfg;bad.converter.rs06[1].motorDirection=1;check(bad,I::LeftLegBConversion);
+        bad=cfg;bad.converter.rs06[2].motorRevsPerJointRev=2;check(bad,I::RightLegAConversion);
+        bad=cfg;bad.converter.c620[1].currentDirection=-1;check(bad,I::RightWheelConversion);
+        bad=cfg;bad.controller.wheelTorqueLimitNm[0]=2;check(bad,I::WheelTorqueLimits);
+        bad=cfg;bad.controller.gasCylinder.installed=true;check(bad,I::GasCylinder);
         MotorObservationConfig motors{{{11,12,13,14},0x5a},true,{{{1000,true},{1000,true}}},{}};
         assert(inspectArmMotorConfiguration(motors,true)==I::None);
         assert(inspectArmMotorConfiguration(motors,false)==I::Can2NotConfigured);

@@ -111,11 +111,10 @@ ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
             reference.forwardVelocityMps=target.speed_m_s;
             reference.yawRateRadS=target.yaw_rate_rad_s;
             const auto measured=result.estimate->chassis.positionM;
-            // 停止時に旧位置への帰還を要求しない。走行時は今周期の実測dtで
-            // 基準を移動させる。係数や更新則の実機妥当性はSILとは別。
-            if (!movingPositionM_ || target.speed_m_s==0.0f) movingPositionM_=measured;
-            else *movingPositionM_+=target.speed_m_s*static_cast<float>(elapsed.count())*1e-6f;
-            reference.positionM=*movingPositionM_;
+            // 飽和中に位置基準を無限に積分せず、停止時は段差なく収束させる。
+            movingPositionM_=control_.advancePositionReference(movingPositionM_.value_or(measured),
+                measured,target.speed_m_s,static_cast<float>(elapsed.count())*1e-6f);
+            reference.positionM=movingPositionM_.value_or(std::numeric_limits<float>::quiet_NaN());
         } else movingPositionM_.reset();
         result.appliedReference=reference;
         torques = control_.compute(*result.estimate, reference);

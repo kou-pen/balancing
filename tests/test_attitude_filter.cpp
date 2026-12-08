@@ -21,9 +21,10 @@ static AttitudeFilterConfig fixture_config(void)
          4u,
          8.0f,
          11.0f,
-         0.9f,
+         0.018f,
          0.01f,
-         true
+         true,
+         0.5f
     };
     return cfg;
 }
@@ -83,18 +84,28 @@ static void test_initial_gates_and_static_provenance(void)
     ImuSample invalid = good;
     invalid.gyro_rad_s[1] = NAN;
     assert(!addStaticSample(filter, invalid, true, true,
-                                         1000u, 1000u));
+                                         1100u, 1100u));
     invalid = good;
     invalid.accel_m_s2[2] = 20.0f;
     assert(!addStaticSample(filter, invalid, true, true,
-                                         1000u, 1000u));
+                                         1200u, 1200u));
     assert(filter.bias_samples_collected == 0u);
     assert(addStaticSample(filter, good, true, true,
-                                        1000u, 1000u));
+                                        1300u, 1300u));
     assert(!addStaticSample(filter, good, true, true,
-                                         1000u, 2000u));
+                                         1300u, 2000u));
     assert(filter.bias_samples_collected == 1u);
     assert(!filter.bias_ready);
+    auto rotating=good;
+    rotating.gyro_rad_s[2]=0.6f;
+    assert(!addStaticSample(filter, rotating, true, true, 2000u, 2000u));
+    assert(filter.bias_samples_collected==0);
+    assert(addStaticSample(filter, good, true, true, 3000u, 3000u));
+    assert(!addStaticSample(filter, invalid, true, true, 4000u, 4000u));
+    assert(filter.bias_samples_collected==0);
+    assert(addStaticSample(filter, good, true, true, 5000u, 5000u));
+    assert(addStaticSample(filter, good, true, true, 20000u, 20000u));
+    assert(filter.bias_samples_collected==1); // 連続性喪失
 }
 
 /* 同一サンプルを繰り返し使用すると積分dtを捏造することになる。
@@ -133,6 +144,12 @@ static void test_complementary_math_and_gyro_only(void)
     disturbed.accel_m_s2[0] = 0.0f;
     disturbed.accel_m_s2[1] = 0.0f;
     disturbed.accel_m_s2[2] = 20.0f;
+    // 同じ時定数なら1msの補正は2msより小さい。別状態で実測dtを検証。
+    AttitudeFilterState shortStep{}; calibrated_filter(shortStep);
+    AttitudeEstimate shortOut{};
+    assert(update(shortStep,level,true,5000,5000,shortOut));
+    assert(update(shortStep,tilting,true,6000,6000,shortOut));
+    close_to(shortOut.pitch_rad,0.0005f+(pitch-0.0005f)/19.0f,2e-5f);
     const float before = out.pitch_rad;
     assert(update(filter, disturbed, true, 9000u, 9000u, out));
     assert(!out.accel_fused && out.stamp_us == 9000u);
@@ -204,7 +221,7 @@ static void test_invalid_configs_and_missing_gravity(void)
     assert(!initialize(f, cfg));
     assert(!f.initialized);
     cfg = fixture_config();
-    cfg.gyro_alpha = 1.0f;
+    cfg.gyro_tau_s = -1.0f;
     assert(!initialize(f, cfg));
     cfg = fixture_config();
     cfg.gravity_min_m_s2 = NAN;

@@ -75,8 +75,9 @@ int main()
     io.verified=true;
     auto partialIo=io; partialIo.pins[2].verified=false;
     StatusIndicatorPort partialPort{partialIo};
-    assert(!partialPort.apply(f));
-    for (const auto& p:pins) assert(!p.calls);
+    assert(partialPort.apply({RobotState::Disarmed,true,false,false,false,false}));
+    assert(pins[2].calls==0);
+    for (auto& p:pins) p.calls=0;
     StatusIndicatorPort port{io};
     StatusIndicator logical{cfg};
     auto state=logical.update(RobotState::Disarmed,{},1000);
@@ -99,10 +100,9 @@ int main()
     assert(failing.summary().failed && failing.summary().writeFailures==2);
     assert(!pins[2].high && pins[1].high && pins[3].high);
     const auto calls=pins[0].calls;
-    assert(!failing.apply(state)); failing.disable(); assert(pins[0].calls==calls);
+    assert(!failing.apply(state)); failing.disable(); assert(pins[0].calls>calls);
     pins[0].fail=false;
-    StatusIndicatorPort restarted{io};
-    assert(restarted.apply(state) && pins[0].high && !restarted.summary().failed);
-    restarted.disable(); assert(!pins[0].high && pins[1].high && pins[3].high);
+    assert(failing.apply(state) && pins[0].high && !failing.summary().failed);
+    failing.disable(); assert(!pins[0].high && pins[1].high && pins[3].high);
 
 }

@@ -19,7 +19,7 @@ static void near(float actual, float expected)
 static void test_conditional_integration_and_wheel_priority(void)
 {
     YawPiState state {};
-    const YawPiGains gains = {1.0f, 1.0f, 1.0f, true};
+    const YawPiGains gains = {1.0f, 1.0f, 1.0f, true, 2.0f};
     YawPiInput input = {
         0.2f, 0.0f,
         0.1f, 1.0f,
@@ -63,7 +63,7 @@ static void test_conditional_integration_and_wheel_priority(void)
 static void test_disable_and_configuration_guard(void)
 {
     YawPiState state {};
-    YawPiGains gains = {2.0f, 4.0f, 0.6f, true};
+    YawPiGains gains = {2.0f, 4.0f, 0.6f, true, 2.0f};
     YawPiInput input = {
         1.0f, 0.0f,
         0.1f, 0.0f,
@@ -101,6 +101,8 @@ static void test_disable_and_configuration_guard(void)
     gains.ki_nm_rad = 4.0f;
     input.dt_s = 0.0f;
     assert(!stepYaw(state, gains, input, out));
+    input.dt_s=gains.max_dt_s;
+    assert(!stepYaw(state,gains,input,out));
     resetYaw(state);
     near(state.integral_nm, 0.0f);
 }
@@ -109,7 +111,7 @@ static void test_disable_and_configuration_guard(void)
 static void test_integral_limit(void)
 {
     YawPiState state {};
-    const YawPiGains gains = {0.0f, 1.0f, 0.5f, true};
+    const YawPiGains gains = {0.0f, 1.0f, 0.5f, true, 2.0f};
     YawPiInput input = {
         0.1f, 0.0f,
         1.0f, 1.0f,

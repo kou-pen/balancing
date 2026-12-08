@@ -30,6 +30,7 @@ struct PowerMonitorConfig {
     float maxAbsCurrentA{0.0F}; ///< 電流絶対値の許容上限
     std::uint64_t overcurrentHoldUs{0}; ///< 継続過電流の判定時間
     std::uint64_t observationMaxAgeUs{0}; ///< 観測期限、等号で失効
+    float busZeroToleranceV{}; ///< 実測校正で確認した負のゼロ点許容幅。既定0。
 };
 
 /** @brief 同じDMA取得単位の3チャネル生値。時刻は取得時に固定。

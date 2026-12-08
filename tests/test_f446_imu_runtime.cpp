@@ -24,7 +24,9 @@ struct Transfer {
     bool write{};
 } pending;
 unsigned calls{}, irqs{};
-bool failStart{};
+bool failStart{}, stopped=true;
+unsigned aborts{}, reinits{}, resets{};
+bool stuckBus{}, failInit{};
 std::array<std::array<std::uint8_t,128>,2> regs{};
 unsigned page{};
 std::uint64_t enteredConfig{}, enteredRun{};
@@ -37,9 +39,10 @@ void setup()
     regs[0][0x41]=0x24;
     page=0;
     pending={};
-    calls=0;
+    calls=irqs=0;
     registers.SR2=0;
-    failStart=false;
+    failStart=false; stuckBus=false; failInit=false;
+    aborts=reinits=resets=0;
     enteredConfig=enteredRun=0;
 }
 void word(unsigned reg,int v)
@@ -92,9 +95,10 @@ AttitudeFilterConfig filterConfig()
     config.bias_samples_required=2;
     config.gravity_min_m_s2=9;
     config.gravity_max_m_s2=11;
-    config.gyro_alpha=0.9f;
+    config.gyro_tau_s=0.018f;
     config.max_sample_dt_s=0.05f;
     config.verified=true;
+    config.stationary_gyro_max_rad_s=2.0f;
     return config;
 }
 void near(float x,float y) { assert(std::fabs(x-y)<1e-5f); }
@@ -125,6 +129,24 @@ void testTransport()
     complete(&nack,true);
     assert(nack.poll(6001)==I2cState::Error);
     assert(!nack.takeCompletion());
+    assert(nack.recover() && reinits==1 && resets==1);
+    assert(nack.requestRead(0,1,6002)==I2cState::Pending);
+    assert(nack.poll(11002)==I2cState::TimedOut);
+    assert(nack.recover() && aborts==1 && !pending.handle);
+    // 遅れた旧callbackは次の要求の前に捨てる。
+    nack.onCompletion(&h,false,false);
+    assert(nack.requestRead(0,1,11003)==I2cState::Pending);
+    assert(nack.poll(11004)==I2cState::Pending);
+    complete(&nack);
+    assert(nack.poll(11005)==I2cState::Complete && nack.takeCompletion());
+    stuckBus=true;
+    registers.SR2=I2C_SR2_BUSY;
+    assert(!nack.recover() && nack.state()==I2cState::Error);
+    stuckBus=false;
+    failInit=true;
+    assert(!nack.recover());
+    failInit=false;
+    assert(nack.recover());
     I2cPort disabled{h,{}};
     assert(disabled.requestRead(0,1,0)==I2cState::Unverified);
 }
@@ -141,6 +163,12 @@ void testAttitudeSourceFreshness()
     sample.earliestUs=2000;sample.completedAtUs=2001;
     assert(source.accept(sample,true,2001));
     assert(!source.attitude(2001).valid);
+    assert(!source.accept(sample,false,2002)); // 校正完了と同時刻
+    auto disturbed=sample;
+    disturbed.earliestUs=2500;disturbed.completedAtUs=2501;
+    disturbed.value.accel_m_s2[2]=20;
+    assert(!source.accept(disturbed,false,2501));
+    assert(!source.recoveryRequired());
     sample.earliestUs=3000;sample.completedAtUs=3001;
     sample.value.gyro_rad_s[1]=0.2f;
     assert(source.accept(sample,false,3001));
@@ -161,9 +189,24 @@ void testAttitudeSourceFreshness()
     sample.earliestUs=5000;sample.completedAtUs=5001;
     sample.value.gyro_rad_s[2]=std::numeric_limits<float>::quiet_NaN();
     assert(!source.accept(sample,false,5001));
-    // 現行の姿勢境界は異常測定でラッチ無効。古い有効値で制御を続けない。
+    // 不良観測後は非駆動でresetするまで旧姿勢を利用しない。
     assert(!source.attitude(5001).valid);
     assert(source.attitude(5001).receivedAtUs==4000);
+    sample.value.gyro_rad_s[2]=0;
+    sample.earliestUs=6000;sample.completedAtUs=6001;
+    assert(!source.accept(sample,false,6001));
+    source.reset();
+    assert(source.accept(sample,false,6001));
+    sample.earliestUs=66000;sample.completedAtUs=66001;
+    assert(!source.accept(sample,false,66001) && source.recoveryRequired());
+    source.reset(true);
+    sample.earliestUs=67000;sample.completedAtUs=67001;
+    assert(source.accept(sample,true,67001));
+    assert(!source.attitude(67001).valid);
+    sample.earliestUs=68000;sample.completedAtUs=68001;
+    assert(source.accept(sample,true,68001));
+    sample.earliestUs=69000;sample.completedAtUs=69001;
+    assert(source.accept(sample,false,69001));
 }
 
 void testBno()
@@ -179,6 +222,10 @@ void testBno()
         sensor.poll(clockUs);
         if (pending.handle) complete(&port);
     };
+    advance();
+    clockUs+=649800;advance();
+    assert(calls==0);
+    clockUs+=100;advance();
     for(unsigned i=0;i<500 && sensor.state()!=Bno055State::Observing;++i) advance();
     assert(sensor.state()==Bno055State::Observing);
     assert(regs[1][0x10]==0x11 && regs[0][0x3d]==5);
@@ -202,7 +249,9 @@ void testBno()
     for(unsigned i=0;i<20;++i) advance();
     assert(!sensor.takeSample());
     ImuAttitudeSource source{filterConfig()};
-    assert(!source.accept(*sample,false,clockUs));
+    auto before=*sample;
+    --before.earliestUs;
+    assert(!source.accept(before,false,clockUs));
     assert(source.accept(*sample,true,clockUs));
     assert(!source.accept(*sample,true,clockUs)); // 同じ校正測定の再利用禁止
     auto next=*sample; next.earliestUs+=1000;next.completedAtUs+=1000;
@@ -215,14 +264,42 @@ void testBno()
     assert(!source.attitude(next.earliestUs+50000).fresh);
     assert(!source.accept(next,false,clockUs+2000));
     source.invalidate();assert(!source.attitude(clockUs+2000).valid);
-    // 不対応版は設定・測定を続行しない。
-    setup();regs[0][4]=0x13;
+    // 旧版は軸マップを復元し、診断用生値を出すが新規性未証明。
+    setup();regs[0][4]=0x11;regs[0][0x41]=0x21;regs[0][0x42]=3;
     I2cPort oldPort{h,{5000,true}};
     Bno055 old{oldPort,{20000,5000,true}};
-    for(unsigned i=0;i<20;++i) {
+    old.poll(clockUs);
+    clockUs+=650000;
+    for(unsigned i=0;i<600;++i) {
         clockUs+=100;old.poll(clockUs);if(pending.handle) complete(&oldPort);
     }
-    assert(old.state()==Bno055State::Failed && !old.takeSample());
+    assert(old.state()==Bno055State::Observing);
+    assert(regs[0][0x41]==0x24 && regs[0][0x42]==0);
+    const auto legacy=old.takeSample();
+    assert(legacy && !legacy->newMeasurementProven);
+
+    // 通信故障後は非駆動許可なしに再初期化しない。
+    setup();
+    I2cPort retryPort{h,{5000,true}};
+    Bno055 retry{retryPort,{20000,5000,true}};
+    retry.poll(clockUs);
+    clockUs+=650000;retry.poll(clockUs);
+    clockUs+=100;retry.poll(clockUs);
+    assert(pending.handle);
+    complete(&retryPort,true);
+    clockUs+=100;retry.poll(clockUs);
+    assert(retry.state()==Bno055State::Failed && !retry.takeSample());
+    clockUs+=2000000;retry.poll(clockUs,false);
+    assert(!reinits);
+    retry.poll(clockUs,true);
+    clockUs+=649999;retry.poll(clockUs,true);
+    assert(!reinits);
+    ++clockUs;retry.poll(clockUs,true);
+    assert(reinits==1 && retry.state()==Bno055State::Initializing);
+    for(unsigned i=0;i<500 && retry.state()!=Bno055State::Observing;++i) {
+        clockUs+=100;retry.poll(clockUs,true);if(pending.handle)complete(&retryPort);
+    }
+    assert(retry.state()==Bno055State::Observing);
 }
 }
 I2C_TypeDef* I2C1=&registers;
@@ -236,6 +313,16 @@ HAL_StatusTypeDef HAL_I2C_Mem_Write_IT(I2C_HandleTypeDef* h,std::uint16_t a,std:
 {return begin(h,a,r,m,b,n,true);}
 void HAL_NVIC_SetPriority(int,int,int){}
 void HAL_NVIC_EnableIRQ(int){++irqs;}
+void HAL_NVIC_DisableIRQ(int){}
+void HAL_NVIC_ClearPendingIRQ(int){}
+void __DSB(){}
+void __ISB(){}
+void __HAL_RCC_I2C1_FORCE_RESET(){++resets;registers.SR2=stuckBus?I2C_SR2_BUSY:0;}
+void __HAL_RCC_I2C1_RELEASE_RESET(){}
+HAL_StatusTypeDef HAL_I2C_Master_Abort_IT(I2C_HandleTypeDef*,std::uint16_t){++aborts;return HAL_OK;}
+HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef*){pending={};return HAL_OK;}
+HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef* h){++reinits;h->State=HAL_I2C_STATE_READY;return failInit?HAL_ERROR:HAL_OK;}
+extern "C" bool balancing_app_imu_recovery_allowed(){return stopped;}
 std::optional<std::uint64_t> balancing::observationClockUs() noexcept {return clockUs;}
 int main()
 {
@@ -250,6 +337,8 @@ int main()
     // 実行時ブリッジも構築し、実HAL callbackと同じ入口から完了させる。
     assert(startImuObservation(&h,{{5000,true},{20000,5000,true},filterConfig()}));
     assert(irqs==2);
+    balancing_f446_imu_poll();
+    clockUs+=650000;
     for (unsigned i=0;i<500;++i) {
         clockUs+=100;
         balancing_f446_imu_poll();

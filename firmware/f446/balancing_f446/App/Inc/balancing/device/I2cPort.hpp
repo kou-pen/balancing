@@ -48,6 +48,10 @@ public:
      * @spec{BOARD-F446-001}
      */
     I2cState state() const noexcept { return state_; }
+    /** @brief 非駆動時に旧転送を停止・周辺を再初期化してからバッファを再利用。
+     * @spec{BOARD-F446-001}
+     */
+    bool recover() noexcept;
 private:
     I2cState request(std::uint8_t reg, std::uint8_t length, bool write,
                      std::uint8_t value, std::uint64_t nowUs) noexcept;

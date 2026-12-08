@@ -43,7 +43,7 @@ enum class ArmReadinessIssue : std::uint32_t {
     NoCycleObservation=1u<<22, ImuUnavailable=1u<<23,
     MotorsUnavailable=1u<<24, PowerUnavailable=1u<<25,
     EstimateUnavailable=1u<<26, MechanismUnverified=1u<<27,
-    FaultActive=1u<<28, NotDisarmed=1u<<29
+    FaultActive=1u<<28, NotDisarmed=1u<<29, GasCylinder=1u<<30
 };
 
 /** @brief 不足条件を結合。ワイヤの故障ビットではない。

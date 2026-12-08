@@ -51,7 +51,7 @@ AttitudeFilterState calibratedFilter()
     AttitudeFilterState filter{};
     const AttitudeFilterConfig config{
         {{0u, 1u, 2u}, {1, 1, 1}, true},
-        2u, 8.0f, 11.0f, 0.9f, 0.01f, true
+        2u, 8.0f, 11.0f, 0.018f, 0.01f, true, 0.5f
     };
     const ImuSample level{{0.0f, 0.0f, 9.81f}, {0.1f, -0.2f, 0.05f}};
     assert(attitude_math::initialize(filter, config));
@@ -118,6 +118,21 @@ void testSixAxisAndImuOneTick()
     near(snapshot.legs[0].mechanism.thetaBodyRad, 0.0f);
     near(snapshot.legs[1].mechanism.thetaBodyRad, 0.0f);
     assert(snapshot.legs[0].mechanism.lengthM > 0.3f);
+    // 非ゼロの脚相対角・角速度を持つ姿勢で、脚が世界鉛直になる剛体不変性。
+    auto tilted=input;
+    for(auto& axis:tilted.motors.rs06) {
+        axis.latest->report.angleRad+=0.2f;
+        axis.latest->report.velocityRadPerSec=0.5f;
+    }
+    const auto leg=LegKinematics::solve(fixtureConfig().legs[0],
+        {-kPi/2+0.2f,-kPi/2+0.2f},{0.5f,0.5f});
+    assert(leg.state && std::fabs(leg.state->thetaBodyRad)>0.01f);
+    tilted.imu.pitchRad=leg.state->thetaBodyRad;
+    tilted.imu.pitchRateRadS=leg.state->thetaRateRadS;
+    const auto vertical=std::get<ControlSnapshot>(estimator.update(tilted,2000us));
+    for(const auto& l:vertical.legs) {
+        near(l.thetaVerticalRad,0); near(l.thetaVerticalRateRadS,0);
+    }
     near(snapshot.chassis.positionM, 0.0f);
     near(snapshot.chassis.velocityMps, 0.0f);
 

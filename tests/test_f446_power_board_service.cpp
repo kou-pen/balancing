@@ -33,7 +33,10 @@ void testCanStatus()
         }
         assert(!power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,bad,200,200));
     }
-    assert(!power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,fault,100,200));
+    // 同一IRQバッチのFAULTと後続ONを順に受理、FAULTは次周期に残る。
+    assert(power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,fault,100,200));
+    assert(power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,on,100,200));
+    assert(!power.snapshot(200).ready && power.takeObservedFaults(200)==FaultFlags::ExternalFault);
     assert(!power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,fault,99,200));
     assert(!power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,fault,300,200));
     assert(!power.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,fault,200,500200));
@@ -61,7 +64,7 @@ int main()
     assert(power.acceptDecoded({PowerState::On,200000},200000));
     assert(power.snapshot(699999).ready && !power.snapshot(700000).ready);
     assert(!power.snapshot(199999).ready);
-    assert(!power.acceptDecoded({PowerState::On,200000},200001));
+    assert(power.acceptDecoded({PowerState::On,200000},200001));
     assert(!power.acceptDecoded({PowerState::On,199999},200001));
     assert(!power.acceptDecoded({PowerState::On,300000},299999));
     assert(!power.acceptDecoded({static_cast<PowerState>(99),300000},300000));

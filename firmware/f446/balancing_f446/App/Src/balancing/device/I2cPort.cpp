@@ -70,6 +70,32 @@ I2cState I2cPort::poll(std::uint64_t nowUs) noexcept
     __set_PRIMASK(mask);
     return state_;
 }
+bool I2cPort::recover() noexcept
+{
+    if (state_==I2cState::Unverified || handle_.Instance!=I2C1) return false;
+    // I2Cだけを停止する。CAN/TIM/全IRQを長時間止めない。
+    HAL_NVIC_DisableIRQ(I2C1_EV_IRQn);
+    HAL_NVIC_DisableIRQ(I2C1_ER_IRQn);
+    __DSB(); __ISB();
+    awaiting_=false;
+    irqResult_=0;
+    if (HAL_I2C_GetState(&handle_)!=HAL_I2C_STATE_READY ||
+        (handle_.Instance->SR2&I2C_SR2_BUSY))
+        (void)HAL_I2C_Master_Abort_IT(&handle_,bnoAddress);
+    // このポートはIT専用。DMA所有者はいない。旧転送を周辺リセットで終了させる。
+    const bool deinit=HAL_I2C_DeInit(&handle_)==HAL_OK;
+    __HAL_RCC_I2C1_FORCE_RESET();
+    __HAL_RCC_I2C1_RELEASE_RESET();
+    const bool init=deinit && HAL_I2C_Init(&handle_)==HAL_OK;
+    HAL_NVIC_ClearPendingIRQ(I2C1_EV_IRQn);
+    HAL_NVIC_ClearPendingIRQ(I2C1_ER_IRQn);
+    state_=init && HAL_I2C_GetState(&handle_)==HAL_I2C_STATE_READY &&
+        !(handle_.Instance->SR2&I2C_SR2_BUSY)?I2cState::Idle:I2cState::Error;
+    HAL_NVIC_EnableIRQ(I2C1_EV_IRQn);
+    HAL_NVIC_EnableIRQ(I2C1_ER_IRQn);
+    return state_==I2cState::Idle;
+}
+
 std::optional<I2cCompletion> I2cPort::takeCompletion() noexcept
 {
     if (state_ != I2cState::Complete) return std::nullopt;

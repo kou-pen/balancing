@@ -6,9 +6,9 @@ namespace { constexpr std::uint64_t timeoutUs = 500000; }
 
 bool PowerBoardService::acceptDecoded(PowerStatusReport report, std::uint64_t nowUs) noexcept
 {
-    // 受信前・未来・重複・逆行・期限切れで鮮度を更新しない。
+    // FIFO順を維持。同じIRQ内の同時刻報告も後着状態として受理する。
     if (report.receivedAtUs > nowUs || nowUs - report.receivedAtUs >= timeoutUs ||
-        (latest_ && report.receivedAtUs <= latest_->receivedAtUs)) return false;
+        (latest_ && report.receivedAtUs < latest_->receivedAtUs)) return false;
     switch (report.state) {
     case PowerState::Off: case PowerState::Precharge: case PowerState::On: break;
     case PowerState::Fault: faultPending_ = true; break;
