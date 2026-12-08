@@ -758,4 +758,7 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_vcan_guard.py")],
                check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_manual_input_test.py")],
                check=True, cwd=ROOT, timeout=30)
+# Webの停止受付順・ESTOP優先順位をROSなしで検証する。
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_operation_queue.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")
