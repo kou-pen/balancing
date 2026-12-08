@@ -46,11 +46,14 @@ class OperationTest:
             if operation not in STOP and any(r["phase"] in ("queued","calling","submitted")
                                              for r in self._rows.values()):
                 raise ValueError("operation in progress")
-            # 未送信操作を停止要求で置き換える。送信済み要求の取消しはC++側に委ねる。
+            # 停止は未送信の非停止操作だけを取り消す。異なる停止要求は
+            # 互いに代替できない（DISARMは電源遮断やESTOPの代わりではない）。
+            # 送信済み要求の取消しはC++側に委ねる。
             if operation in STOP:
                 for key in list(self._queue):
-                    self._rows[key]["phase"] = "cancelled_local"
-                self._queue.clear()
+                    if self._rows[key]["operation"] not in STOP:
+                        self._rows[key]["phase"] = "cancelled_local"
+                        self._queue.remove(key)
             if len(self._futures) + len(self._queue) >= 8:
                 raise ValueError("too many unresolved service calls")
             while len(self._rows) >= 32:
@@ -65,7 +68,11 @@ class OperationTest:
                                "request_id":None,"completion":None,"wire_result":None,
                                "detail":"local HTTP acceptance only","at":time.monotonic(),
                                "sent_wall_ns":None}
-            self._queue.append(key)
+            # 未送信のESTOPを通常停止より先に引き渡す。
+            if operation == q.EMERGENCY_STOP:
+                self._queue.appendleft(key)
+            else:
+                self._queue.append(key)
             return key
 
     def _apply(self, row, event):

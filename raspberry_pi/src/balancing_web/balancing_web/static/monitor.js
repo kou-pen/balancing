@@ -204,11 +204,12 @@ const opStatus = document.getElementById("op-status");
 const opResults = document.getElementById("op-results");
 const opError = document.getElementById("op-error");
 const stopOps = [2,4,7];
-let opToken = null, opReady = false, opPending = false, opBusy = false, opEpoch = 0;
+let opToken = null, opEnabled = false, opReady = false, opPending = false, opBusy = 0, opEpoch = 0;
 function opUpdateButtons() {
   for (const button of opButtons) {
     const stop = stopOps.includes(Number(button.dataset.op));
-    button.disabled = !opReady || opBusy || (!stop && opPending);
+    // 停止は他のHTTP要求や状態更新待ちで妨げない。サーバ側が受付を判定する。
+    button.disabled = !opEnabled || !opToken || (!stop && (!opReady || opBusy > 0 || opPending));
   }
 }
 async function opPoll() {
@@ -218,6 +219,7 @@ async function opPoll() {
       const data = await bagFetch("/api/operation");
       if (epoch === opEpoch && !opBusy) {
         opPanel.hidden = !data.enabled;
+        opEnabled = data.enabled;
         opToken = data.token;
         opReady = data.enabled && data.ready;
         opPending = data.operations.some(r=>["queued","calling","submitted"].includes(r.phase));
@@ -245,13 +247,13 @@ for (const button of opButtons) button.addEventListener("click", async ()=>{
   if (button.disabled || !opToken) return;
   const operation = Number(button.dataset.op), source = Number(button.dataset.source ?? 0);
   if (!stopOps.includes(operation) && !window.confirm(button.textContent + " の試験要求を送信しますか？")) return;
-  ++opEpoch; opBusy=true; opUpdateButtons(); opError.textContent="";
+  ++opEpoch; ++opBusy; opUpdateButtons(); opError.textContent="";
   try {
     await bagFetch("/api/operation/submit",{method:"POST",
       headers:{"Content-Type":"application/json","X-Recording-Token":opToken},
       body:JSON.stringify({operation,source})});
   } catch (_) { opError.textContent="受付結果未確認または拒否。自動再送しません。"; }
-  finally { opReady=false; opBusy=false; opUpdateButtons(); }
+  finally { opReady=false; --opBusy; opUpdateButtons(); }
 });
 opPoll();
 
