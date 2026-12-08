@@ -500,6 +500,13 @@ target_link_libraries(balancing_f303_application_tests PRIVATE balancing_f303_ap
 target_compile_options(balancing_f303_application_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_f303_application_tests COMMAND balancing_f303_application_tests)
 
+add_executable(balancing_f303_watchdog_tests tests/test_f303_watchdog.cpp
+    ${F303_APP}/Src/balancing/power/F303Watchdog.cpp)
+target_include_directories(balancing_f303_watchdog_tests PRIVATE tests/stubs_f303_can)
+target_link_libraries(balancing_f303_watchdog_tests PRIVATE balancing_f303_application)
+target_compile_options(balancing_f303_watchdog_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_f303_watchdog_tests COMMAND balancing_f303_watchdog_tests)
+
 # F303実applicationとF446実状態機械の独立周期を仮想時計で接続する。
 add_executable(balancing_f303_f446_power_sil tests/test_f303_f446_power_sil.cpp
     ${F446_APP}/Src/balancing/app/PowerBoardService.cpp
