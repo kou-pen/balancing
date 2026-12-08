@@ -215,7 +215,7 @@ BoardIOとapplicationの論理部分を実装。実GPIO・CubeMX生成コード�
 | [PeerState.hpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/include/balancing/pi/PeerState.hpp) / [PeerState.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/src/PeerState.cpp) | 状態鮮度・要求番号・応答の照合 |
 | [OperationGate.hpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/include/balancing/pi/OperationGate.hpp) / [OperationGate.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/src/OperationGate.cpp) | 既存操作条件の検査、CAN送信候補の生成 |
 | [MotionCandidate.hpp](https://github.com/kou-pen/balancing/blob/fd60de6/raspberry_pi/src/balancing_can/include/balancing/pi/MotionCandidate.hpp) / [MotionCandidate.cpp](https://github.com/kou-pen/balancing/blob/fd60de6/raspberry_pi/src/balancing_can/src/MotionCandidate.cpp) | 人工試験用の速度入力の鮮度・範囲・状態検査とCAN候補変換。ROS送信未接続 |
-| [CanReceiveNode.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp) | ROS受信、状態・観測発行、明示試験モードの操作受付・終端照合 |
+| [CanReceiveNode.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_can/src/CanReceiveNode.cpp) | ROS受信、状態・観測発行、明示試験モードの操作受付・終端照合・速度候補発行 |
 | CMakeLists.txt / package.xml | amentビルド、共通Codec・ROS依存 |
 
 [受信設計](pi-ros-receive.md) ・ [操作受付設計](pi-ros-operation.md)。実CAN送信は未接続。

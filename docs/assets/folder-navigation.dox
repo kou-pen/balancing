@@ -865,7 +865,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 |---|---|
 | <a href="CanPeer_8cpp_source.html">CanPeer.cpp</a> | Pi宛てフレームの復号・型/宛先検査 |
 | <a href="PeerState_8cpp_source.html">PeerState.cpp</a> | 状態期限・要求番号照合・欠落時の失効 |
-| <a href="CanReceiveNode_8cpp_source.html">CanReceiveNode.cpp</a> | 通常は受信専用、試験モードで操作受付・応答照合 |
+| <a href="CanReceiveNode_8cpp_source.html">CanReceiveNode.cpp</a> | 通常は受信専用、試験モードで操作受付・応答照合・速度候補発行 |
 | <a href="OperationGate_8cpp_source.html">OperationGate.cpp</a> | 状態条件の事前検査とCAN候補生成 |
 | <a href="MotionCandidate_8cpp_source.html">MotionCandidate.cpp</a> | 速度指令の鮮度・範囲・状態検査と既存Codecによる候補生成 |
 */

@@ -38,6 +38,7 @@ def run(directory):
     from balancing_interfaces.msg import PowerStatus, RobotStatus, AttitudeAngle, OperationResult
     from balancing_interfaces.srv import Operate
     from can_msgs.msg import Frame
+    from geometry_msgs.msg import TwistStamped
     from lifecycle_msgs.srv import ChangeState
     from lifecycle_msgs.msg import Transition
     from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -61,7 +62,8 @@ def run(directory):
         common = ["--ros-args", "-r", f"__ns:={ns}"]
         start("balancing_can", "balancing_can_receive", common + [
             "-p", "enable_operation_test:=true", "-p", "status_max_age_ms:=1200",
-            "-p", "response_max_age_ms:=1000"])
+            "-p", "response_max_age_ms:=1000", "-p", "enable_motion_test:=true",
+            "-p", "motion_test_max_speed_mps:=1.0", "-p", "motion_test_max_yaw_rad_s:=2.0"])
         # 候補を本物のSocketCAN senderにつなぐのはこの隔離テストだけ。
         # loopback=trueにより別RAW socketで送信を観測する。
         for direction in ("receiver", "sender"):
@@ -80,7 +82,10 @@ def run(directory):
         bus.bind((INTERFACE,))
         bus.setblocking(False)
         latest, results, raw_frames, bus_frames = {}, [], [], []
+        motion_frames = []
+        velocity = node.create_publisher(TwistStamped, "cmd_vel", 1)
         subscriptions = [
+            node.create_subscription(Frame, "motion_frame_candidate", motion_frames.append, 10),
             node.create_subscription(PowerStatus, "power/status", lambda m: latest.update(power=m), 10),
             node.create_subscription(RobotStatus, "robot/status", lambda m: latest.update(robot=m), 10),
             node.create_subscription(AttitudeAngle, "robot/attitude", lambda m: latest.update(angle=m),
@@ -127,6 +132,8 @@ def run(directory):
 
         until(lambda: client.service_is_ready() and node.count_publishers("from_can_bus") > 0
               and node.count_subscribers("operation_frame_candidate") > 0
+              and velocity.get_subscription_count() == 1
+              and node.count_publishers("motion_frame_candidate") == 1
               and all(k in latest for k in ("power", "robot")), "ROS discovery", 12)
         # graph発見直後の経路確立待ち。既存の鮮度・応答期限は変えない。
         drain(1.0)
@@ -216,6 +223,57 @@ def run(directory):
         drain()
         assert len(bus_frames) == before
         print("PASS no response / stale status / no automatic CAN retransmission", flush=True)
+
+        # 速度候補はROSで観測するだけ。senderのremapは操作専用のまま。
+        def twist(speed=0.0, yaw=0.0, age_ns=0, frame_id="base_link"):
+            m = TwistStamped()
+            sec, ns = divmod(time.time_ns() - age_ns, 10**9)
+            m.header.stamp.sec = sec
+            m.header.stamp.nanosec = ns
+            m.header.frame_id = frame_id
+            m.twist.linear.x, m.twist.angular.z = float(speed), float(yaw)
+            return m
+
+        def reject(m):
+            count = len(motion_frames)
+            velocity.publish(m)
+            drain()
+            assert len(motion_frames) == count, "unexpected motion candidate"
+
+        def accept(m):
+            count = len(motion_frames)
+            velocity.publish(m)
+            until(lambda: len(motion_frames) > count, "motion candidate")
+            f = motion_frames[-1]
+            assert f.id == 0x0880C401 and f.is_extended and f.dlc == 8
+            assert not f.is_rtr and not f.is_error
+            assert f.header.stamp == m.header.stamp
+            assert bytes(f.data) == struct.pack(">ff", m.twist.linear.x, m.twist.angular.z)
+            drain()
+            assert len(motion_frames) == count + 1
+
+        before = len(bus_frames)
+        reject(twist())
+        report(2, 0, 1, 45)
+        reject(twist(0.5, 0))
+        accept(twist())  # DISARMEDでの新規中立入力。
+        report(2, 2, 1, 46)
+        sample = twist(0.5, -1.0)
+        accept(sample)
+        reject(sample)  # 同じ生成時刻の再送。
+        reject(twist(0.5, 0, age_ns=200_000_000))
+        report(2, 2, 1, 47)
+        reject(twist(0.5, 0, frame_id="map"))
+        reject(twist(1.5, 0))
+        reject(twist(float("nan"), 0))
+        report(2, 0, 0, 48)
+        reject(twist())
+        report(2, 2, 1, 49)
+        accept(twist(-0.5, 1.0))
+        until(lambda: not latest["power"].fresh and not latest["robot"].fresh, "motion status expiry")
+        reject(twist())
+        assert len(bus_frames) == before, "motion test must not transmit on vcan"
+        print("PASS ROS cmd_vel -> motion candidate; stale/invalid rejected; no CAN transmission", flush=True)
     finally:
         if bus is not None:
             bus.close()

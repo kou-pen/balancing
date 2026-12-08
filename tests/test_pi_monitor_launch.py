@@ -92,6 +92,8 @@ def run(directory, *, isolated_vcan=False):
             assert not get("/api/operation")["enabled"]
             assert not node.count_publishers("to_can_bus")
             assert not node.count_publishers("operation_frame_candidate")
+            assert not node.count_publishers("motion_frame_candidate")
+            assert not node.count_subscribers("cmd_vel")
             assert not node.count_publishers("cmd_vel")
             assert not any(name.endswith("/robot/operate") for name, _ in node.get_service_names_and_types())
             can_nodes = {name for name, namespace in node.get_node_names_and_namespaces()
