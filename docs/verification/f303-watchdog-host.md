@@ -7,7 +7,7 @@
 | ファイル | 責務 |
 |---|---|
 | App/Inc,Src/balancing/power/F303Watchdog.hpp/.cpp | RCC CSR保存、一回限りのIWDG起動判断、完了周期と再確認に基づく更新 |
-| App/Src/balancing/power/F303InputBridge.cpp | ADC/TIM2起動後のIWDG判断、周期結果から更新入口を呼ぶ |
+| App/Src/balancing/power/F303InputBridge.cpp | ADC DMA待受後・TIM2開始前のIWDG判断、周期結果から更新入口を呼ぶ |
 | Core/Src/main.c | HAL_Init前のリセット原因保存 |
 | Core/Inc/stm32f3xx_hal_conf.h、Drivers内IWDG 2ファイル | STM32CubeF3公式HAL IWDGをコンパイル可能にする |
 
@@ -15,7 +15,7 @@
 
 正常完了した新規周期だけを更新対象とする。FAULT保持も正常完了なら対象とし、CAN送信成功を要求しない。周期なし、欠落、出力適用失敗、時刻の重複/逆行、最終確認なし/拒否では更新しない。最終確認とHAL更新のみIRQ排他。HAL更新失敗は以後の更新を禁止する。ただし実際のCubeF3 HAL_Refreshはキーを書きHAL_OKを返すため、実カウンタreload成功を読み戻す検証ではない。
 
-リセット原因はHAL_Init前の生値を保存するのみ。複数sticky flagを一つの原因と断定せず、消去も行わない。現行ApplicationはAbnormalOrUnknownの既定値を維持し、通常電池再接続の自動復帰判定は実回路・リセット履歴検証まで保留。既定mainはIWDG起動判断を呼ぶが設定無効、更新許可nullptr、実GPIO/CAN開始未接続。
+当初の実装はHAL_Init前の生値保存のみであった。Gemini F303-7対応では保存後にRMVFでsticky flagsを消費し、起動関数内でApplicationを構築する。実測した正常電池接続時のPOR/PINパターンと完全一致し、異常リセットフラグがない場合だけBatteryConnectionと分類する。未確認の既定はAbnormalOrUnknown。POR/PDRでは電池接続とブラウンアウトを区別できない可能性があるため、実機で識別可能と確認できなければ設定しない。既定CAN/IWDG/能動出力の無効設定は維持。
 
 ## 公式HALの取り込み
 
