@@ -61,11 +61,28 @@ int main() {
         PowerController c(config); // 未判別/IWDGリセットでは自動起動しない。
         expect(c.output(), PowerState::Fault, false, false);
         expect(c.step(sample(0), 0), PowerState::Fault, false, false);
-        auto old = sample(0, 47.0F, PowerCommand::On);
-        CHECK(c.step(old, 1000).commandResult == PowerCommandResult::SafetyRejected);
-        auto out = c.step(sample(2000, 47.0F, PowerCommand::On), 2000);
+        auto last = sample(0, 47.0F, PowerCommand::On);
+        // 同じ鮮度内の正常観測で明示ONを受理する。
+        auto out = c.step(last, 1000);
         expect(out, PowerState::Precharge, true, false);
         CHECK(out.commandResult == PowerCommandResult::Accepted);
+        // 開始前の観測で主FETの成立条件を進めない。
+        expect(c.step(sample(0),2000), PowerState::Precharge,true,false);
+        expect(c.step(sample(2500),2500), PowerState::Precharge,true,false);
+    }
+    {
+        PowerController c(config);
+        expect(c.step(sample(1000),1000),PowerState::Fault,false,false);
+        auto on=sample(1000,47.0F,PowerCommand::On);
+        // 鮮度期限・時刻逆行・保護NG・物理停止は従来通り拒否。
+        auto unsafe=on; unsafe.protectionOk=false;
+        CHECK(c.step(unsafe,2000).commandResult==PowerCommandResult::SafetyRejected);
+        auto stopped=on; stopped.estopOk=false;
+        CHECK(c.step(stopped,3000).commandResult==PowerCommandResult::SafetyRejected);
+        CHECK(c.step(on,4000).commandResult==PowerCommandResult::SafetyRejected);
+        CHECK(c.step(sample(999,47.0F,PowerCommand::On),7000).commandResult==PowerCommandResult::SafetyRejected);
+        expect(c.step(sample(8000),8000),PowerState::Fault,false,false);
+        CHECK(c.step(sample(8000,47.0F,PowerCommand::On),9000).commandResult==PowerCommandResult::Accepted);
     }
     {
         PowerController c(config, ResetCause::BatteryConnection);

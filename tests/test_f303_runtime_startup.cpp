@@ -1,4 +1,5 @@
 #include "balancing/power/F303Startup.hpp"
+#include "balancing/power/F303Clock.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing_f303_bridge.h"
 #include <cstdlib>
@@ -36,7 +37,8 @@ void resetFixture() {
     a.ODR=b.ODR=0; b.MODER=(1u<<10)|(1u<<12);
     b.IDR=GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_7;
     e.PR=0; flash.OBR=FLASH_OBR_IWDG_SW; dbg.APB1FZ=0;
-    primask=tick=0; calls.clear(); failure.clear(); dmaRunning=timerRunning=false; dma=nullptr;
+    primask=tick=0; fakeDwt={}; fakeCoreDebug={}; SystemCoreClock=72000000u;
+    calls.clear(); failure.clear(); dmaRunning=timerRunning=false; dma=nullptr;
 }
 }
 GPIO_TypeDef* GPIOA=&a;
@@ -86,6 +88,36 @@ HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
 }
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
 int main(){
+    resetFixture();
+    {
+        F303Clock clock;
+        DWT->CTRL=DWT_CTRL_NOCYCCNT_Msk;
+        CHECK(!clock.start());
+        DWT->CTRL=0;
+        SystemCoreClock=72000001;
+        CHECK(!clock.start());
+        SystemCoreClock=72000000;
+        DWT->CYCCNT=0xffff0000u;
+        CHECK(clock.start() && (DWT->CTRL&DWT_CTRL_CYCCNTENA_Msk));
+        // HAL tickを停止したままDMA取得・制御を別時刻にする。CYCCNTも周回する。
+        DWT->CYCCNT+=72u*20u;
+        const auto adc1=clock.sample();
+        DWT->CYCCNT+=72u*100u;
+        const auto cycle1=clock.sample();
+        DWT->CYCCNT+=72u*900u;
+        primask=1;
+        const auto adc2=clock.sample();
+        CHECK(primask==1);
+        primask=0;
+        DWT->CYCCNT+=72u*100u;
+        const auto cycle2=clock.sample();
+        CHECK(primask==0 && tick==0);
+        CHECK(adc1==20 && cycle1==120 && adc2==1020 && cycle2==1120);
+        // SysTickが遅れて進んでもDWTの時刻には影響しない。
+        tick=500;
+        DWT->CYCCNT+=72u*1000u;
+        CHECK(clock.sample()==2120);
+    }
     // 人工設定は周辺起動経路だけを確認。実機閾値・期限として採用しない。
     F303RuntimeConfig cfg{};
     cfg.canEnabled=true; cfg.txDeadlineMs=5; cfg.watchdog={true,true,32,124};
@@ -130,7 +162,8 @@ int main(){
     const auto count=calls.size();
     CHECK(!balancing_f303_start(&adc,&timer,&can) && calls.size()==count);
     balancing_f303_poll(); // タイマ通知なし
-    tick=1; dma[0]=40;dma[1]=384;dma[2]=376;
+    DWT->CYCCNT+=72000; // SysTickを進めずADC完了
+    dma[0]=40;dma[1]=384;dma[2]=376;
     HAL_ADC_ConvHalfCpltCallback(&adc); HAL_TIM_PeriodElapsedCallback(&timer);
     balancing_f303_poll();
     CHECK(b.ODR==0 && !called("refresh"));
@@ -143,7 +176,7 @@ int main(){
     b.ODR=enables;
     HAL_ADC_ErrorCallback(&adc);
     CHECK(b.ODR==0);
-    ++tick; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
+    DWT->CYCCNT+=72000; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
     CHECK(b.ODR==0 && !called("refresh"));
     std::cout<<"PASS F303 startup ordering, cleanup, disabled default bridge and one-shot startup\n";
 }
