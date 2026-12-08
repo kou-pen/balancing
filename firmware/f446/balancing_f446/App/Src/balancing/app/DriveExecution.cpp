@@ -197,4 +197,49 @@ StopOutputSummary DriveExecution::stopSummary() const noexcept
     if (lastClock_) summary.rs06=motors_.rs06Status(*lastClock_);
     return summary;
 }
+
+bool DriveRuntimeExecution::bind(RobotSequence& sequence,MotorService& motors,MotorCanLink& link,
+    CanTxScheduler& can1,CanTxScheduler& can2,DriveExecutionConfig config,
+    DriveExecution::Compose compose) noexcept
+{
+    // 通常・試験のいずれも同じ所有者。起動後に別のCANや生成関数を差し替えない。
+    if (execution_) return false;
+    execution_.emplace(sequence,motors,link,can1,can2,config,compose);
+    return true;
+}
+DriveExecutionResult DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
+    RemoteControlService& remote,ApplicationObservation& observation,ControlTickInput input) noexcept
+{
+    if (!execution_) return {cycle.step(input)};
+    if (execution_->hasDrivePath()) {
+        // 運動目標は現在の観測時刻・状態を用いる。安全条件を新たにtrueにしない。
+        const auto now=input.observations.motors.sampledAtUs;
+        observation.operatorTarget=remote.update(sequence.state(),now);
+        input.movingTarget=observation.operatorTarget.value_or(OperatorTarget{});
+        const auto evaluated=execution_->step(cycle,observation,input);
+        // 状態遷移後の非駆動目標を同じ時刻で確定。変化率は二重に進めない。
+        if (sequence.state()!=RobotState::Balancing)
+            observation.operatorTarget=remote.update(sequence.state(),now);
+        return evaluated;
+    }
+    // 停止専用の新規周期/時計境界を維持し、停止要求の送達だけを進める。
+    const auto evaluated=execution_->step(cycle,observation,input);
+    poll();
+    observation.stopOutput=execution_->stopSummary();
+    return evaluated;
+}
+void DriveRuntimeExecution::finishCycle(RobotSequence& sequence,RemoteControlService& remote,
+    ApplicationObservation& observation,std::uint64_t nowUs) noexcept
+{
+    if (!handlesInvalidTiming()) observation.operatorTarget=remote.update(sequence.state(),nowUs);
+}
+void DriveRuntimeExecution::poll() noexcept
+{
+    if (execution_) if (const auto now=observationClockUs()) execution_->poll(*now);
+}
+void DriveRuntimeExecution::onTxTerminal(CanBus bus,TxToken token,CanTxOutcome outcome,
+    std::uint64_t atUs) noexcept
+{
+    if (execution_) execution_->onTxTerminal(bus,token,outcome,atUs);
+}
 }

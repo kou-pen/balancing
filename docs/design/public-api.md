@@ -162,7 +162,7 @@ IWDGのC ABIはF446Watchdog.hppに同居。GPIOアダプタの宣言はStatusInd
 | firmware/f446/balancing_f446/Core/Src/main.c | 初期化・周期の実行要求・主ループ |
 | firmware/f446/balancing_f446/Core/Src/stm32f4xx_it.c | CAN、I2C、USBなどの割り込み入口 |
 | firmware/f446/balancing_f446/balancing_f446.ioc | CubeMXの周辺回路・ピン・クロック |
-| tests/sil/DriveRuntime.cpp、DriveSil.hpp | PCでだけ使う人工設定・フレーム生成境界・共通実行への接続 |
+| tests/sil/DriveRuntime.cpp、DriveSil.hpp | PCでだけ使う人工設定・フレーム生成境界。DriveRuntimeExecutionを通常FWと共用 |
 | tests/test_f446_stop_output.cpp | #88の実製品停止専用実装を模擬CANで検証 |
 | tests/test_f446_bench_runtime.cpp | 独立試運転の起動・停止検証 |
 | tools/run_host_tests.py | 通常/UBSanホスト試験 |
