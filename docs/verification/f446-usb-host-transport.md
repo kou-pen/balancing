@@ -45,4 +45,4 @@ ARM job a89e91a87a934918。通常Release text=68536 B、data=2828 B、bss=11896 
 
 ## Gemini F446-R4対応（Issue #154）
 
-基準master f1c03d6。通常NAKを長さ0レポートとして渡すことで、HID層が中立・長押し履歴を失う問題を修正。NAKは転送完了として照合・集計するが上位へ配送しない。下位転送トークンと上位配送連番を分離し、NAKによる連番の飛びを欠落と誤認しない。不正長の配送・時刻/世代/旧完了検査、正常報告の鮮度判定、切断時の復帰中立確認は維持。旧NAK試験の期待値を修正し、旧実装でFAILを再現（request a4f268ba856f4c96）。Application統合SILでARMおよびDISARM長押しの途中にNAKを注入し、両操作が成立することを確認。CTest 103/103 PASS、対象UBSan USB Host/SIL 2/2 PASS（job 172233c34b7e4b84, request 093b01cdbcb34282）。全UBSanスクリプト、ARMクロスビルド、物理USBは今回未実施。R5の上下位転送期限競合は別対応。
+基準master f1c03d6。通常NAKを長さ0レポートとして渡すことで、HID層が中立・長押し履歴を失う問題を修正。NAKは転送完了として照合・集計するが上位へ配送しない。下位転送トークンと上位配送連番を分離し、NAKによる連番の飛びを欠落と誤認しない。不正長の配送・時刻/世代/旧完了検査、正常報告の鮮度判定、切断時の復帰中立確認は維持。旧NAK試験の期待値を修正し、旧実装でFAILを再現（request a4f268ba856f4c96）。Application統合SILでARMおよびDISARM長押しの途中にNAKを注入し、両操作が成立することを確認。CTest 103/103 PASS、対象UBSan USB Host/SIL 2/2 PASS（job 172233c34b7e4b84, request 093b01cdbcb34282）。全UBSanスクリプト、ARMクロスビルド、物理USBは今回未実施。R5の上下位転送期限競合は後続のGemini一括対応で修正。submitの受付時刻を上位から下位へ渡して期限を統一し、beginDrainのIRQ禁止直後にDSB/ISBを追加（R7）。
