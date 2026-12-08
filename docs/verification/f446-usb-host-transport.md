@@ -16,7 +16,7 @@
 
 - 明示的なverified設定、VID/PID、interface、endpoint、report長、interval、転送期限が必要。ボード側もHCD、VBUSコールバック、列挙・回収期限、TIM7より低いIRQ優先度を必要とする。人工設定の本番採用なし。mainから起動関数は呼ばない。
 - 固定64 Bの受信領域と一件の転送を使用。pollは下位イベント最大一件、受付最大一件。IRQ完了採取時刻を配送時刻に置き換えない。切断を優先し、旧世代・旧連番を拒否する。
-- NAK・不正長は長押しと入力連続性を無効化する。STALL・転送期限超過は切断扱い、下位チャネルとFIFOを回収し抜去まで再起動しない。正常な再接続は新世代。
+- NAKは新規レポートなしとして上位に配送せず、鮮度も更新しない（Gemini R4対応）。不正長は長押しと入力連続性を無効化する。STALL・転送期限超過は切断扱い、下位チャネルとFIFOを回収し抜去まで再起動しない。正常な再接続は新世代。
 - ST Coreの200 ms接続安定待ち、100 ms reset assert、10 ms reset recovery、100 ms reset後待ち、2 ms address安定待ちを状態化。制御転送・回収は主ループで進める。標準Boot HIDクラスは使用しない。文字列取得・remote wakeupは不要なため省略し、異常descriptorを境界検査する。
 - ST HALの既存IRQ内部にはチャネル停止・FIFOフラッシュの有限待機ループが残る。実基板のIRQ WCETと500 Hz制御との干渉は未計測であり、完全非ブロッキングや実時間保証を主張しない。
 - 既存ARM・DISARM・減速・ニュートラル復帰の判定はDualSenseService、RemoteControlService、RobotSequenceのまま。生成Core/Drivers、CAN ID、制御パラメータ、安全閾値は変更なし。
@@ -42,3 +42,7 @@ ARM job a89e91a87a934918。通常Release text=68536 B、data=2828 B、bss=11896 
 ## 実機側の残件
 
 基板のVBUS供給方式・過電流・配線、実際のDualSense VID/PIDとdescriptor/report設定、列挙・HID報告の取得、切断回収の実機挙動、IRQと500 Hz周期の最大実行時間。ST Core/HCDの実行はホスト試験ではなくARMコンパイル・リンクのみ検証した。実機通電・書込み・Host有効化は行っていない。
+
+## Gemini F446-R4対応（Issue #154）
+
+基準master f1c03d6。通常NAKを長さ0レポートとして渡すことで、HID層が中立・長押し履歴を失う問題を修正。NAKは転送完了として照合・集計するが上位へ配送しない。下位転送トークンと上位配送連番を分離し、NAKによる連番の飛びを欠落と誤認しない。不正長の配送・時刻/世代/旧完了検査、正常報告の鮮度判定、切断時の復帰中立確認は維持。旧NAK試験の期待値を修正し、旧実装でFAILを再現（request a4f268ba856f4c96）。Application統合SILでARMおよびDISARM長押しの途中にNAKを注入し、両操作が成立することを確認。CTest 103/103 PASS、対象UBSan USB Host/SIL 2/2 PASS（job 172233c34b7e4b84, request 093b01cdbcb34282）。全UBSanスクリプト、ARMクロスビルド、物理USBは今回未実施。R5の上下位転送期限競合は別対応。

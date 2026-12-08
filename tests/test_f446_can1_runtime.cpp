@@ -326,19 +326,21 @@ int main(int argc, char** argv)
         mock.event={UsbHostEventKind::Done,1,402010,{},first,4,{1,128,128,0}};
         port.poll(402020);
         auto report=port.takeReport();
-        assert(report && report->receivedAtUs==402010 && report->length==4 && report->data[0]==1);
+        assert(report && report->receivedAtUs==402010 && report->length==4 && report->data[0]==1 &&
+               report->token.serial==1 && report->sequence==1);
         assert(!port.takeReport());
         port.poll(402500); assert(mock.submits==1);
         port.poll(403001); assert(mock.submits==2);
         mock.event={UsbHostEventKind::Nak,1,403010,{},mock.token};
         port.poll(403020); report=port.takeReport();
-        assert(report && report->length==0 && report->token.serial==2 && port.summary().naks==1);
+        assert(!report && port.summary().naks==1 && port.summary().connected);
         port.poll(404001); assert(mock.submits==3);
         mock.event={UsbHostEventKind::Done,1,404010,{},first,4,{1,128,128,1}};
         port.poll(404020); assert(!port.takeReport() && port.summary().inFlight);
         mock.event={UsbHostEventKind::Done,1,404030,{},mock.token,65};
         port.poll(404040); report=port.takeReport();
-        assert(report && report->length==0 && port.summary().invalidReports==1);
+        assert(report && report->length==0 && port.summary().invalidReports==1 &&
+               report->token.serial==3 && report->sequence==2);
         port.poll(405001); assert(mock.submits==4);
         mock.event={UsbHostEventKind::Stall,1,405010,{},mock.token};
         port.poll(405020); conn=port.takeConnectionEvent();
@@ -944,6 +946,17 @@ int main(int argc, char** argv)
                 balancing_app_poll(); // 完了配送
                 assert(applicationObservation()->usbHost.connected && !host.pending);
             };
+            // 有効な報告の間に通常NAKを挿入。実転送連番は進むがHID連続性は壊さない。
+            const auto nak=[&](std::uint64_t at) {
+                if (!usbHostMode) return;
+                DWT->CYCCNT=static_cast<std::uint32_t>(at*168u);
+                balancing_app_poll();
+                assert(host.pending);
+                host.event={UsbHostEventKind::Nak,attachment,at+10,{},host.token};
+                DWT->CYCCNT=static_cast<std::uint32_t>((at+10)*168u);
+                balancing_app_poll();
+                assert(applicationObservation()->usbHost.connected && !host.pending);
+            };
             auto report=[&](std::uint64_t at,unsigned buttons,unsigned speed=128) {
                 std::array<std::uint8_t,4> d{1,static_cast<std::uint8_t>(speed),128,static_cast<std::uint8_t>(buttons)};
                 deliver(at-20,d);
@@ -953,6 +966,7 @@ int main(int argc, char** argv)
             // PiのARMはUSB選択中には通らない。
             pre(6000,false); report(6000,1); request(RemoteRequestKind::Arm,1);
             res=tick(6000); assert(res.control.sequence.state==RobotState::Disarmed); drain();
+            nak(6980);
             pre(8000,false); report(8000,1); res=tick(8000); assert(res.control.sequence.state==RobotState::Disarmed); drain();
             pre(10000,false); report(10000,1); res=tick(10000);
             assert(res.control.sequence.state==RobotState::Arming); drain();
@@ -984,6 +998,7 @@ int main(int argc, char** argv)
             };
             pre(20000,true); second(20000,0); res=tick(20000); drain();
             pre(22000,true); second(22000,2); res=tick(22000); drain();
+            nak(22980);
             pre(24000,true); second(24000,2); res=tick(24000);
             assert(res.control.sequence.state==RobotState::Disarmed && res.outputInhibited);
             auto c=drain(); assert(c.stop==4 && c.zero==1 && c.current==0);

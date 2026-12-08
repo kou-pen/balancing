@@ -404,7 +404,7 @@ public:
                     else (void)control_->usb.disconnect(event->generation,event->atUs);
                 }
                 if (const auto report=control_->usbHost.takeReport())
-                    (void)control_->usb.receive(report->token.generation,report->token.serial,
+                    (void)control_->usb.receive(report->token.generation,report->sequence,
                         report->data.data(),report->length,report->receivedAtUs,*now);
                 observation_.usbHost=control_->usbHost.summary();
             }

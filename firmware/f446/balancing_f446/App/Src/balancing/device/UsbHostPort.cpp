@@ -43,7 +43,7 @@ void UsbHostPort::handle(const UsbHostEvent& e,std::uint64_t nowUs) noexcept
             generation_==std::numeric_limits<std::uint64_t>::max()) {
             ++summary_.faults; return;
         }
-        ++generation_; serial_=0; lastSubmit_.reset(); lastBoundary_=e.atUs;
+        ++generation_; serial_=0; reportSequence_=0; lastSubmit_.reset(); lastBoundary_=e.atUs;
         summary_.connected=true;
         connection_=UsbHostConnection{generation_,e.atUs,true};
         return;
@@ -63,7 +63,7 @@ void UsbHostPort::handle(const UsbHostEvent& e,std::uint64_t nowUs) noexcept
         ++summary_.rejectedEvents; return;
     }
     summary_.inFlight=false;
-    // NAKも新規の操作報告ではない。長押しと中立復帰履歴を維持しない。
+    // 全転送の完了時刻・世代・識別子は従来どおり照合する。
     if (e.atUs<submittedAt_ || e.atUs<lastBoundary_ ||
         (serial_>1u && e.atUs==lastBoundary_) ||
         nowUs-submittedAt_>=config_.transferTimeoutUs ||
@@ -71,14 +71,20 @@ void UsbHostPort::handle(const UsbHostEvent& e,std::uint64_t nowUs) noexcept
         ++summary_.faults; loseConnection(nowUs); return;
     }
     lastBoundary_=e.atUs;
+    // Interrupt INのNAKは「新規データなし」であり通信異常ではない。
+    // HIDへ通知せず鮮度も更新しない。正常報告の期限超過はHID層が判定する。
+    if (e.kind==UsbHostEventKind::Nak) {
+        ++summary_.naks;
+        return;
+    }
     UsbHostReport report{};
-    report.token=e.token; report.receivedAtUs=e.atUs;
+    // 転送番号と配送番号を分離する。NAKによる転送番号の飛びを
+    // 上位で欠落と誤認しない一方、不正長は従来どおり一回配送する。
+    report.token=e.token; report.sequence=++reportSequence_; report.receivedAtUs=e.atUs;
     if (e.kind==UsbHostEventKind::Done && e.length==config_.reportLength) {
         report.length=e.length; report.data=e.data; ++summary_.reports;
     } else {
-        // 不正長/NAKは長さ0で一度だけ配送し、既存HID層に連続性を無効化させる。
-        if (e.kind==UsbHostEventKind::Nak) ++summary_.naks;
-        else ++summary_.invalidReports;
+        ++summary_.invalidReports;
     }
     report_=report;
 }
