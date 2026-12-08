@@ -144,7 +144,7 @@ extern "C" void balancing_f303_poll(void) {
     input.estopOk = gpio.estopOk;
     input.hardwareFault = gpio.hardwareFault;
     input.shutdownPending = !gpio.estopOk || gpio.hardwareFault;
-    // BRAKE_ACTIVEは観測のみ。主電源導通とは無関係で、mainConfirmedはfalseのまま。
+    // BRAKE_ACTIVEは観測のみ。主電源導通の代替にはしない。
     // OFF専用適用を接続。CAN開始と送信許可、IWDG有効化は未接続。
     const auto result = balancing::power::runF303CanCycle(application, canPort, input, applyOffOnly, nullptr, nullptr);
     // 実GPIOの適用・最終確認は未接続。許可関数もnullptrなので更新しない。

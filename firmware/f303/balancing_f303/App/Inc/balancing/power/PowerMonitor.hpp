@@ -25,7 +25,7 @@ struct PowerMonitorConfig {
     AdcCalibration current{};
     float minBatteryV{0.0F};
     float maxBatteryV{0.0F};
-    float minOnBusV{0.0F}; ///< ON時のみ適用
+    float minOnBusV{0.0F}; ///< ON電圧下限。BUS CHECKでも参照
     float maxBusV{0.0F}; ///< 全状態で適用
     float maxAbsCurrentA{0.0F}; ///< 電流絶対値の許容上限
     std::uint64_t overcurrentHoldUs{0}; ///< 継続過電流の判定時間
@@ -49,6 +49,7 @@ struct PowerAdcSample {
 struct PowerObservation {
     bool valid{false};
     bool protectionOk{false};
+    bool busVoltageReady{false}; ///< ON時の許容バス電圧範囲内
     float batteryVoltageV{0.0F};
     float driveBusVoltageV{0.0F};
     float currentA{0.0F};
@@ -69,7 +70,7 @@ public:
      * @param sample DMA完了時に固定した生値。重複は同一内容のみ許可。
      * @param state Controllerが所有する現在状態。Monitorは状態遷移しない。
      * @param nowUs 単調時計 [us]。未来、逆行、期限切れは無効。
-     * @return 物理量と有効性、保護判定。ハード異常と主電源成立は別入力。
+     * @return 物理量と有効性、保護判定。バス電圧範囲判定。ハード異常は別入力。
      * @spec{BOARD-F303-001}
      */
     PowerObservation evaluate(const PowerAdcSample& sample, PowerState state,

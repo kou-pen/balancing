@@ -29,7 +29,7 @@ CycleResult Application::runCycle(const CycleInput& input, ApplyBoardOutput appl
     in.hardwareFault = input.hardwareFault || !powerPinsVerified_ || unknownStop;
     in.command = knownStop ? input.shutdownCommand : PowerCommand::None;
     if (!timingOk || !apply) in.command = PowerCommand::EmergencyStop;
-    in.mainConfirmed = input.mainConfirmed;
+    in.busVoltageReady = observation.busVoltageReady;
     in.observationValid = observation.valid;
     in.protectionOk = observation.protectionOk;
     in.batteryVoltageV = observation.batteryVoltageV;

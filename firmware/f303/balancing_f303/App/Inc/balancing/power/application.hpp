@@ -26,7 +26,6 @@ struct CycleInput {
     PowerCanRx rx{};
     bool estopOk{false}; ///< 物理停止イベントを含む観測。短い停止もfalseで渡す
     bool hardwareFault{true};
-    bool mainConfirmed{false}; ///< 実際の導通確認手段は未確定
     bool shutdownPending{true}; ///< IRQで遮断した未処理イベント
     PowerCommand shutdownCommand{PowerCommand::None}; ///< CAN OFF/ESTOPのみ。ONは禁止
 };
