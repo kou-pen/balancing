@@ -259,8 +259,9 @@ void testFaultRecordAndExplicitRecovery()
     const auto previous = sequence.lastResolvedFault();
     CHECK(previous && previous->primaryCause == FaultFlags::EmergencyStop);
     input.operations = {false, false, true, true};
-    expect(sequence.update(input, kDeadlineUs + 7), RobotState::Fault, DesiredMotorState::StopAll);
-    input.interlocks.imuReady = true;
+    // IMU不成立でも明示解除で非駆動へ戻る。次のARMは禁止のまま。
+    expect(sequence.update(input, kDeadlineUs + 7), RobotState::Disarmed, DesiredMotorState::StopAll);
+    input.operations={true,false,false,false};
     expect(sequence.update(input, kDeadlineUs + 8), RobotState::Disarmed, DesiredMotorState::StopAll);
     const auto latest = sequence.lastResolvedFault();
     CHECK(latest && latest->primaryCause == FaultFlags::InterlockLost);

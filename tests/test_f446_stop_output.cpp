@@ -4,6 +4,7 @@
 #include "balancing/app/DriveRuntime.hpp"
 #include "balancing/device/ImuObservation.hpp"
 #include "balancing/device/F446Watchdog.hpp"
+#include "balancing/communication/can/PowerBoardCodec.hpp"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -254,10 +255,10 @@ int main(int argc,char** argv){
         assert(summary().zeroSent==1 && summary().zeroDropped==2 && summary().zeroAccepted==2);
         const auto n=summary().zeroQueued;
         tick(4);assert(summary().zeroQueued==n);
-        tick(6);assert(summary().zeroQueued==n);
-        tick(7,false);assert(summary().zeroQueued==n);
-        tick(8);assert(summary().zeroQueued==n); // invalid previous cycle, no backfill
-        tick(9);assert(summary().zeroQueued==n+1);
+        tick(6);assert(summary().zeroQueued==n+1); // 欠落後も新規ゼロを送る
+        tick(7,false);assert(summary().zeroQueued==n+1);
+        tick(8);assert(summary().zeroQueued==n+2); // 過去の周期を後追いしない
+        tick(9);assert(summary().zeroQueued==n+3);
         assert(watchdog<9);
         return 0;
     }
@@ -293,6 +294,28 @@ int main(int argc,char** argv){
         advance(100);finish(2);
         tick(7);
         assert(!applicationObservation()->motors->can2BusOff);
+        // 停止専用の実コードでも駆動設定・IMU・車輪連続性なしで明示解除可能。
+        // 新しい電源ON、全軸Reset、FAULT後の新規ゼロ送信終端を揃える。
+        using namespace balancing::protocol;
+        advance(100);finish(1);finish(2);
+        advance(100);
+        for(unsigned id=11;id<=14;++id) resetReport(id);
+        const auto power=encodePowerStatus({WirePowerState::On,0,0,0});
+        assert(power);
+        rx2(power->id,power->dlc,power->data[0]);
+        tick(8,true,1700);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        advance(100);finish(1);finish(2);
+        advance(100);
+        rx2(0x0880c404u,2,0x0300u);
+        tick(9,true,1700);
+        const auto cleared=applicationObservation();
+        assert(cleared->cycle->sequence.state==RobotState::Disarmed);
+        assert(!cleared->fault && !cleared->cycle->estimate && !cleared->cycle->motorCommandPreview);
+        advance(100);finish(2);
+        rx2(0x0880c402u,2,0x0400u);
+        tick(10,true,1800);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Disarmed);
     }
     assert(!pending(1));
     assert(applicationObservation()->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);

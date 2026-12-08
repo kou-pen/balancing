@@ -347,13 +347,16 @@ void testClearFaultNeedsCurrentRecoveryConditions()
     assert(cycle.step(tick).sequence.state==RobotState::Fault);
     tick.observedFaults=FaultFlags::None;
     tick.operations.clearFault=true;
-    tick.operations.clearFaultAuthorized=true; // 上位の候補許可だけでは解除しない
+    tick.operations.clearFaultAuthorized=false;
     tick.observations=samples.observation(4000);
     tick.observations.imu.fresh=false;
     assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.operations.clearFaultAuthorized=true;
+    tick.observedFaults=FaultFlags::BusOff;
     tick.observations=samples.observation(6000);
     tick.interlocks.mechanism=MechanismSafety::Unverified;
     assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observedFaults=FaultFlags::None;
     tick.observations=samples.observation(8000);
     tick.interlocks.mechanism=MechanismSafety::Safe;
     tick.interlocks.powerReady=false;
@@ -369,10 +372,18 @@ void testClearFaultNeedsCurrentRecoveryConditions()
     tick.observations=samples.observation(14000);
     tick.operations.disarm=false;
     tick.operations.arm=true; // 同周期ARMは再開に流用しない
+    tick.observations.imu.fresh=false;
+    tick.interlocks.calibrationVerified=false;
+    tick.interlocks.modelVerified=false;
+    tick.interlocks.driveLimitsVerified=false;
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
     const auto recovered=cycle.step(tick);
     assert(recovered.sequence.state==RobotState::Disarmed);
     assert(recovered.sequence.desiredMotorState==DesiredMotorState::StopAll);
     assert(!recovered.motorCommandPreview && sequence.lastResolvedFault());
+    tick.operations.clearFault=false;
+    tick.observations=samples.observation(16000);
+    assert(cycle.step(tick).sequence.state==RobotState::Disarmed);
 }
 
 void testJointRangeVetoDoesNotAuthorizeDrive()
@@ -415,16 +426,17 @@ void testJointRangeVetoDoesNotAuthorizeDrive()
            result.sequence.desiredMotorState==DesiredMotorState::StopAll);
     assert(!result.motorCommandPreview);
     assert(sequence.currentFault()->primaryCause==FaultFlags::MechanismUnsafe);
-    // 範囲外のまま解除を要求しても拒否。戻っても自動解除しない。
-    tick.operations.clearFault=true; tick.operations.clearFaultAuthorized=true;
-    tick.observations=samples.observation(12000);
-    tick.observations.motors.rs06[3].latest->report.angleRad=-0.9f;
-    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    // 範囲外でも停止状態へ明示解除できるが、ARMは引き続き禁止。
     tick.operations.clearFault=false;
-    tick.observations=samples.observation(14000);
+    tick.observations=samples.observation(12000);
     assert(cycle.step(tick).sequence.state==RobotState::Fault);
-    tick.operations.clearFault=true;
+    tick.operations.clearFault=true; tick.operations.clearFaultAuthorized=true;
+    tick.observations=samples.observation(14000);
+    tick.observations.motors.rs06[3].latest->report.angleRad=-0.9f;
+    assert(cycle.step(tick).sequence.state==RobotState::Disarmed);
+    tick.operations.clearFault=false; tick.operations.arm=true;
     tick.observations=samples.observation(16000);
+    tick.observations.motors.rs06[3].latest->report.angleRad=-0.9f;
     assert(cycle.step(tick).sequence.state==RobotState::Disarmed);
     // 明示した範囲設定の一部が未検証でも、上位のSafeだけでは駆動へ進まない。
     (*config.jointRanges)[3].verified=false;
