@@ -9,7 +9,7 @@
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
 | F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（#140）・V3 GPIO入力/OFF専用接続（#141）・BUS READY（#142）・GPIO能動出力適用（#143）・最終起動経路（#144） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
 | Pi | #135まで統合、peer ROS・vcan・監視Launch・MCAP記録・隔離速度送信。Web全7操作のvcan送信（#145統合済み） | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
-| 全体ホスト | 3機器C++論理・F446模擬HALの統合SIL（#146）、FAULT解除（#147）、Web/ROS同時結合（#148）、通常/SIL実行所有者共通化レビュー版、CTest 102/102 | 通常駆動接続、実機の3機器結合 |
+| 全体ホスト | 3機器C++論理・F446模擬HALの統合SIL（#146）、FAULT解除（#147）、Web/ROS同時結合（#148）、通常/SIL実行所有者共通化（#149）、CTest 102/102 | 通常駆動接続、実機の3機器結合 |
 
 #127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。
 
@@ -17,7 +17,7 @@
 
 速度入力の試験用ROS接続は[Pi速度候補のROS結合検証](pi-ros-motion-host.md)を参照。実CAN送信未接続。
 
-Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-full-operation-host.md)、全7操作の送受信は[Web明示操作CAN検証](pi-web-operation-can-host.md)、3機器実コードは[3機器統合SIL](three-peer-sil-host.md)、解除許可の接続は[F446 FAULT解除](f446-fault-clear-host.md)、Web/ROS/実vcanとの同時結合は[3機器Web SIL](pi-three-peer-vcan-host.md)、共通実行所有者は[F446周期実行共通化](f446-drive-runtime-common-host.md)を参照。実機用送信は未接続。
+Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-full-operation-host.md)、全7操作の送受信は[Web明示操作CAN検証](pi-web-operation-can-host.md)、3機器実コードは[3機器統合SIL](three-peer-sil-host.md)、解除許可の接続は[F446 FAULT解除](f446-fault-clear-host.md)、Web/ROS/実vcanとの同時結合は[3機器Web SIL](pi-three-peer-vcan-host.md)、共通実行所有者は[F446周期実行共通化](f446-drive-runtime-common-host.md)を参照。[Pi一括起動・送信Lifecycle検証](pi-runtime-launch-host.md)はレビュー版。実機用送信は未接続。
 
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 

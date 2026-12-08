@@ -18,6 +18,10 @@ flowchart LR
 - 受信ノードのenable_operation_test=false、Webの操作試験フラグなしを固定する。SocketCAN sender、twist_mux、手動指令publisherは起動しない。can_interfaceを明示するとreceiverをconfigure→activateし、Classic CANとuse_bus_time=trueを使用する。指定なしではreceiverも起動しない。入力がなければ未取得と表示する。受信開始失敗時はLaunch全体を終了し、自動再試行しない。
 - HTTPは既定でLANから接続可能。記録はユーザーの明示開始のみ。ノードの終了を検知した場合はLaunch全体の停止を要求する。Ctrl-Cによる通常終了では記録の確定処理を待つため、WebのSIGTERMまでの猶予を12秒とする。
 
+## 隔離送受信モード
+
+`isolated_operation_test:=true` の場合のみ、非特権・loとvcanbaltestのみの名前空間・loopback HTTPを検査して、受信と操作/速度senderを一括起動する。3端点のACTIVE成立後に試験Webを開始する。通常起動は従来の受信監視のみ。操作・速度の実機用設定、物理CAN送信、LAN操作認証は未実装。試験の実行方法は[隔離vcan](pi-vcan-test.md)、証拠は[一括起動検証](../verification/pi-runtime-launch-host.md)。
+
 ## 起動方法（開発用）
 
 環境を読み込んだ端末で実行する。routerの起動は不要。以下は監視用部分起動であり、実機全体の起動手順ではない。
