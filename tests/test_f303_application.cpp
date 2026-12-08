@@ -10,7 +10,7 @@ using namespace balancing::protocol;
 
 // 人工の校正・電圧・時刻。実機設定を有効化するものではない。
 constexpr ApplicationConfig config{
-    {true,1.0F,2000,10000,3000,3000},
+    {true,1.0F,2000,10000,3000,3000,1000,5000},
     {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
      40,52,40,54,10,2000,3000},
     ResetCause::BatteryConnection,true};
@@ -56,8 +56,9 @@ void start(Application& a,MockBoard& b) {
     for(std::uint64_t t=1000;t<3000;t+=1000)
         check(a.runCycle(input(t),apply,&b),b,balancing::power::PowerState::Precharge,true,false);
     check(a.runCycle(input(3000),apply,&b),b,balancing::power::PowerState::Precharge,true,true);
-    auto i=input(4000); i.mainConfirmed=true;
-    check(a.runCycle(i,apply,&b),b,balancing::power::PowerState::On,false,true);
+    for(std::uint64_t t=4000;t<7000;t+=1000)
+        check(a.runCycle(input(t),apply,&b),b,balancing::power::PowerState::Precharge,false,true);
+    check(a.runCycle(input(7000),apply,&b),b,balancing::power::PowerState::On,false,true);
 }
 int main() {
     {
@@ -82,37 +83,41 @@ int main() {
         CHECK(!peer.snapshot(0).ready);
         for(std::uint64_t t=1000;t<=3000;t+=1000) r=a.runCycle(input(t),apply,&b);
         check(r,b,balancing::power::PowerState::Precharge,true,true);
-        auto i=input(4000); i.mainConfirmed=true;
-        r=a.runCycle(i,apply,&b); check(r,b,balancing::power::PowerState::On,false,true); status(r,WirePowerState::On);
-        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,4000,4000));
-        CHECK(peer.snapshot(4000).ready);
-        for(std::uint64_t t=5000;t<=7000;t+=1000) r=a.runCycle(input(t,376,81),apply,&b);
-        check(r,b,balancing::power::PowerState::Fault,false,false); status(r,WirePowerState::Fault);
+        for(std::uint64_t t=4000;t<7000;t+=1000) {
+            r=a.runCycle(input(t),apply,&b);
+            check(r,b,balancing::power::PowerState::Precharge,false,true);
+            CHECK(!r.tx.status && !peer.snapshot(t).ready);
+        }
+        r=a.runCycle(input(7000),apply,&b); check(r,b,balancing::power::PowerState::On,false,true); status(r,WirePowerState::On);
         CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,7000,7000));
-        CHECK(!peer.snapshot(7000).ready);
-        i=input(8000,0); request(i,NodeId::F446,PowerRequestKind::On,2);
+        CHECK(peer.snapshot(7000).ready);
+        for(std::uint64_t t=8000;t<=10000;t+=1000) r=a.runCycle(input(t,376,81),apply,&b);
+        check(r,b,balancing::power::PowerState::Fault,false,false); status(r,WirePowerState::Fault);
+        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,10000,10000));
+        CHECK(!peer.snapshot(10000).ready);
+        auto i=input(11000,0); request(i,NodeId::F446,PowerRequestKind::On,2);
         check(a.runCycle(i,apply,&b),b,balancing::power::PowerState::Precharge,true,false);
     }
     {
         // 物理停止では従来の自動復帰、CAN OFF/ESTOPは保持する。
         Application a(config); MockBoard b; start(a,b);
-        auto i=input(5000);i.estopOk=false;i.shutdownPending=true;
+        auto i=input(8000);i.estopOk=false;i.shutdownPending=true;
         auto r=a.runCycle(i,apply,&b);check(r,b,balancing::power::PowerState::Off,false,false);
         CHECK(r.tx.emergency);
-        check(a.runCycle(input(6000,0),apply,&b),b,balancing::power::PowerState::Precharge,true,false);
-        i=input(7000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::Off;
+        check(a.runCycle(input(9000,0),apply,&b),b,balancing::power::PowerState::Precharge,true,false);
+        i=input(10000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::Off;
         request(i,NodeId::Pi,PowerRequestKind::On,3);
         r=a.runCycle(i,apply,&b);check(r,b,balancing::power::PowerState::Off,false,false);
         CHECK(decodePowerResult(r.tx.replies[0])->result==ResultCode::SafetyRejected);
-        check(a.runCycle(input(8000),apply,&b),b,balancing::power::PowerState::Off,false,false);
-        i=input(9000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::EmergencyStop;
+        check(a.runCycle(input(11000),apply,&b),b,balancing::power::PowerState::Off,false,false);
+        i=input(12000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::EmergencyStop;
         check(a.runCycle(i,apply,&b),b,balancing::power::PowerState::Fault,false,false);
     }
     for(int fault=0;fault<5;++fault) {
         Application a(config); MockBoard b; start(a,b);
-        auto i=input(5000);
+        auto i=input(8000);
         if(fault==0) i.pendingTicks=2;
-        if(fault==1) i.nowUs=4000;
+        if(fault==1) i.nowUs=7000;
         if(fault==2) b.reject=true;
         if(fault==3) i.shutdownPending=true;
         if(fault==4) i.hardwareFault=true;
@@ -121,18 +126,18 @@ int main() {
         CHECK(r.power.state==balancing::power::PowerState::Fault && !b.pre && !b.main);
         if(fault<3) noTx(r); else {CHECK(r.completed && r.watchdogEligible);status(r,WirePowerState::Fault);}
         b.reject=false;
-        r=a.runCycle(input(6000),apply,&b);
+        r=a.runCycle(input(9000),apply,&b);
         check(r,b,balancing::power::PowerState::Fault,false,false);
         if(fault<3) status(r,WirePowerState::Fault);
     }
     {
-        // 主電源成立の候補が出た直後に適用拒否。ON報告も応答も外に出ない。
+        // BUS READYの候補が出た直後に適用拒否。ON報告も応答も外に出ない。
         Application a(config);MockBoard b;
-        for(std::uint64_t t=0;t<=3000;t+=1000) a.runCycle(input(t,t?376:0),apply,&b);
-        auto i=input(4000);i.mainConfirmed=true;request(i,NodeId::Pi,PowerRequestKind::On,5);
+        for(std::uint64_t t=0;t<=6000;t+=1000) a.runCycle(input(t,t?376:0),apply,&b);
+        auto i=input(7000);request(i,NodeId::Pi,PowerRequestKind::On,5);
         b.reject=true;
         auto r=a.runCycle(i,apply,&b);noTx(r);CHECK(r.power.state==balancing::power::PowerState::Fault&&!b.pre&&!b.main);
-        b.reject=false;r=a.runCycle(input(5000),apply,&b);status(r,WirePowerState::Fault);
+        b.reject=false;r=a.runCycle(input(8000),apply,&b);status(r,WirePowerState::Fault);
     }
     {
         Application a(config);MockBoard b;

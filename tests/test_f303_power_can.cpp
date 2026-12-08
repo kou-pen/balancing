@@ -10,12 +10,12 @@ using State = balancing::power::PowerState;
 #define CHECK(x) do { if (!(x)) { std::cerr << "failed line " << __LINE__ << ": " << #x << '\n'; std::exit(1); } } while(false)
 
 // 人工fixture。実機電圧や時間の設定ではない。
-constexpr PowerConfig cfg{true,1.0F,2000,10000,3000,3000};
-PowerInputs input(std::uint64_t t, float bus=47.0F, bool confirmed=false) {
+constexpr PowerConfig cfg{true,1.0F,2000,10000,3000,3000,1000,5000};
+PowerInputs input(std::uint64_t t, float bus=47.0F) {
     PowerInputs in{};
     in.estopOk=true; in.observationValid=true; in.protectionOk=true;
     in.batteryVoltageV=48.0F; in.driveBusVoltageV=bus;
-    in.observedAtUs=t; in.mainConfirmed=confirmed;
+    in.observedAtUs=t; in.busVoltageReady=bus>=40.0F;
     return in;
 }
 CanFrame request(NodeId src, PowerRequestKind kind, std::uint16_t id) {
@@ -56,24 +56,30 @@ int main() {
             CHECK(!o.status && o.power.state==State::Precharge);
         }
         CHECK(o.power.mainRequested && o.power.prechargeRequested);
-        o=can.step(controller,input(5000,47,true),{},5000);
+        for(std::uint64_t t=5000;t<8000;t+=1000) {
+            o=can.step(controller,input(t),{},t);
+            CHECK(!o.status && o.power.state==State::Precharge &&
+                  !o.power.prechargeRequested && o.power.mainRequested);
+            CHECK(!f446.snapshot(t).ready);
+        }
+        o=can.step(controller,input(8000),{},8000);
         report(o,WirePowerState::On,2);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,5000,5000));
-        CHECK(f446.snapshot(5000).ready);
-        o=can.step(controller,input(6000),batch({request(NodeId::Pi,PowerRequestKind::On,7)}),6000);
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,8000,8000));
+        CHECK(f446.snapshot(8000).ready);
+        o=can.step(controller,input(9000),batch({request(NodeId::Pi,PowerRequestKind::On,7)}),9000);
         reply(o,0,NodeId::Pi,PowerRequestKind::On,7,ResultCode::AlreadyInState,WirePowerState::On);
-        for(std::uint64_t t=7000;t<105000;t+=1000) {
+        for(std::uint64_t t=10000;t<108000;t+=1000) {
             o=can.step(controller,input(t),{},t); CHECK(!o.status);
         }
-        o=can.step(controller,input(105000),{},105000);
+        o=can.step(controller,input(108000),{},108000);
         report(o,WirePowerState::On,3);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,105000,105000));
-        CHECK(f446.snapshot(604999).ready && !f446.snapshot(605000).ready);
-        o=can.step(controller,input(106000),batch({*encodeEmergencyStop(NodeId::F446)}),106000);
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,108000,108000));
+        CHECK(f446.snapshot(607999).ready && !f446.snapshot(608000).ready);
+        o=can.step(controller,input(109000),batch({*encodeEmergencyStop(NodeId::F446)}),109000);
         CHECK(!o.emergency && !o.power.mainRequested && !o.power.prechargeRequested);
         report(o,WirePowerState::Fault,4);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,106000,106000));
-        CHECK(f446.snapshot(106000).faultObserved && !f446.snapshot(106000).ready);
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,109000,109000));
+        CHECK(f446.snapshot(109000).faultObserved && !f446.snapshot(109000).ready);
     }
     for(bool reverse:{false,true}) {
         PowerController c(cfg,ResetCause::BatteryConnection); PowerCan can;

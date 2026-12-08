@@ -11,7 +11,7 @@ using namespace balancing::power;
     std::exit(1); } } while (false)
 
 // 人工の時間・電圧値。実機の閾値、負荷、MOSFET定格ではない。
-constexpr PowerConfig config{true, 1.0F, 2000, 10000, 3000, 3000};
+constexpr PowerConfig config{true, 1.0F, 2000,10000,3000,3000,1000,5000};
 PowerInputs sample(std::uint64_t time, float bus = 47.0F,
                    PowerCommand command = PowerCommand::None) {
     PowerInputs in{};
@@ -19,6 +19,7 @@ PowerInputs sample(std::uint64_t time, float bus = 47.0F,
     in.estopOk = true;
     in.observationValid = true;
     in.protectionOk = true;
+    in.busVoltageReady = bus >= 40.0F;
     in.batteryVoltageV = 48.0F;
     in.driveBusVoltageV = bus;
     in.observedAtUs = time;
@@ -41,15 +42,16 @@ void overlap(PowerController& c) {
 }
 void on(PowerController& c) {
     overlap(c);
-    auto in = sample(4000);
-    in.mainConfirmed = true;
-    expect(c.step(in, 4000), PowerState::On, false, true);
+    expect(c.step(sample(4000), 4000), PowerState::Precharge, false, true);
+    expect(c.step(sample(5000), 5000), PowerState::Precharge, false, true);
+    expect(c.step(sample(6000), 6000), PowerState::Precharge, false, true);
+    expect(c.step(sample(7000), 7000), PowerState::On, false, true);
 }
 
 int main() {
     // 設定未検証・時間設定矛盾・非有限閾値は明示ONでも投入不可。
     for (auto bad : {PowerConfig{}, PowerConfig{true, 1.0F, 2000, 2000, 3000, 3000},
-                     PowerConfig{true, std::numeric_limits<float>::quiet_NaN(), 2000, 10000, 3000, 3000}}) {
+                     PowerConfig{true, std::numeric_limits<float>::quiet_NaN(), 2000,10000,3000,3000,1000,5000}}) {
         PowerController c(bad, ResetCause::BatteryConnection);
         auto out = c.step(sample(0, 0.0F, PowerCommand::On), 0);
         expect(out, PowerState::Off, false, false);
@@ -75,12 +77,14 @@ int main() {
         expect(c.step(sample(4000), 4000), PowerState::Precharge, true, false);
         expect(c.step(sample(5000), 5000), PowerState::Precharge, true, false);
         expect(c.step(sample(6000), 6000), PowerState::Precharge, true, true);
-        // 同じ観測の主電源確認値を書き換えてもONには進まない。
-        auto duplicate = sample(6000); duplicate.mainConfirmed = true;
-        expect(c.step(duplicate, 7000), PowerState::Precharge, true, true);
-        auto fresh = sample(8000); fresh.mainConfirmed = true;
-        expect(c.step(fresh, 8000), PowerState::On, false, true);
-        CHECK(c.step(sample(9000, 47.0F, PowerCommand::On), 9000).commandResult ==
+        // 同じ観測では切替待機を完了せず、解除前の観測をBUS READYに使わない。
+        expect(c.step(sample(6000), 7000), PowerState::Precharge, true, true);
+        expect(c.step(sample(8000), 8000), PowerState::Precharge, false, true);
+        expect(c.step(sample(8000), 9000), PowerState::Precharge, false, true);
+        expect(c.step(sample(10000), 10000), PowerState::Precharge, false, true);
+        expect(c.step(sample(11000), 11000), PowerState::Precharge, false, true);
+        expect(c.step(sample(12000), 12000), PowerState::On, false, true);
+        CHECK(c.step(sample(13000, 47.0F, PowerCommand::On), 13000).commandResult ==
               PowerCommandResult::AlreadyInState);
     }
     {
@@ -106,40 +110,41 @@ int main() {
     {
         PowerController c(config, ResetCause::BatteryConnection);
         overlap(c);
-        expect(c.step(sample(4000), 4000), PowerState::Precharge, true, true);
-        expect(c.step(sample(5000), 5000), PowerState::Precharge, true, true);
-        auto in = sample(6000); in.mainConfirmed = true;
-        expect(c.step(in, 6000), PowerState::Fault, false, false);
+        // 新規観測がないまま重複区間の期限に達すれば両出力OFF。
+        expect(c.step(sample(3000), 4000), PowerState::Precharge, true, true);
+        expect(c.step(sample(3000), 5000), PowerState::Precharge, true, true);
+        expect(c.step(sample(6000), 6000), PowerState::Fault, false, false);
     }
     {
         PowerController c(config, ResetCause::BatteryConnection);
         overlap(c);
-        auto in = sample(4000, 46.0F); in.mainConfirmed = true;
+        auto in = sample(4000, 46.0F);
         expect(c.step(in, 4000), PowerState::Fault, false, false);
     }
     {
         PowerController c(config, ResetCause::BatteryConnection);
         on(c);
-        auto stop = sample(5000); stop.estopOk = false;
-        expect(c.step(stop, 5000), PowerState::Off, false, false);
-        expect(c.step(sample(6000), 6000), PowerState::Precharge, true, false);
-        auto off = c.step(sample(7000, 47.0F, PowerCommand::Off), 7000);
+        auto stop = sample(8000); stop.estopOk = false;
+        expect(c.step(stop, 8000), PowerState::Off, false, false);
+        expect(c.step(sample(9000), 9000), PowerState::Precharge, true, false);
+        auto off = c.step(sample(10000, 47.0F, PowerCommand::Off), 10000);
         expect(off, PowerState::Off, false, false);
         CHECK(off.commandResult == PowerCommandResult::Accepted);
-        stop.observedAtUs = 8000;
-        expect(c.step(stop, 8000), PowerState::Off, false, false);
-        expect(c.step(sample(9000), 9000), PowerState::Off, false, false);
-        expect(c.step(sample(10000, 47.0F, PowerCommand::On), 10000),
+        stop.observedAtUs = 11000;
+        expect(c.step(stop, 11000), PowerState::Off, false, false);
+        expect(c.step(sample(12000), 12000), PowerState::Off, false, false);
+        expect(c.step(sample(13000, 47.0F, PowerCommand::On), 13000),
                PowerState::Precharge, true, false);
     }
     // 各能動段階でCAN ESTOP、ハード異常、ソフト異常、観測失効、通常OFFを検証。
-    for (int stage = 0; stage < 3; ++stage) {
+    for (int stage = 0; stage < 4; ++stage) {
         for (int fault = 0; fault < 7; ++fault) {
             PowerController c(config, ResetCause::BatteryConnection);
             std::uint64_t t = 1000;
             if (stage == 0) charging(c);
             else if (stage == 1) { overlap(c); t = 4000; }
-            else { on(c); t = 5000; }
+            else if (stage == 2) { overlap(c); c.step(sample(4000), 4000); t = 5000; }
+            else { on(c); t = 8000; }
             auto in = sample(t);
             if (fault == 0) in.command = PowerCommand::EmergencyStop;
             if (fault == 1) { in.hardwareFault = true; in.command = PowerCommand::On; }
@@ -167,12 +172,38 @@ int main() {
         PowerController c(config, ResetCause::BatteryConnection);
         on(c);
         // サンプルの時刻が新しくても、観測が途中で途絶したことを隠せない。
-        expect(c.step(sample(7000), 7000), PowerState::Fault, false, false);
+        expect(c.step(sample(10000), 10000), PowerState::Fault, false, false);
     }
     {
         PowerController c(config, ResetCause::BatteryConnection);
         on(c);
         expect(c.step(sample(3000), 3000), PowerState::Fault, false, false);
+    }
+    {
+        // 解除後の低電圧や許容差逸脱をONにしない。
+        for (float bus : {39.0F, 46.0F}) {
+            PowerController c(config, ResetCause::BatteryConnection);
+            overlap(c);
+            expect(c.step(sample(4000), 4000), PowerState::Precharge, false, true);
+            expect(c.step(sample(5000, bus), 5000), PowerState::Fault, false, false);
+        }
+    }
+    {
+        // 電圧差が成立していてもON電圧範囲が不成立ならFAULT。
+        PowerController c(config, ResetCause::BatteryConnection);
+        overlap(c);
+        expect(c.step(sample(4000),4000),PowerState::Precharge,false,true);
+        auto in=sample(5000); in.busVoltageReady=false;
+        expect(c.step(in,5000),PowerState::Fault,false,false);
+    }
+    {
+        // 新規観測を遅延させ、期限と安定成立の同時到達で期限を優先。
+        PowerController c(config, ResetCause::BatteryConnection);
+        overlap(c);
+        expect(c.step(sample(4000),4000),PowerState::Precharge,false,true);
+        expect(c.step(sample(6000),6000),PowerState::Precharge,false,true);
+        expect(c.step(sample(7000),7000),PowerState::Precharge,false,true);
+        expect(c.step(sample(8000),9000),PowerState::Fault,false,false);
     }
     std::cout << "F303 PowerController logical boundary tests PASS\n";
 }

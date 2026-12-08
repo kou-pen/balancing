@@ -11,6 +11,7 @@ constexpr BoardInterlock safe{true,true,false,false};
 constexpr PowerOutput off{PowerState::Off,false,false};
 constexpr PowerOutput charging{PowerState::Precharge,true,false};
 constexpr PowerOutput overlap{PowerState::Precharge,true,true};
+constexpr PowerOutput busCheck{PowerState::Precharge,false,true};
 constexpr PowerOutput on{PowerState::On,false,true};
 constexpr PowerOutput fault{PowerState::Fault,false,false};
 void expect(BoardOutput o,bool pre,bool main,bool led,bool accepted) {
@@ -34,7 +35,8 @@ int main() {
         expect(b.evaluate(overlap,safe,251000),true,true,false,true);
         expect(b.evaluate(overlap,safe,500999),true,true,false,true);
         expect(b.evaluate(overlap,safe,501000),true,true,true,true);
-        expect(b.evaluate(on,safe,502000),false,true,true,true);
+        expect(b.evaluate(busCheck,safe,502000),false,true,true,true);
+        expect(b.evaluate(on,safe,503000),false,true,true,true);
         expect(b.evaluate(on,safe,2000000),false,true,true,true);
         expect(b.evaluate(fault,safe,2001000),false,false,true,true);
         expect(b.evaluate(fault,safe,2100999),false,false,true,true);
@@ -44,7 +46,7 @@ int main() {
         expect(b.evaluate(charging,safe,2203000),true,false,true,true);
     }
     // 各能動段階、各遮断条件の単独故障でも両出力を同時に拒否する。
-    for (auto req : {charging,overlap,on}) {
+    for (auto req : {charging,overlap,busCheck,on}) {
         for(int i=0;i<4;++i) {
             BoardIO b; auto gate=safe;
             if(i==0) gate.powerPinsVerified=false;
@@ -63,7 +65,7 @@ int main() {
         for(bool pre:{false,true}) for(bool main:{false,true}) {
             BoardIO b;
             const bool valid=(state==PowerState::Off || state==PowerState::Fault)?!pre&&!main:
-                state==PowerState::Precharge?pre:state==PowerState::On?!pre&&main:false;
+                state==PowerState::Precharge?(pre||main):state==PowerState::On?!pre&&main:false;
             const auto out=b.evaluate({state,pre,main},safe,0);
             CHECK(out.accepted==valid);
             CHECK(out.prechargeOn==(valid&&pre) && out.mainOn==(valid&&main));

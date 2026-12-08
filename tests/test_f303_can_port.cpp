@@ -121,7 +121,7 @@ namespace {
 using State=balancing::power::PowerState;
 // 人工校正・電圧・時間であり、実機設定には使用しない。
 constexpr ApplicationConfig cycleConfig{
-    {true,1.0F,2000,10000,3000,3000},
+    {true,1.0F,2000,10000,3000,3000,1000,5000},
     {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
      40,52,40,54,10,2000,3000},
     ResetCause::AbnormalOrUnknown,true};
@@ -191,40 +191,44 @@ void testCycle() {
             r=run(input(t)); CHECK(r.cycle.completed && r.submitted==0);
         }
         CHECK(board.pre && board.main);
-        i=input(4000); i.mainConfirmed=true;
-        r=run(i);
+        for(std::uint64_t t=4000;t<7000;t+=1000) {
+            r=run(input(t));
+            CHECK(r.cycle.completed && r.cycle.power.state==State::Precharge &&
+                  !board.pre && board.main && r.submitted==0);
+        }
+        r=run(input(7000));
         CHECK(r.cycle.power.state==State::On && !board.pre && board.main && r.submitted==1);
         CHECK(decodePowerStatus(sent.back())->state==WirePowerState::On);
         // 旧ONメールボックスが残った状態でOFFを受信。取消要求後も
         // 取消完了を観測するまで新しい候補を投入しない。
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,124}));
-        r=run(input(5000));
+        r=run(input(8000));
         CHECK(r.cycle.power.state==State::Off && !board.pre && !board.main);
         CHECK(r.submitted==0 && abortCount==1);
         finishAll(0); // 模擬取消終端。
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,125}));
-        r=run(input(6000,0));
+        r=run(input(9000,0));
         CHECK(r.cycle.power.state==State::Precharge && r.submitted==2);
         finishAll();
         // 適用中に新規停止が到着したら古い候補を外へ出さず、次周期で消費。
         inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,126}));
         board.lateStop=true;
         const auto sentBefore=sent.size();
-        r=run(input(7000));
+        r=run(input(10000));
         CHECK(r.suppressed && r.submitted==0 && sent.size()==sentBefore);
-        r=run(input(8000));
+        r=run(input(11000));
         CHECK(r.cycle.power.state==State::Fault && !board.pre && !board.main);
         CHECK(r.submitted==1 && decodePowerStatus(sent.back())->state==WirePowerState::Fault);
         finishAll();
         // 明示許可なし、周期欠落、GPIO適用失敗では送信不可。
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,127}));
         board.allow=false;
-        r=run(input(9000,0)); CHECK(r.suppressed && r.submitted==0);
+        r=run(input(12000,0)); CHECK(r.suppressed && r.submitted==0);
         board.allow=true;
-        i=input(10000); i.pendingTicks=2;
+        i=input(13000); i.pendingTicks=2;
         r=run(i); CHECK(!r.cycle.completed && r.suppressed && r.submitted==0);
         board.reject=true;
-        r=run(input(11000)); CHECK(!r.cycle.completed && r.suppressed && r.submitted==0);
+        r=run(input(14000)); CHECK(!r.cycle.completed && r.suppressed && r.submitted==0);
         CHECK(!board.pre && !board.main && primask==0);
     }
     clearFixture();
