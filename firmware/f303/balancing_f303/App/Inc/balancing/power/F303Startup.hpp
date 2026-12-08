@@ -12,6 +12,7 @@ struct F303RuntimeConfig {
     bool canEnabled{};
     std::uint32_t txDeadlineMs{}; ///< CAN受付から終端観測までの期限 [ms]
     F303WatchdogConfig watchdog{};
+    std::optional<std::uint32_t> batteryResetFlags{}; ///< 実機で確認した電池接続時のPOR/PIN組合せ
 };
 
 /** @brief 起動済みHALハンドルからADC DMA、CAN、IWDG、TIM2を順序付きで開始。

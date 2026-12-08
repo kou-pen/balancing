@@ -10,6 +10,12 @@ namespace balancing::power {
  */
 using CanCommitAllowed = bool (*)(void* context) noexcept;
 
+/** @brief FIFOから明示停止を取得した時点で両出力OFFを要求する。
+ * @warning IRQ排他中の短い非ブロッキング処理とする。
+ * @spec{BOARD-F303-001}
+ */
+using CanForceOff = void (*)(void* context) noexcept;
+
 /** @brief 1周期の制御結果とHAL受付件数。物理CAN送信完了とは別。
  * @spec{PROTO-PWR-001}
  */
@@ -26,7 +32,8 @@ struct F303CanCycleResult {
  * @param input IRQと排他して採取した周期入力。rxはポートから採取したバッチで置換。
  * @param apply GPIO適用先。失敗時は両出力OFF、IRQラッチとの競合対策は適用先の責務。
  * @param commit 出力適用後の安全再確認。nullptrでは送信しない。
- * @param context 両コールバックの共通コンテキスト。
+ * @param forceOff FIFO採取で明示停止を発見した時の即時OFF接続先。
+ * @param context コールバックの共通コンテキスト。
  * @return 論理周期結果とメールボックス受付件数。古い候補は保存しない。
  * @warning 実機の即時物理遮断・TX期限値確定・終端の実測は未実施。実機起動を許可しない。
  * @spec{BOARD-F303-001}
@@ -34,5 +41,5 @@ struct F303CanCycleResult {
  */
 F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
                                   CycleInput input, ApplyBoardOutput apply,
-                                  CanCommitAllowed commit, void* context) noexcept;
+                                  CanCommitAllowed commit, CanForceOff forceOff, void* context) noexcept;
 } // namespace balancing::power

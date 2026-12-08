@@ -21,6 +21,20 @@ void F303Watchdog::captureResetFlags() noexcept {
     // 複数のsticky flagが成立し得る。PORだけを理由に自動投入しない。
     resetFlags_ = RCC->CSR;
     captured_ = true;
+    // RMVFで履歴を消費し、次回のリセットへ今回の原因を持ち越さない。
+    __HAL_RCC_CLEAR_RESET_FLAGS();
+}
+
+ResetCause F303Watchdog::resetCause(std::optional<std::uint32_t> batteryFlags) const noexcept {
+    constexpr std::uint32_t normal = RCC_CSR_PORRSTF | RCC_CSR_PINRSTF;
+    constexpr std::uint32_t abnormal = RCC_CSR_V18PWRRSTF | RCC_CSR_OBLRSTF |
+        RCC_CSR_SFTRSTF | RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF | RCC_CSR_LPWRRSTF;
+    // POR/PDRだけでバッテリー接続と電源降下を区別できるとは限らない。
+    // 許可済みの実機パターンがない限り、電源投入意図を作らない。
+    if (captured_ && batteryFlags && (*batteryFlags & RCC_CSR_PORRSTF) &&
+        !(*batteryFlags & ~normal) && (resetFlags_ & (normal | abnormal)) == *batteryFlags)
+        return ResetCause::BatteryConnection;
+    return ResetCause::AbnormalOrUnknown;
 }
 
 F303WatchdogState F303Watchdog::start(const F303WatchdogConfig& config) noexcept {
@@ -36,7 +50,7 @@ F303WatchdogState F303Watchdog::start(const F303WatchdogConfig& config) noexcept
         (DBGMCU->APB1FZ & DBGMCU_APB1_FZ_DBG_IWDG_STOP) != 0u ||
         __get_PRIMASK() != 0u) return state_;
 
-    // 保存した原因は消さない。リセット履歴の解釈と消去は実機確認時に決める。
+    // 保存済みの原因は維持する。ハードウェアのsticky flagsは捕捉時に消費済み。
     handle_.Instance = IWDG;
     handle_.Init.Prescaler = value;
     handle_.Init.Reload = config.reload;

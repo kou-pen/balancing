@@ -1,6 +1,7 @@
 #pragma once
 #include "stm32f3xx_hal.h"
 #include "balancing/power/application.hpp"
+#include <optional>
 
 namespace balancing::power {
 /** @brief 起動時固定のIWDG設定。既定では開始しない。
@@ -30,7 +31,7 @@ using WatchdogCommitAllowed = bool (*)(void*) noexcept;
  */
 class F303Watchdog {
 public:
-    /** @brief HAL初期化前のRCC CSRを一度保存する。原因の確定とは別。
+    /** @brief HAL初期化前のRCC CSRを一度保存し、sticky reset flagsを消費する。
      * @spec{BOARD-F303-001}
      */
     void captureResetFlags() noexcept;
@@ -57,6 +58,13 @@ public:
      * @spec{BOARD-F303-001}
      */
     std::uint32_t resetFlags() const noexcept { return resetFlags_; }
+
+    /** @brief 保存した原因を、実機で確認した電池接続時のフラグと照合する。
+     * @param batteryFlags 実測したPOR/PINの組合せ。未確認なら空。
+     * @return 未捕捉、異常フラグ併発、設定未確認ではAbnormalOrUnknown。
+     * @spec{BOARD-F303-001}
+     */
+    ResetCause resetCause(std::optional<std::uint32_t> batteryFlags) const noexcept;
 
     /** @brief 現在の起動/故障状態。
      * @spec{BOARD-F303-001}
