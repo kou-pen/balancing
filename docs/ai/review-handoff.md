@@ -31,7 +31,7 @@
 | 対象 | 設定・校正対象と正本 | 設定以外の有効化残件 |
 |---|---|---|
 | F446 | DriveControlConfig / StateEstimatorConfig / BalanceControlConfig / MotorCommandConfig。CAD六節リンク、組立分岐、原点、方向、減速比、4関節のJointRange（校正済み軸角座標での上下限・実機余裕）、車輪半径、質量・慣性、K_300、PD/PI、力・電流・トルク上限、ARM/TX期限。詳細は[制御TODO](../todo/control.md) | 通常DriveRuntime::configurationは空、生成関数を渡さず停止専用。関節範囲の拒否側評価は#151で統合済み。機構干渉・停止余裕などを含む独立機構安全判定、検証済み実機用フレーム生成境界、通常ARM/非ゼロ送信、USB/IMU/監視の実機設定結合は未完。fixtureOnlyを単に反転しない |
-| F303 | F303InputBridge.cppのF303RuntimeConfig、PowerConfig（電圧差、安定・プリチャージ・重複・バス確認時間）、PowerMonitorConfig（ADC 3ch scale/offset/有効範囲、電圧・電流保護）、F303WatchdogConfig、CAN終端期限。詳細は[F303 TODO](../todo/f303.md) | resetCauseはAbnormalOrUnknown既定、リセット原因分類未確定。GPIO極性・ADC/DMA実時間・独立遮断・プリチャージ負荷・CAN/IWDG実開始の検証が必要。BUS READYは主FET導通証明ではない |
+| F303 | F303InputBridge.cppのF303RuntimeConfig、PowerConfig（電圧差、安定・プリチャージ・重複・バス確認時間）、PowerMonitorConfig（ADC 3ch scale/offset/有効範囲、電圧・電流保護）、F303WatchdogConfig、CAN終端期限。詳細は[F303 TODO](../todo/f303.md) | resetCauseはAbnormalOrUnknown既定、リセット原因分類未確定。main.cはHAL_Init前にF303Watchdog::captureResetFlagsでRCC->CSRを保存するが、sticky flagを理由に自動投入へ分類しない。F303InputBridgeのApplicationは固定設定で構築され、保存値をBatteryConnectionへ変換していない。通常バッテリー接続と瞬断・異常リセットを区別できる根拠、フラグ消去時点、複数フラグ時の拒否条件を確認してから接続する（F303-10）。GPIO極性・ADC/DMA実時間・独立遮断・プリチャージ負荷・CAN/IWDG実開始の検証が必要。BUS READYは主FET導通証明ではない |
 | Pi | can_interface、実CANアダプタとbitrate、状態/応答/速度期限、速度・Yaw倍率、操作権限、入力セッション、実Piの構成 | 通常監視は受信専用。隔離試験でしかsender・Web操作を起動しない。実機送信有効化とLAN操作の認証・アクセス制御、滞留/QoS・切断時停止の方針を承認してから接続 |
 | 全体 | [実機立ち上げチェックリスト](../todo/verification.md) のG0以降。回路・配線・機構・支持治具・独立非常停止・測定ログ | 実機許可は別承認。P0の実機受入チェック欄は未完了 |
 
@@ -47,7 +47,7 @@
 - [F303起動](../verification/f303-runtime-startup-host.md)：ARM Debug/Releaseと人工HAL。
 - [Web/ROS/3機器SIL](../verification/pi-three-peer-vcan-host.md) と [Pi一括起動](../verification/pi-runtime-launch-host.md)：colcon 4/4、最終隔離vcan 19試験群、実コードの模擬応答。
 - [FAULT解除](../verification/f446-fault-clear-host.md)：停止未確認時拒否、明示解除と別ARM。
-- [関節範囲評価](../verification/f446-joint-range-host.md)：現在角の範囲確認と拒否側合成。範囲内でもSafeを生成しない。#151のPR記録ではCTest 102/102、通常/UBSan、ARM 3構成、colcon 4/4、隔離vcan 19試験群が合格。統合後の再実行は未確認。物理的な機構干渉、停止余裕、校正値はレビュー/実機確認が必要。
+- [関節範囲評価](../verification/f446-joint-range-host.md)：現在角の範囲確認と拒否側合成。範囲内でもSafeを生成しない。#151のPR記録ではCTest 102/102、通常/UBSan、ARM 3構成、colcon 4/4、隔離vcan 19試験群が合格。統合後master `2cd4dc14cabc690539d89de14c8967c16cedaff4` をBalancing VMで再確認し、CMake構成・ビルド、CTest 102/102、仕様整合（13/7/173/663）、通常/UBSan全ホスト試験、Doxygen生成は終了0（2026-12-08、通常/UBSan job `b92a69bb92804e70`、CTest request `f46c51f97742489f`）。ARM・colcon・隔離vcanは#151のPR時点の証拠であり、今回の再実行ではない。物理的な機構干渉、停止余裕、校正値はレビュー/実機確認が必要。
 
 ホスト試験は `cmake -S . -B build/host-cmake`、`cmake --build build/host-cmake -j 6`、`cmake --build build/host-cmake --target test`、`python3 tools/run_host_tests.py`。文書は `python3 tools/validate_specs.py`、`doxygen Doxyfile`。Piは登録済みの `balancing-pi-build` と `balancing-vcan-test`（詳細：[隔離手順](../development/pi-vcan-test.md)）。物理インターフェースでは実行しない。試験結果は対象SHA・環境と共に記録し、過去の合格を現行コードに無条件で転用しない。
 
