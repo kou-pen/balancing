@@ -7,7 +7,7 @@
 | 対象 | 確認済み | 未確認 |
 |---|---|---|
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
-| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（レビュー版） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
+| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（レビュー版） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
 | Pi | #130まで統合、peer ROS結合7/7、peer vcan・監視Launch・MCAP記録、MCP自動試験7群PASS | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
 | 全体ホスト | #127のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
 
@@ -39,6 +39,7 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 - [CubeF3開発環境とARMリンク検証](f303-cube-environment.md)（試験ELFのみ・書き込み禁止）
 - [F303生成プロジェクトと入力HAL接続](f303-cube-project-host.md)（CubeIDE Debug/Release、実機書込み禁止）
 - [F303電源CAN HALポート](f303-can-port-host.md)（模擬HAL、実CAN未接続）
+- [F303 CAN周期統合](f303-can-cycle-host.md)（模擬HAL・適用/送信再確認、実CAN開始なし）
 - [applicationの全論理モジュール統合](f303-application-host.md)（模擬基板）
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
 
