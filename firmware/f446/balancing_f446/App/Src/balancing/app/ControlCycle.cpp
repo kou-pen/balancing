@@ -71,6 +71,16 @@ ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
     decision.interlocks.motorsReady &= hasEstimate;
     decision.interlocks.driveLimitsVerified &= converter_.hasVerifiedConfiguration();
 
+    // 明示設定された関節範囲は上流の機構安全入力を拒否側にだけ補強する。
+    // 不完全な設定や欠測で旧Safeを引き継がない。範囲内からSafeは作らない。
+    // 未設定は既存機構判定を維持（通常FWはUnverified、従来SILは人工入力）。
+    const auto jointRange=estimator_.checkJointRanges(input.observations.motors);
+    if (jointRange==JointRangeResult::Outside)
+        decision.interlocks.mechanism=MechanismSafety::Unsafe;
+    else if (jointRange==JointRangeResult::Unverified &&
+             decision.interlocks.mechanism==MechanismSafety::Safe)
+        decision.interlocks.mechanism=MechanismSafety::Unverified;
+
     const auto before = sequence_.state();
     if (before == RobotState::Fault && decision.operations.clearFault) {
         // 解除候補を現在の推定で再検査。旧観測や未検証設定で解除しない。

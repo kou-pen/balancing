@@ -83,9 +83,25 @@ enum class StateEstimateError : std::uint8_t {
     WheelFeedbackUnavailable,
 };
 
+/** @brief 機構入力軸の可動範囲 [rad]。左A/B・右A/Bの順に設定する。
+ * @note 多回転を含む校正済み関節角と同じ座標。余裕を含む実機範囲は別途承認する。
+ * @spec{BEHAV-001}
+ */
+struct JointRange {
+    float lowerRad{};
+    float upperRad{};
+    bool verified{false};
+};
+
+/** @brief 関節範囲の評価結果。Withinは衝突なし・非ゼロ駆動許可を意味しない。
+ * @spec{BEHAV-001}
+ */
+enum class JointRangeResult : std::uint8_t { NotConfigured, Unverified, Within, Outside };
+
 struct StateEstimatorConfig {
     std::array<LegKinematicsConfig, 2> legs{};
     std::array<WheelOdometryConfig, 2> wheels{};
+    std::optional<std::array<JointRange, 4>> jointRanges{}; ///< 未設定時は範囲判定なし。実機許可とは別
 };
 
 /** @brief 500 Hz周期に固定したIMU姿勢、RS06脚4軸、C620車輪2軸を結合する。
@@ -110,6 +126,18 @@ public:
      */
     std::variant<ControlSnapshot, StateEstimateError>
     update(const StateEstimatorInput& input, std::chrono::microseconds elapsed) noexcept;
+
+    /** @brief 同一周期のRS06観測を校正済み機構入力角へ変換し4関節の範囲を評価する。
+     * @param motors 周期時刻・4軸の受信時刻・鮮度を含む固定観測。
+     * @return 確認できた範囲外があればOutside、全4軸の範囲内が確認できればWithin、
+     *         設定なしはNotConfigured、設定ありで確認不能ならUnverified。
+     *         区間は設定した上下端を含む数学的な範囲。片脚の変換は2軸一組で行う。
+     * @warning 現在角のみの評価。衝突・停止余裕・機構形状・姿勢の安全性は証明しない。
+     *          MechanismSafety::Safeへの変換やARM許可は行わない。
+     * @spec{BEHAV-001}
+     * @spec{CTRL-EST-001}
+     */
+    JointRangeResult checkJointRanges(const MotorFeedbackSnapshot& motors) const noexcept;
 
     /** @brief MotorServiceの明示原点再設定と同期して次世代を待つ。
      *  @pre DISARMED、旧RXキュー排除、MotorService::resetWheelReference()成功済み。
