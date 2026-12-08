@@ -1,6 +1,6 @@
 # Pi SocketCAN / vcan 結合試験
 
-対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。既存ROS受信・操作受付とros2_socketcan 1.4.0の仮想バス境界を検証する。 #129で統合した追加試験はrouterなしの標準peer設定と、受信専用監視Launchの結合を対象とする。
+対象：BOARD-PI-001、PROTO-PWR-001、PROTO-REMOTE-001、Issue #110。既存ROS受信・操作受付とros2_socketcan 1.4.0の仮想バス境界を検証する。CMake、C++コンパイラを用いてホスト専用3機器SILも現行ソースからビルドする。 #129で統合した追加試験はrouterなしの標準peer設定と、受信専用監視Launchの結合を対象とする。
 
 ## 実行手順
 
@@ -60,6 +60,10 @@ flowchart LR
 
 同じ隔離vcan内で monitor.launch.py の isolated_operation_test:=true を使用する。通常のネットワーク、root、物理CAN、ループバック以外のHTTPは起動前に拒否する。受信・Web・mux・guardを一括起動し、試験ハーネスだけが速度候補と明示操作候補を別々の実vcan senderに接続する。全7種類の明示操作でCAN ID/DLC/データを照合し、人工応答・停止優先・期限・再送なしを確認する。製品Launchにはsenderを含めない。[従来の検証](../verification/pi-full-operation-host.md)・[明示操作の全経路検証](../verification/pi-web-operation-can-host.md)。
 
+## Web/ROS・F303/F446実コードの同時結合（レビュー版）
+
+従来の人工応答試験の後、同じ非特権隔離名前空間内で `build/pi-three-peer-sil` にCMake Debugホスト試験バイナリを構築し、`--drive-sil-vcan-bridge` を子プロセスとして起動する。Piの実vcan操作・速度フレームを試験ハーネスが仮想2 ms周期へ配送し、F303実Applicationの応答・状態とF446の実模擬メールボックスから得た拡張CANフレームをvcanへ返す。基板側プロセスはCANソケットを開かず、実機定数を使わない。HTTP状態・操作応答と独立の模擬出力を比較する。セッション失効時は新規セッションを取得し、古い入力を再送しない。製品Launch・FW・CAN設定は変更しない。[検証記録](../verification/pi-three-peer-vcan-host.md)。
+
 ## 合格条件
 
 | 項目 | 確認内容 |
@@ -72,6 +76,7 @@ flowchart LR
 | 監視Launch | 自動activate、vcan→HTTP、MCAP読戻し、全管理ノード停止 |
 | Web鮮度（追加試験） | 状態報告途絶でstale・値消去、新規vcan状態フレームでfreshに復帰 |
 | Web全経路 | HTTP全7操作→実vcan→応答照合、停止による取消し・期限超過、HTTP速度→実mux/guard→CAN候補→実vcan、解放・失効・再送なし、全管理ノード停止 |
+| 3機器Web SIL | 実F303/F446コードによる電源投入、ARM、模擬駆動、DISARM、電源断、明示FAULT解除、別ARM、ESTOP、Launch終了 |
 
 試験用状態期限1200 ms・応答期限1000 msを使用。実機の確定値ではない。実送信滞留の最悪時間、物理CANの送信完了通知、バスオフ、番号枯渇/再起動、物理機構安全はこの試験の対象外。実CAN送信の有効化は別承認。
 

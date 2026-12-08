@@ -15,7 +15,7 @@ from test_pi_vcan_integration import INTERFACE, preflight
 from test_pi_ros_receive import peer_config, stop
 
 
-def run(directory):
+def run(directory, board_executable=None):
     preflight()
     import rclpy
     from ament_index_python.packages import get_package_prefix
@@ -31,7 +31,7 @@ def run(directory):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
-    node = bus = launch = None
+    node = bus = launch = boards = None
     senders = []
     logs = []
 
@@ -70,9 +70,14 @@ def run(directory):
             while True:
                 try:
                     ident, size, data = struct.unpack("=IB3x8s", bus.recv(16))
-                    frames.append((ident, data[:size]))
+                    frame = (ident, data[:size])
+                    frames.append(frame)
+                    if boards is not None:
+                        boards.step(frame)
                 except BlockingIOError:
                     break
+            if boards is not None:
+                boards.step()
 
         def until(fn, label, seconds=8):
             end = time.monotonic() + seconds
@@ -146,6 +151,25 @@ def run(directory):
               node.count_subscribers("motion_frame_candidate") == 2 and
               node.count_subscribers("operation_frame_candidate") == 2, "full graph", 12)
         drain(1.0)
+
+        def shutdown_launch():
+            launch.send_signal(signal.SIGINT)
+            assert launch.wait(timeout=20) == 0
+            end = time.monotonic() + 5
+            while node.count_publishers("cmd_vel_manual") or node.count_publishers("motion_frame_candidate"):
+                assert time.monotonic() < end, "managed graph remains"
+                rclpy.spin_once(node, timeout_sec=.05)
+            with socket.socket() as sock:
+                assert sock.connect_ex(("127.0.0.1", port)) != 0
+            print("PASS integrated launch shutdown stops Web/mux/guard/receiver", flush=True)
+
+        if board_executable is not None:
+            from pi_three_peer_fixture import Boards, scenario
+            boards = Boards(board_executable, directory, bus)
+            scenario(boards, get, post, until, drain, frames, operations, candidates,
+                     Operate, OperationResult)
+            shutdown_launch()
+            return
 
         q = Operate.Request
         def row(key):
@@ -260,15 +284,7 @@ def run(directory):
         assert len(frames) == 1 and len(candidates) == 1
         print("PASS HTTP -> real mux/guard -> motion candidate -> real vcan; release/stale/no replay", flush=True)
 
-        launch.send_signal(signal.SIGINT)
-        assert launch.wait(timeout=20) == 0
-        end = time.monotonic() + 5
-        while node.count_publishers("cmd_vel_manual") or node.count_publishers("motion_frame_candidate"):
-            assert time.monotonic() < end, "managed graph remains"
-            rclpy.spin_once(node, timeout_sec=.05)
-        with socket.socket() as sock:
-            assert sock.connect_ex(("127.0.0.1", port)) != 0
-        print("PASS integrated launch shutdown stops Web/mux/guard/receiver", flush=True)
+        shutdown_launch()
     finally:
         if bus is not None:
             bus.close()
@@ -283,3 +299,5 @@ def run(directory):
             log.seek(0)
             print(log.read()[-4000:])
             log.close()
+        if boards is not None:
+            boards.close()

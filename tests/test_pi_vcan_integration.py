@@ -301,4 +301,8 @@ if __name__ == "__main__":
     from test_pi_full_operation import run as run_full_operation
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-full-") as directory:
         run_full_operation(Path(directory))
+    from pi_three_peer_fixture import build_fixture
+    executable = build_fixture()
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-three-peer-") as directory:
+        run_full_operation(Path(directory), board_executable=executable)
     print("VCAN integration PASS")
