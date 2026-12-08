@@ -15,7 +15,7 @@
 - CTest 100/100 PASS、終了0、job 87cbc419eb6a4e66。模擬レジスタで単一BSRRのset/reset、充電/重複/主電源のみ、既定禁止、許可なし、現在Low/ラッチ/保留EXTI、書込み後の停止、ODR不一致、IRQ状態復元、OFFの独立適用を検査。
 - CubeIDE Debug/Release、終了0、job bf710dcd9afe49a1。直接ARM Debug/Releaseリンク・ベクタ・既定ON禁止検査、終了0、job c16612f43cea4273。
 - 通常/UBSan全回帰：全件PASS、終了0、job 72339c17bdc04f84、最終「ホスト試験：全件合格」。
-- 仕様整合13/7/164/646 PASS。Doxygen job 4a11d58368e94724 終了未確認。
+- 仕様整合13/7/164/646 PASS。Doxygen初回はcontextの@param不足で失敗（job 4a11d58368e94724）。コメント補足683c654後のjob 3b4b9f7b9c2d4fbcは終了0（既存の日本語言語警告のみ）。
 
 ## 保留
 
