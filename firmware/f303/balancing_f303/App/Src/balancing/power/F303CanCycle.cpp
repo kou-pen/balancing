@@ -27,6 +27,10 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
                                   CycleInput input, ApplyBoardOutput apply,
                                   CanCommitAllowed commit, void* context) noexcept {
     F303CanCycleResult result{};
+    {
+        InterruptGuard guard;
+        result.terminals = port.serviceTx();
+    }
     if (input.pendingTicks == 0) {
         // 周期なしでは受信バッチを消費せず、次の周期に渡す。
         result.cycle = application.runCycle(input, apply, context);
