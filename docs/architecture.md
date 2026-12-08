@@ -1,6 +1,6 @@
 # ソフトウェア構成
 
-**基準：2026-12-08、master db73551（#144まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+**基準：2026-12-08、master deb5df9（#145まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
 
 ## 1. ロボット全体
 
@@ -20,7 +20,7 @@ flowchart LR
 |---|---|---|
 | firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
 | firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIO入力/OFF専用は#141、BUS READYは#142統合済み。GPIO能動出力接続は#143統合済み、起動経路統合は#144統合済み（既定禁止） |
-| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #135まで操作・速度の隔離結合を統合。Web明示操作のvcan送信試験はレビュー中 |
+| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #135まで操作・速度の隔離結合を統合。Web明示操作のvcan送信試験は#145統合済み |
 
 ## F303 — 電源基板の論理構成
 
@@ -65,7 +65,7 @@ flowchart LR
     T -. 仮想バスのみ .-> V
 </pre>
 
-ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作も実vcan送信で検証するレビュー版を追加。物理CAN・実機用送信・外部ブラウザは未検証。
+ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作の実vcan送信を#145で統合。F303 Application・F446模擬HAL実行・Pi論理コアの3機器SILはレビュー版（[検証記録](verification/three-peer-sil-host.md)）。ROS/HTTPと3機器実コードを同時に接続する試験は未実施。物理CAN・実機用送信・外部ブラウザは未検証。
 
 [Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
 

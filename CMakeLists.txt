@@ -550,6 +550,10 @@ target_include_directories(balancing_pi_can_peer PUBLIC ${PI_CAN}/include ${F446
 target_compile_features(balancing_pi_can_peer PUBLIC cxx_std_17)
 target_compile_options(balancing_pi_can_peer PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+# 既存F446模擬HAL実行にF303/Pi論理コアを接続するホスト専用SIL。
+target_link_libraries(balancing_f446_can1_runtime_tests PRIVATE balancing_f303_application balancing_pi_can_peer)
+add_test(NAME balancing_three_peer_sil COMMAND balancing_f446_can1_runtime_tests --drive-sil-three-peer)
+
 add_executable(balancing_pi_can_peer_tests tests/test_pi_can_peer.cpp)
 target_link_libraries(balancing_pi_can_peer_tests PRIVATE balancing_pi_can_peer)
 target_compile_options(balancing_pi_can_peer_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

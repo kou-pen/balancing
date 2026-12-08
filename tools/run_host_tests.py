@@ -303,7 +303,16 @@ for test, extra_sources in [
         if test in ("test_f446_can_event_poll", "test_f446_can1_runtime"):
             link_libraries = ["-lm"]
         print(f"[{test}{suffix}] コンパイル", flush=True)
-        subprocess.run(can_dispatch_common + extra_sources + flags +
+        three_peer_sources = []
+        if test == "test_f446_can1_runtime":
+            f303_path = ROOT / "firmware/f303/balancing_f303/App"
+            pi_path = ROOT / "raspberry_pi/src/balancing_can"
+            three_peer_sources = ["-I", str(f303_path / "Inc"), "-I", str(pi_path / "include")] + [
+                str(f303_path / ("Src/balancing/power/" + name)) for name in
+                ("application.cpp","PowerController.cpp","PowerMonitor.cpp","PowerCan.cpp","BoardIO.cpp")] + [
+                str(pi_path / ("src/" + name)) for name in
+                ("CanPeer.cpp","PeerState.cpp","OperationGate.cpp","MotionCandidate.cpp")]
+        subprocess.run(can_dispatch_common + extra_sources + three_peer_sources + flags +
                        [str(source)] + link_libraries + ["-o", str(path)],
                        check=True, cwd=ROOT, timeout=30)
         subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
@@ -324,6 +333,7 @@ for test, extra_sources in [
             for mode in ("success","disabled","hardware","frozen","initfail","unverified","invalid","unbound","uncaptured","late"):
                 subprocess.run([str(path), "--iwdg-"+mode], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--watchdog"], check=True, cwd=ROOT, timeout=30)
+            subprocess.run([str(path), "--drive-sil-three-peer"], check=True, cwd=ROOT, timeout=30)
             for mode in ("--usb-input", "--drive-sil-usb", "--drive-sil", "--drive-sil-timeout", "--drive-sil-short-deadline", "--drive-sil-long-deadline", "--drive-sil-invalid",
                          "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-estop",
                          "--drive-sil-invalid-model", "--drive-sil-invalid-rs-deadline", "--drive-sil-invalid-wheel-deadline", "--drive-sil-rx-loss", "--drive-sil-gap",

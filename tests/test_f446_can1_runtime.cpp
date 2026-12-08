@@ -5,6 +5,9 @@
 #include "balancing/app/ApplicationObservation.hpp"
 #include "sil/DriveSil.hpp"
 #include "balancing/device/ImuObservation.hpp"
+#include "balancing/power/application.hpp"
+#include "balancing/pi/OperationGate.hpp"
+#include "balancing/pi/MotionCandidate.hpp"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -422,6 +425,7 @@ int main(int argc, char** argv)
     if (argc==2 && std::strncmp(argv[1],"--drive-sil",11)==0) {
         using namespace balancing;
         using namespace balancing::protocol;
+        const bool threePeer=std::strcmp(argv[1],"--drive-sil-three-peer")==0;
         const bool usbHostMode=std::strcmp(argv[1],"--drive-sil-usb-host")==0;
         const bool usbMode=std::strcmp(argv[1],"--drive-sil-usb")==0 || usbHostMode;
         const bool shortDeadline=std::strcmp(argv[1],"--drive-sil-short-deadline")==0;
@@ -532,6 +536,25 @@ int main(int argc, char** argv)
                 if (m.TDLR==0) ++c.zero; else ++c.current;
             } else ++c.diagnostic;
         };
+        // 3機器SILだけがF446の実送信メールボックスからPiへフレームを配送する。
+        // 人工応答を作らず、他の既存試験の終端処理は維持する。
+        std::optional<pi::PeerState> piPeer;
+        std::optional<pi::MatchedResponse> matched;
+        std::uint64_t peerStamp{};
+        const auto deliverPi=[&](const CanFrame& f,std::uint64_t at) {
+            if (!piPeer) return;
+            const auto incoming=pi::decodeIncoming(f,false,false);
+            if (!incoming) return;
+            if (std::holds_alternative<PowerStatusPayload>(*incoming) ||
+                std::holds_alternative<RobotStatusPayload>(*incoming))
+                (void)piPeer->acceptStatus(*incoming,at,at);
+            else if (auto reply=piPeer->acceptResponse(*incoming,at,at)) {
+                assert(!matched);
+                matched=reply;
+                // ROS操作ノードと同様、照合後に旧状態報告を失効させる。
+                piPeer->invalidate(at);
+            } else if (std::holds_alternative<NodeId>(*incoming)) piPeer->invalidate(at);
+        };
         const auto drain=[&](bool holdWheel=false,bool holdTorque=false) {
             Counts counts{};
             // 受付→物理送信完了を区別し、空きができた後の第4軸も回収。
@@ -544,6 +567,14 @@ int main(int argc, char** argv)
                     if (holdWheel && bus==CAN2 && !(m.TIR&CAN_TI0R_IDE)) continue;
                     if (holdTorque && bus==CAN1 && ((m.TIR>>27u)&31u)==1) continue;
                     classify(*bus,i,counts);
+                    if (piPeer && bus==CAN2 && (m.TIR&CAN_TI0R_IDE)) {
+                        CanFrame frame{m.TIR>>3u,{},static_cast<std::uint8_t>(m.TDTR&15u),true};
+                        for (unsigned j=0;j<4;++j) {
+                            frame.data[j]=static_cast<std::uint8_t>(m.TDLR>>(8*j));
+                            frame.data[j+4]=static_cast<std::uint8_t>(m.TDHR>>(8*j));
+                        }
+                        deliverPi(frame,++peerStamp);
+                    }
                     any=true;
                     m.TIR &= ~CAN_TI0R_TXRQ;
                     bus->TSR.bits |= (CAN_TSR_TME0<<i)|((CAN_TSR_RQCP0|CAN_TSR_TXOK0)<<(8*i));
@@ -555,6 +586,187 @@ int main(int argc, char** argv)
             }
             return counts;
         };
+        if (threePeer) {
+            namespace f303=balancing::power;
+            // 既存F303論理SILと同じ人工設定。実機パラメータは一切変更しない。
+            constexpr f303::ApplicationConfig powerConfig{
+                {true,1.0F,2000,10000,3000,3000,1000,5000},
+                {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
+                 40,52,40,54,10,2000,3000},
+                f303::ResetCause::BatteryConnection,true};
+            struct Outputs { bool pre{},main{}; } outputs;
+            f303::Application power{powerConfig};
+            f303::PowerCanRx powerRx{};
+            f303::CycleResult powerResult{};
+            piPeer.emplace(pi::PeerTiming{500000,500000});
+            pi::MotionCandidate motion{{100000,1,2},0};
+            suppressPower=true; // 既存の人工ON報告を完全に無効化。
+            std::uint64_t at=0;
+            std::uint16_t nextId=1;
+            std::optional<CanFrame> remoteRx;
+            bool running=false;
+            const auto apply=[](void* ctx,const f303::BoardOutput& o) noexcept {
+                auto& v=*static_cast<Outputs*>(ctx);
+                v.pre=o.prechargeOn; v.main=o.mainOn;
+                return true;
+            };
+            const auto send=[&](const CanFrame& f) {
+                if (decodePowerRequest(f) || decodeEmergencyStop(f)) {
+                    assert(powerRx.count<powerRx.capacity);
+                    powerRx.frames[powerRx.count++]=f;
+                }
+                if (decodeRemoteRequest(f) || decodeMotionCommand(f) || decodeEmergencyStop(f)) {
+                    assert(!remoteRx);
+                    remoteRx=f;
+                }
+            };
+            // F303は1ms、F446は2ms。F303の実送信候補をF446の実受信IRQへ渡す。
+            const auto advance=[&] {
+                at+=2000;
+                for (const auto t:{at-1020,at-20}) {
+                    DWT->CYCCNT=static_cast<std::uint32_t>(t*168u);
+                    f303::CycleInput in{};
+                    in.pendingTicks=1; in.nowUs=t;
+                    in.adc={true,384,static_cast<std::uint16_t>(outputs.pre||outputs.main?376:0),40,t};
+                    in.estopOk=true; in.hardwareFault=false; in.shutdownPending=false;
+                    in.rx=powerRx; powerRx={};
+                    powerResult=power.runCycle(in,apply,&outputs);
+                    assert(powerResult.completed);
+                    if (powerResult.tx.emergency) {
+                        rx(*powerResult.tx.emergency);
+                        deliverPi(*powerResult.tx.emergency,t);
+                    }
+                    if (powerResult.tx.status) {
+                        rx(*powerResult.tx.status);
+                        deliverPi(*powerResult.tx.status,t);
+                    }
+                    for (std::size_t i=0;i<powerResult.tx.replyCount;++i)
+                        deliverPi(powerResult.tx.replies[i],t+1);
+                }
+                pre(at,running);
+                if (remoteRx) { rx(*remoteRx); remoteRx.reset(); }
+                const auto result=tick(at);
+                peerStamp=at;
+                const auto counts=drain();
+                if (result.control.sequence.state!=RobotState::Balancing)
+                    assert(counts.torque==0 && counts.current==0);
+                return std::make_pair(result,counts);
+            };
+            const auto wait=[&](auto condition) {
+                for (unsigned i=0;i<300 && !condition();++i) advance();
+                assert(condition());
+            };
+            const auto state=[&] { return piPeer->snapshot(at+100); };
+            const auto fresh=[&] { const auto s=state(); return s.powerFresh&&s.robotFresh; };
+            const auto operate=[&](pi::Operation op,std::uint8_t source=0) {
+                const auto reason=pi::operationRejection(op,source,state());
+                if (reason) std::fprintf(stderr,"operation %u at %llu rejected: %s\n",static_cast<unsigned>(op),static_cast<unsigned long long>(at),reason);
+                assert(!reason);
+                const auto f=pi::operationFrame(op,source,nextId++);
+                assert(f);
+                matched.reset();
+                // 停止時の旧照合破棄・全操作の速度境界はROSノードと同じ順序。
+                if (pi::isStopOperation(op)) piPeer->invalidate(at+99);
+                motion.invalidate(at+100);
+                assert(piPeer->trackSubmitted(*f,at+100));
+                send(*f);
+            };
+            const auto reply=[&](ResultCode expected) {
+                wait([&]{return matched.has_value();});
+                const auto actual=std::visit([](const auto& r){return r.result;},*matched);
+                if (actual!=expected) std::fprintf(stderr,"reply at %llu: expected %u actual %u\n",static_cast<unsigned long long>(at),static_cast<unsigned>(expected),static_cast<unsigned>(actual));
+                assert(actual==expected);
+                matched.reset();
+            };
+            const auto velocity=[&](double speed,double yaw) {
+                const auto f=motion.accept({at+101,speed,yaw},piPeer->snapshot(at+101),at+101);
+                assert(f); send(*f);
+            };
+            // 通常電池接続のfixtureを、最初の明示OFFで停止状態にする。
+            // 異常リセットのFAULTからの解除は別の安全条件を要する。
+            operate(pi::Operation::PowerOff);
+            advance();
+            reply(ResultCode::AlreadyInState);
+            wait(fresh);
+            assert(state().power->value.state==WirePowerState::Off);
+            assert(pi::operationRejection(pi::Operation::Arm,0,state()));
+            operate(pi::Operation::PowerOn);
+            reply(ResultCode::Accepted);
+            assert(!state().powerFresh && !state().robotFresh);
+            wait([&]{return fresh()&&state().power->value.state==WirePowerState::On;});
+            assert(outputs.main&&!outputs.pre);
+            operate(pi::Operation::SelectSource,1);
+            reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().robot->value.source==WireInputSource::CanRemote;});
+            // Piの中立CAN候補がF446側で成立してからARMする。
+            velocity(0,0); advance();
+            velocity(0,0); advance();
+            assert(applicationObservation()->operatorTarget->operator_ready);
+            operate(pi::Operation::Arm);
+            auto res=advance();
+            assert(res.first.control.sequence.state==RobotState::Arming);
+            assert(res.second.enable==3);
+            running=true;
+            reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Balancing;});
+            // 状態報告待ちの間に中立期限が切れるため、新規中立から復帰。
+            velocity(0,0); advance();
+            velocity(0,0); advance();
+            unsigned currents=0,torques=0;
+            for (unsigned i=0;i<6;++i) {
+                velocity(.3,.1);
+                res=advance();
+                assert(res.first.control.sequence.state==RobotState::Balancing);
+                assert(res.first.control.appliedReference->forwardVelocityMps>0);
+                assert(res.first.frames && res.first.frames->fixtureOnly);
+                currents+=res.second.current; torques+=res.second.torque;
+            }
+            assert(currents==6&&torques==12);
+            std::puts("PASS three-peer SIL: real power ON, source, neutral, ARM and 250/500Hz motor output");
+            operate(pi::Operation::Disarm);
+            res=advance();
+            assert(res.first.control.sequence.state==RobotState::Disarmed&&res.first.outputInhibited);
+            assert(res.second.stop==4&&res.second.zero==1);
+            reply(ResultCode::Accepted);
+            running=false;
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Disarmed;});
+            velocity(0,0); advance(); velocity(0,0); advance();
+            operate(pi::Operation::Arm);
+            advance(); running=true; reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Balancing;});
+            operate(pi::Operation::PowerOff);
+            res=advance();
+            assert(!outputs.main&&!outputs.pre&&res.first.control.sequence.state==RobotState::Fault);
+            assert(res.second.current==0&&res.second.torque==0&&res.second.zero==1);
+            reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().power->value.state==WirePowerState::Off&&
+                            state().robot->value.state==WireRobotState::Fault;});
+            assert(!motion.accept({at+101,.3,.1},state(),at+101));
+            assert(pi::operationRejection(pi::Operation::Arm,0,state()));
+            // 実F303/F446双方へ同一ESTOPを配送。再投入・再ARMなし。
+            operate(pi::Operation::EmergencyStop);
+            res=advance();
+            assert(!outputs.main&&!outputs.pre&&powerResult.power.state==f303::PowerState::Fault);
+            assert(res.first.control.sequence.state==RobotState::Fault&&res.second.current==0);
+            // FAULTの電源再投入後も、F446解除許可が未接続なので自動復帰しない。
+            wait([&]{return fresh()&&state().power->value.state==WirePowerState::Fault;});
+            operate(pi::Operation::PowerOn);
+            reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().power->value.state==WirePowerState::On&&
+                            state().robot->value.state==WireRobotState::Fault;});
+            assert(outputs.main&&!outputs.pre);
+            operate(pi::Operation::ClearFault);
+            reply(ResultCode::SafetyRejected);
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Fault;});
+            assert(pi::operationRejection(pi::Operation::Arm,0,state()));
+            assert(!motion.accept({at+101,.3,.1},state(),at+101));
+            // 実機未検証の解除許可を試験で捏造せず、最後に再度両基板を停止。
+            operate(pi::Operation::EmergencyStop);
+            res=advance();
+            assert(!outputs.main&&!outputs.pre&&res.first.control.sequence.state==RobotState::Fault);
+            std::puts("PASS three-peer SIL: DISARM, explicit re-ARM, POWER_OFF, ESTOP and guarded FAULT recovery");
+            return 0;
+        }
         if (reference || referenceDisabled) {
             // Normal position accumulation before the explicit operation.
             pre(2000,false);tick(2000);drain();
