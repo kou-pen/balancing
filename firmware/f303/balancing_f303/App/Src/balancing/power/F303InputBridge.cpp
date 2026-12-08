@@ -1,6 +1,7 @@
 #include "balancing_f303_bridge.h"
 #include "balancing/power/F303CanCycle.hpp"
 #include "balancing/power/F303Watchdog.hpp"
+#include "balancing/power/F303BoardGpio.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -8,8 +9,12 @@ namespace {
 using balancing::power::Application;
 using balancing::power::CycleInput;
 
-// 実回路の極性・定数・成立確認が未検証。既定設定を変更せず、論理FAULT保持のみ評価。
+// 回路の極性は照合済み。実装・導通確認・定数は未検証なので投入禁止を維持。
 Application application{};
+balancing::power::F303BoardGpio boardGpio{};
+bool applyOffOnly(void*, const balancing::power::BoardOutput& output) noexcept {
+    return boardGpio.applyOffOnly(output);
+}
 balancing::power::F303Watchdog watchdog{};
 constexpr balancing::power::F303WatchdogConfig watchdogConfig{}; // 実機承認まで無効
 balancing::power::F303CanPort canPort{};
@@ -43,7 +48,7 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
                                      CAN_HandleTypeDef* can) {
     if (!adc || !timer || !can || adc->Instance != ADC1 || timer->Instance != TIM2 ||
         can->Instance != CAN) return false;
-    // 既定起動はフィルタ設定のみ。物理CANの開始とGPIO適用は回路確認後。
+    // 既定起動はフィルタ設定のみ。物理CANの開始と能動GPIO出力は実機確認後。
     if (!canPort.configure(*can)) return false;
     canHandle = can;
     adcHandle = adc;
@@ -102,12 +107,18 @@ extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
     __set_PRIMASK(primask);
 }
 
+extern "C" void HAL_GPIO_EXTI_Callback(std::uint16_t pins) {
+    boardGpio.captureFalling(pins);
+}
+
 extern "C" void balancing_f303_poll(void) {
     // Cortex-M4単一コアでIRQ更新とスナップショットを排他する。
     const auto primask = __get_PRIMASK();
     __disable_irq();
     const auto ticks = pendingTicks;
     pendingTicks = 0;
+    // 周期がない間に停止パルスを消費しない。
+    const auto gpio = ticks ? boardGpio.takeInputs() : balancing::power::F303GpioInputs{};
     const std::uint32_t now = HAL_GetTick();
     const std::uint32_t stamp = observedMs;
     const bool valid = observedValid && !inputError;
@@ -130,9 +141,12 @@ extern "C" void balancing_f303_poll(void) {
     const auto age = static_cast<std::uint32_t>(now - stamp);
     input.adc = {valid && age <= elapsedMs, vbat, drive, imon,
                  age <= elapsedMs ? (elapsedMs - age) * 1000ULL : 0ULL};
-    // 極性未確認なのでestop/hardwareFault/mainConfirmedは既定の保守値。
-    // 出力適用と送信許可はnullptrのまま。CAN開始・物理GPIO/IWDGは未接続。
-    const auto result = balancing::power::runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr);
+    input.estopOk = gpio.estopOk;
+    input.hardwareFault = gpio.hardwareFault;
+    input.shutdownPending = !gpio.estopOk || gpio.hardwareFault;
+    // BRAKE_ACTIVEは観測のみ。主電源導通とは無関係で、mainConfirmedはfalseのまま。
+    // OFF専用適用を接続。CAN開始と送信許可、IWDG有効化は未接続。
+    const auto result = balancing::power::runF303CanCycle(application, canPort, input, applyOffOnly, nullptr, nullptr);
     // 実GPIOの適用・最終確認は未接続。許可関数もnullptrなので更新しない。
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr);
 }

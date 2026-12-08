@@ -103,7 +103,7 @@ int main(void)
   MX_CAN_Init();
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
-  /* 未検証電源設定では出力・CAN送信を有効にしない。ADC/TIMの入力接続だけを開始。 */
+  /* 未検証電源設定ではON・CAN送信を有効にしない。OFF専用GPIOとADC/TIMを接続。 */
   if (!balancing_f303_start(&hadc1, &htim2, &hcan)) Error_Handler();
 
   /* USER CODE END 2 */
@@ -367,6 +367,8 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin, GPIO_PIN_RESET);
+  /* V3の両ENはactive-high。出力モードへの切替前にLowを設定する。 */
+  HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : LED_STATUS_Pin */
   GPIO_InitStruct.Pin = LED_STATUS_Pin;
@@ -377,16 +379,21 @@ static void MX_GPIO_Init(void)
 
   /*Configure GPIO pins : TPS_FLT_T_N_Pin TPS_FLT_I_N_Pin ESTOP_OK_Pin */
   GPIO_InitStruct.Pin = TPS_FLT_T_N_Pin|TPS_FLT_I_N_Pin|ESTOP_OK_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /* 未検証極性の電源出力は暫定入力。実機のOFF成立を保証しない。 */
-  /*Configure GPIO pins : MCU_PRECHARGE_EN_Pin MCU_MAIN_EN_Pin BRAKE_ACTIVE_Pin */
-  GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin|BRAKE_ACTIVE_Pin;
-  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  /* V3回路照合済みのOFF専用出力。ON経路は実装しない。 */
+  GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : BRAKE_ACTIVE_Pin */
+  GPIO_InitStruct.Pin = BRAKE_ACTIVE_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
   /*Configure GPIO pins : AUX_ADC4_Pin AUX_ADC5_Pin AUX_ADC1_Pin AUX_ADC2_Pin AUX_ADC3_Pin */
