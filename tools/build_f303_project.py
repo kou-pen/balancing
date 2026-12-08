@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""F303 Cube生成プロジェクトをARMクロスビルド。書き込み・通電・実CAN操作なし。"""
+from pathlib import Path
+import argparse
+import re
+import shutil
+import struct
+import subprocess
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+PROJECT = ROOT / "firmware/f303/balancing_f303"
+SHARED = ROOT / "firmware/f446/balancing_f446/App"
+CODECS = ("PowerBoardCodec.cpp", "ProtocolId.cpp", "ProtocolPayload.cpp")
+
+
+def verify_metadata():
+    ioc = (PROJECT / "balancing_f303.ioc").read_text()
+    values = dict(line.split("=", 1) for line in ioc.splitlines() if "=" in line)
+    expected = {
+        "Mcu.CPN": "STM32F303CBT6", "RCC.HSE_VALUE": "16000000",
+        "RCC.SYSCLKFreq_VALUE": "72000000", "RCC.APB1Freq_Value": "36000000",
+        "RCC.ADC12outputFreq_Value": "36000000", "CAN.CalculateBaudRate": "1000000",
+        "TIM2.Prescaler": "71", "TIM2.Period": "999",
+        "TIM2.TIM_MasterOutputTrigger": "TIM_TRGO_UPDATE", "ADC1.NbrOfConversion": "3",
+        "ADC1.ExternalTrigConv": "ADC_EXTERNALTRIGCONV_T2_TRGO",
+        "ADC1.DMAContinuousRequests": "ENABLE", "Dma.ADC1.0.Mode": "DMA_CIRCULAR",
+        "PB5.Signal": "GPIO_Input", "PB6.Signal": "GPIO_Input", "PB9.Signal": "GPIO_Input",
+        "ProjectManager.KeepUserCode": "true",
+    }
+    for key, value in expected.items():
+        assert values.get(key) == value, (key, values.get(key), value)
+    assert "ADC2" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
+    for irq in ("EXTI3", "EXTI4", "EXTI9_5", "USB_HP_CAN_TX", "USB_LP_CAN_RX0",
+                "CAN_SCE", "TIM2", "DMA1_Channel1"):
+        assert values["NVIC." + irq + "_IRQn"].startswith("true")
+    meta = ET.parse(PROJECT / ".cproject")
+    configs = meta.findall(".//cconfiguration//configuration")
+    assert {c.get("name") for c in configs} == {"Debug", "Release"}
+    for config in configs:
+        assert {"App", "SharedCan"} <= {e.get("name") for e in config.findall(".//sourceEntries/entry")}
+        for lang in ("c", "cpp"):
+            tool = next(t for t in config.findall(".//tool")
+                        if t.get("superClass", "").endswith("." + lang + ".compiler"))
+            opts = {o.get("value") for o in tool.findall(".//listOptionValue")}
+            assert {"HSE_VALUE=16000000U", "../App/Inc",
+                    "../../../f446/balancing_f446/App/Inc"} <= opts
+            if lang == "cpp":
+                assert any(o.get("value", "").endswith(".value.gnupp17") for o in tool.findall("option"))
+    links = ET.parse(PROJECT / ".project").findall(".//linkedResources/link")
+    assert {l.findtext("name") for l in links} == {"SharedCan", *("SharedCan/" + c for c in CODECS)}
+    # 初期ビルドは電源出力を物理GPIOへ適用せずCANを開始しない。
+    main = (PROJECT / "Core/Src/main.c").read_text()
+    bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
+    assert "balancing_f303_start(&hadc1, &htim2)" in main
+    assert "balancing_f303_poll();" in main
+    assert "application.runCycle(input, nullptr, nullptr)" in bridge
+    for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
+        assert name not in main and name not in bridge
+    print("PASS generated .ioc / C++ metadata / input-only boundary", flush=True)
+
+
+def build(mode, toolchain):
+    out = ROOT / "build/f303-cube-project" / mode
+    out.mkdir(parents=True, exist_ok=True)
+    elf = out / "balancing_f303_DO_NOT_FLASH.elf"
+    elf.unlink(missing_ok=True)
+    gcc, gxx = (toolchain / ("arm-none-eabi-" + name) for name in ("gcc", "g++"))
+    drivers = PROJECT / "Drivers"
+    cpu = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
+    flags = cpu + ["-DUSE_HAL_DRIVER", "-DSTM32F303xC", "-DHSE_VALUE=16000000U",
+                   "-ffunction-sections", "-fdata-sections", "-g3" if mode == "Debug" else "-g0",
+                   "-O0" if mode == "Debug" else "-Os"]
+    for directory in (PROJECT / "Core/Inc", PROJECT / "App/Inc", SHARED / "Inc",
+                      drivers / "STM32F3xx_HAL_Driver/Inc",
+                      drivers / "STM32F3xx_HAL_Driver/Inc/Legacy",
+                      drivers / "CMSIS/Include", drivers / "CMSIS/Device/ST/STM32F3xx/Include"):
+        flags += ["-I", str(directory)]
+    sources = sorted((PROJECT / "Core").rglob("*.c"))
+    sources += sorted((drivers / "STM32F3xx_HAL_Driver/Src").glob("*.c"))
+    sources += sorted((PROJECT / "App/Src").rglob("*.cpp"))
+    sources += [SHARED / "Src/balancing/communication/can" / name for name in CODECS]
+    sources += sorted((PROJECT / "Core/Startup").glob("*.s"))
+    assert any(s.name.startswith("startup_") for s in sources)
+    objs = []
+    for index, src in enumerate(sources):
+        obj = out / f"{index:02d}_{src.stem}.o"
+        cpp = src.suffix == ".cpp"
+        extra = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror"] if cpp else (
+            ["-std=gnu11"] if src.suffix == ".c" else ["-x", "assembler-with-cpp"])
+        subprocess.run([str(gxx if cpp else gcc), *flags, *extra, "-c", str(src), "-o", str(obj)], check=True)
+        objs.append(str(obj))
+        print(f"PASS {mode} compile {src.name}", flush=True)
+    subprocess.run([str(gxx), *cpu, "--specs=nano.specs", "--specs=nosys.specs", "-static",
+                    "-T", str(PROJECT / "STM32F303CBTX_FLASH.ld"), "-Wl,--gc-sections",
+                    "-Wl,--no-undefined", "-Wl,-Map=" + str(out / "firmware.map"), *objs,
+                    "-Wl,--start-group", "-lc", "-lm", "-lstdc++", "-lsupc++", "-Wl,--end-group",
+                    "-o", str(elf)], check=True)
+    symbols = subprocess.check_output([str(toolchain / "arm-none-eabi-nm"), "-C", str(elf)], text=True)
+    for name in ("balancing_f303_start", "balancing_f303_poll", "Application::runCycle",
+                 "PowerCan::step", "PowerMonitor::evaluate", "PowerController::step",
+                 "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler",
+                 "EXTI3_IRQHandler", "EXTI4_IRQHandler", "EXTI9_5_IRQHandler",
+                 "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
+                 "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback"):
+        assert name in symbols, name
+    vector = out / "vector.bin"
+    subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
+                    "-j", ".isr_vector", str(elf), str(vector)], check=True)
+    sp, reset = struct.unpack_from("<II", vector.read_bytes())
+    assert sp == 0x20008000 and 0x08000000 <= reset < 0x08020000 and reset & 1
+    subprocess.run([str(toolchain / "arm-none-eabi-size"), str(elf)], check=True)
+    print(f"PASS {mode} ARM project link and vectors; DO NOT FLASH", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--configuration", choices=("Debug", "Release"), action="append")
+    parser.add_argument("--toolchain", type=Path)
+    args = parser.parse_args()
+    verify_metadata()
+    compiler = shutil.which("arm-none-eabi-g++")
+    toolchain = args.toolchain or (Path(compiler).parent if compiler else
+                                 next(Path("/opt/st").rglob("arm-none-eabi-g++")).parent)
+    for mode in args.configuration or ("Debug", "Release"):
+        build(mode, toolchain)
+
+
+if __name__ == "__main__":
+    main()
