@@ -290,6 +290,7 @@
 | [f446-sil-control-cycle-host.md](../verification/f446-sil-control-cycle-host.md) | F446 C++17 BalanceControl・500 Hz SIL周期結合の検証 |
 | [f446-source-layout.md](../verification/f446-source-layout.md) | F446ソース配置統合と検証手順 |
 | [f446-state-estimator-host.md](../verification/f446-state-estimator-host.md) | F446 6軸・IMU同一周期StateEstimatorのホスト検証 |
+| [f446-joint-range-host.md](../verification/f446-joint-range-host.md) | 校正座標での関節範囲評価と既存機構安全条件への拒否側接続 |
 | [f446-status-indicator-host.md](../verification/f446-status-indicator-host.md) | LED/Buzzer論理表示と非ブロッキング道具 |
 | [f446-stop-output.md](../verification/f446-stop-output.md) | 通常運転の停止専用CAN送信経路 |
 | [f446-usb-host-transport.md](../verification/f446-usb-host-transport.md) | F446 USB Host転送とHCD接続 |
@@ -715,7 +716,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | ファイル・フォルダ | 内容 |
 |---|---|
 | <a href="LegKinematics_8cpp_source.html">LegKinematics.cpp</a> | 機構角変換、閉リンク数値演算、解析JとVMC |
-| <a href="StateEstimator_8cpp_source.html">StateEstimator.cpp</a> | 6軸とIMUを同期評価し制御状態かエラーを返す |
+| <a href="StateEstimator_8cpp_source.html">StateEstimator.cpp</a> | 6軸とIMUを同期評価し制御状態かエラーを返す。明示設定された4関節範囲も評価 |
 | <a href="WheelOdometry_8cpp_source.html">WheelOdometry.cpp</a> | C620累積カウント・RPMの物理換算、受理番号と世代の照合 |
 */
 

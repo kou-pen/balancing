@@ -94,6 +94,47 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
     };
 }
 
+JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& motors) const noexcept
+{
+    // 初期ピッチ/ロールや脚長ではなく、校正座標上の実際の関節角だけを評価する。
+    // 幾何fixtureの2π正規化前の角度を使い、異なる回転位置を同一視しない。
+    if (!config_.jointRanges) return JointRangeResult::NotConfigured;
+    bool complete = true;
+    for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
+        std::array<float,2> angles{}, rates{};
+        bool observed = true;
+        for (std::size_t joint = 0; joint < 2; ++joint) {
+            const auto& feedback = motors.rs06[leg*2+joint];
+            if (!feedback.fresh || !feedback.latest ||
+                feedback.latest->receivedAtUs > motors.sampledAtUs) {
+                observed = false;
+                break;
+            }
+            angles[joint] = feedback.latest->report.angleRad;
+            rates[joint] = feedback.latest->report.velocityRadPerSec;
+        }
+        LegJointState state{};
+        if (!observed || !LegKinematics::motorToJoint(config_.legs[leg].motor,angles,rates,state)) {
+            complete = false;
+            continue;
+        }
+        for (std::size_t joint = 0; joint < 2; ++joint) {
+            const auto& range = (*config_.jointRanges)[leg*2+joint];
+            // 未承認・非有限・逆転/幅ゼロは範囲を推測せず未確認扱い。
+            if (!range.verified || !std::isfinite(range.lowerRad) ||
+                !std::isfinite(range.upperRad) || range.lowerRad >= range.upperRad) {
+                complete = false;
+                continue;
+            }
+            if (state.angleRad[joint] < range.lowerRad || state.angleRad[joint] > range.upperRad)
+                return JointRangeResult::Outside;
+        }
+    }
+    // 他の脚の観測が欠けていても、成立済みの範囲外は隠さない。
+    // 範囲内は衝突・制動余裕や全体機構安全の証明ではない。
+    return complete ? JointRangeResult::Within : JointRangeResult::Unverified;
+}
+
 void StateEstimator::reset() noexcept
 {
     // MotorServiceが原点世代を更新した明示操作と同期する。

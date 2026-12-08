@@ -82,13 +82,15 @@ flowchart TB
     SNAP -->|失敗| SEQ["RobotSequence.update"]
     MATH --> CMD["MotorCommand.evaluate"]
     CMD --> SEQ
+    IN --> LIMIT["StateEstimator.checkJointRanges: 設定時のみ拒否側へ反映"]
+    LIMIT --> SEQ
     IN --> SEQ
     SEQ --> RES["ControlTickResult"]
     RES --> PREVIEW["条件成立時のみ数学プレビュー"]
     PREVIEW -. PC上のSILだけ .-> FRAME["MotorFramePlan → 模擬CAN"]
 </pre>
 
-演算はARM前の脚長初期化や、既にBALANCINGの場合など必要なときだけ行います。状態機械は一周期に一度更新します。現行通常実機設定ではARM条件は成立せず、数学プレビューを実機へ送りません。
+演算はARM前の脚長初期化や、既にBALANCINGの場合など必要なときだけ行います。状態機械は一周期に一度更新します。関節範囲外・設定済み範囲の確認不能は既存の機構安全条件へ反映し、範囲内でもSafeを生成しません（レビュー版）。現行通常実機設定ではARM条件は成立せず、数学プレビューを実機へ送りません。
 
 ## 5. 共通駆動実行と停止専用出力
 

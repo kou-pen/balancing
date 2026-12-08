@@ -375,6 +375,78 @@ void testClearFaultNeedsCurrentRecoveryConditions()
     assert(!recovered.motorCommandPreview && sequence.lastResolvedFault());
 }
 
+void testJointRangeVetoDoesNotAuthorizeDrive()
+{
+    auto config=estimatorFixture();
+    // 人工範囲だけを設定し、既存の独立機構安全判定とは区別する。
+    config.jointRanges.emplace();
+    for(auto& range:*config.jointRanges) range={-2,-1,true};
+    StateEstimator estimator{config};
+    BalanceControl control{controlFixture()};
+    RobotSequence sequence{{50000,true}};
+    MotorCommand converter{motorFixture()};
+    ControlCycle cycle{estimator,sequence,control,converter};
+    ObservationFixture samples;
+    ControlTickInput tick{};
+    tick.firstElapsed=2000us;
+    tick.interlocks=simulatedInterlocks().interlocks;
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
+    tick.operations.arm=true;
+    tick.observations=samples.observation(2000);
+    // 4軸の範囲内だけではSafeにならず、ARMINGのまま。
+    auto result=cycle.step(tick);
+    assert(result.sequence.state==RobotState::Arming);
+    tick.operations.arm=false;
+    tick.armFeedback.session=result.sequence.armSession;
+    tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+    tick.observations=samples.observation(4000);
+    assert(cycle.step(tick).sequence.state==RobotState::Arming);
+    // 独立した機構安全の人工確認が別に成立した場合のみ進む。
+    tick.interlocks.mechanism=MechanismSafety::Safe;
+    tick.observations=samples.observation(6000);
+    assert(cycle.step(tick).sequence.state==RobotState::Balancing);
+    tick.observations=samples.observation(8000);
+    assert(cycle.step(tick).motorCommandPreview);
+    tick.observations=samples.observation(10000);
+    tick.observations.motors.rs06[3].latest->report.angleRad=-0.9f;
+    result=cycle.step(tick);
+    assert(result.estimate); // 推定が成功しても範囲外なら旧Safe入力を上書き
+    assert(result.sequence.state==RobotState::Fault &&
+           result.sequence.desiredMotorState==DesiredMotorState::StopAll);
+    assert(!result.motorCommandPreview);
+    assert(sequence.currentFault()->primaryCause==FaultFlags::MechanismUnsafe);
+    // 範囲外のまま解除を要求しても拒否。戻っても自動解除しない。
+    tick.operations.clearFault=true; tick.operations.clearFaultAuthorized=true;
+    tick.observations=samples.observation(12000);
+    tick.observations.motors.rs06[3].latest->report.angleRad=-0.9f;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.operations.clearFault=false;
+    tick.observations=samples.observation(14000);
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.operations.clearFault=true;
+    tick.observations=samples.observation(16000);
+    assert(cycle.step(tick).sequence.state==RobotState::Disarmed);
+    // 明示した範囲設定の一部が未検証でも、上位のSafeだけでは駆動へ進まない。
+    (*config.jointRanges)[3].verified=false;
+    StateEstimator partial{config};
+    BalanceControl secondControl{controlFixture()};
+    RobotSequence secondSequence{{50000,true}};
+    ControlCycle second{partial,secondSequence,secondControl,converter};
+    ObservationFixture secondSamples;
+    tick={};
+    tick.firstElapsed=2000us;
+    tick.interlocks=simulatedInterlocks().interlocks;
+    tick.operations.arm=true;
+    tick.observations=secondSamples.observation(2000);
+    result=second.step(tick);
+    assert(result.sequence.state==RobotState::Arming);
+    tick.operations.arm=false;
+    tick.armFeedback.session=result.sequence.armSession;
+    tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+    tick.observations=secondSamples.observation(4000);
+    assert(second.step(tick).sequence.state==RobotState::Arming);
+}
+
 void testEstimatorFailurePreventsControl()
 {
     ObservationFixture samples;
@@ -680,6 +752,7 @@ int main()
     testHostOnly500HzPipeline();
     testEstimatorFailurePreventsControl();
     testClearFaultNeedsCurrentRecoveryConditions();
+    testJointRangeVetoDoesNotAuthorizeDrive();
     testEndToEnd500HzSilRunner();
     testSilSensorFaultAndClockRegression();
     testMotorConversionFailureTriggersSameCycleFault();
