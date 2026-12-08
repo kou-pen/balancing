@@ -168,6 +168,11 @@ bool MotorPeriodicTx::queue(CanBus bus,const std::array<CanFrame,4>& frames,
     // 置換・期限切れ・停止による破棄の場合だけ旧予約を消す。
     const bool replaced=result==PeriodicBatchResult::Queued ||
         result==PeriodicBatchResult::Expired || result==PeriodicBatchResult::StopPending;
+    if (!rs && replaced) queuedZero_=false;
+    // 新たな通常駆動が登録されたなら旧ゼロ証跡は使わない。
+    if (!rs && driving_ && result==PeriodicBatchResult::Queued) {
+        lastZeroAcceptedUs_.reset(); lastZeroSentUs_.reset();
+    }
     for (std::size_t i=0;i<count;++i) {
         const auto axis=start+i;
         if (replaced && queued_[axis].serial) { ++status_[axis].dropped;queued_[axis]={}; }
@@ -185,6 +190,7 @@ bool MotorPeriodicTx::queueZero(std::uint64_t now) noexcept
     if (!zero || !queue(CanBus::Can2,{*zero},1,now)) return false;
     // 駆動中でも停止用ゼロは駆動指令の証跡にしない。
     queuedDriving_[4]=false;
+    queuedZero_=true;
     return true;
 }
 
@@ -204,6 +210,7 @@ ScheduledTxProgress MotorPeriodicTx::service(CanBus bus,MotorCanLink& link,std::
                 accepted_[i]=progress.token;
                 acceptedAt_[i]=now;
                 acceptedDriving_[i]=queuedDriving_[i];
+                if (i==4) acceptedZero_=queuedZero_;
                 ++status_[i].accepted;
             } else {
                 ++status_[i].dropped;
@@ -211,6 +218,7 @@ ScheduledTxProgress MotorPeriodicTx::service(CanBus bus,MotorCanLink& link,std::
             }
             queued_[i]={};
             queuedDriving_[i]=false;
+            if (i==4) queuedZero_=false;
         }
     }
     return progress;
@@ -225,6 +233,16 @@ void MotorPeriodicTx::onTxTerminal(CanBus bus,TxToken token,CanTxOutcome outcome
         if (!(accepted_[i]==token)) continue;
         // Routerと同じく逆行時刻で受付記録を解放しない。
         if (!acceptedAt_[i] || at<*acceptedAt_[i]) return;
+        // ゼロを発行した実トークンだけを追跡し、旧非ゼロの遅延Sentを除外する。
+        if (i==4) {
+            if (acceptedZero_ && outcome==CanTxOutcome::Sent) {
+                lastZeroAcceptedUs_=acceptedAt_[i];
+                lastZeroSentUs_=at;
+            } else {
+                lastZeroAcceptedUs_.reset(); lastZeroSentUs_.reset();
+            }
+            acceptedZero_=false;
+        }
         accepted_[i]={};
         acceptedAt_[i].reset();
         const bool monitored=acceptedDriving_[i] && driving_ && activeSince_;
@@ -272,10 +290,24 @@ void MotorPeriodicTx::withdraw() noexcept
     can1_.invalidatePeriodic();can2_.invalidatePeriodic();
     for (unsigned i=0;i<5;++i) if (queued_[i].serial) ++status_[i].dropped;
     queued_={};latest_={};queuedDriving_={};acceptedDriving_={};
+    queuedZero_=false;
+    lastZeroAcceptedUs_.reset();lastZeroSentUs_.reset();
+    // acceptedZero_は終端まで保持。発生以前の受付は解除判定で除外する。
     // 中止済み受付の終端も診断累計へ残す。ただし再駆動の監視には使わない。
     lastSent_={};activeSince_.reset();driving_=false;
     // Schedulerは中止要求を出した受付済みトークンを終端まで保持する。
     // 上位の駆動鮮度はここで切り離し、旧終端による回復を禁止する。
+}
+bool MotorPeriodicTx::stopDeliveryReady(std::uint64_t faultAtUs,std::uint64_t nowUs,
+                                         std::uint64_t maxAgeUs) const noexcept
+{
+    // 旧周期の受付済み指令が未終端なら、中止要求だけで解除しない。
+    for (unsigned i=0;i<5;++i)
+        if (queued_[i].serial || accepted_[i].serial) return false;
+    return !driving_ && !activeSince_ && !fault_ && maxAgeUs &&
+        lastZeroAcceptedUs_ && lastZeroSentUs_ &&
+        *lastZeroAcceptedUs_>=faultAtUs && *lastZeroSentUs_<=nowUs &&
+        nowUs-*lastZeroSentUs_<maxAgeUs;
 }
 bool MotorPeriodicTx::takeFault() noexcept
 {
