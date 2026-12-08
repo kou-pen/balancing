@@ -21,6 +21,7 @@ def verify_metadata():
         "Mcu.CPN": "STM32F303CBT6", "RCC.HSE_VALUE": "16000000",
         "RCC.SYSCLKFreq_VALUE": "72000000", "RCC.APB1Freq_Value": "36000000",
         "RCC.ADC12outputFreq_Value": "36000000", "CAN.CalculateBaudRate": "1000000",
+        "CAN.AutoBusOff": "ENABLE", "CAN.AutoRetransmission": "ENABLE",
         "TIM2.Prescaler": "71", "TIM2.Period": "999",
         "TIM2.TIM_MasterOutputTrigger": "TIM_TRGO_UPDATE", "ADC1.NbrOfConversion": "3",
         "ADC1.ExternalTrigConv": "ADC_EXTERNALTRIGCONV_T2_TRGO",
@@ -54,6 +55,8 @@ def verify_metadata():
     assert {l.findtext("name") for l in links} == {"SharedCan", *("SharedCan/" + c for c in CODECS)}
     # 初期ビルドは電源GPIOのOFFのみ適用し、CANを開始しない。
     main = (PROJECT / "Core/Src/main.c").read_text()
+    assert "hcan.Init.AutoBusOff = ENABLE;" in main
+    assert "hcan.Init.AutoRetransmission = ENABLE;" in main
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main

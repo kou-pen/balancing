@@ -30,6 +30,7 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
     {
         InterruptGuard guard;
         result.terminals = port.serviceTx();
+        application.retryNotifications(result.terminals.emergencyLost, result.terminals.statusLost);
     }
     if (input.pendingTicks == 0) {
         // 周期なしでは受信バッチを消費せず、次の周期に渡す。
@@ -46,7 +47,8 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
         const auto snapshot = port.take();
         input.rx = snapshot.rx;
         mergeShutdown(input, snapshot.shutdown);
-        if (input.shutdownPending || input.pendingTicks != 1) port.cancelPending();
+        if (input.pendingTicks != 1) port.cancelPending();
+        else if (input.shutdownPending) port.cancelForShutdown();
     }
 
     result.cycle = application.runCycle(input, apply, context);
@@ -61,6 +63,7 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
         if (!result.cycle.completed || !commit || port.blocksCommit() || !commit(context)) {
             port.cancelPending();
             result.suppressed = true;
+            application.retryNotifications(tx.emergency.has_value(), tx.status.has_value());
             return result;
         }
         // 緊急通知、最新状態、操作応答の順。各候補は一度だけ試み、
@@ -77,8 +80,14 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
             ++result.submitted;
             return true;
         };
-        if (tx.emergency && !submit(*tx.emergency)) return result;
-        if (tx.status && !submit(*tx.status)) return result;
+        if (tx.emergency && !submit(*tx.emergency)) {
+            application.retryNotifications(true, tx.status.has_value());
+            return result;
+        }
+        if (tx.status && !submit(*tx.status)) {
+            application.retryNotifications(false, true);
+            return result;
+        }
         for (std::size_t i = 0; i < tx.replyCount; ++i)
             if (!submit(tx.replies[i])) break;
     }
