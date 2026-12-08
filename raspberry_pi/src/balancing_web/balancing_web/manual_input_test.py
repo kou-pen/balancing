@@ -15,11 +15,13 @@ class ManualInputTest:
         self._deadline = 0
         self._sequence = 0
         self._value = None
+        self._pending = None
 
     def _expire(self):
         if self._clock() >= self._deadline:
             self._session = None
             self._value = None
+            self._pending = None
 
     def open(self):
         with self._lock:
@@ -30,6 +32,7 @@ class ManualInputTest:
             self._deadline = self._clock() + .25
             self._sequence = 0
             self._value = None
+            self._pending = None
             return self._session
 
     def update(self, session, sequence, forward, turn):
@@ -45,6 +48,8 @@ class ManualInputTest:
             self._sequence = sequence
             self._deadline = self._clock() + .25
             self._value = {"forward": forward, "turn": turn, "sequence": sequence}
+            # HTTP受理時刻を保持する。後段タイマーで新規時刻に置き換えない。
+            self._pending = (self._clock(), time.time_ns(), float(forward), float(turn))
 
     def release(self, session):
         with self._lock:
@@ -53,6 +58,16 @@ class ManualInputTest:
                 raise ValueError("expired session")
             self._session = None
             self._value = None
+            self._pending = None
+
+    def publish_pending(self, publish):
+        """人工試験用の最新値を一度だけ渡す。解放・期限切れ後は渡さない。"""
+        with self._lock:
+            self._expire()
+            pending, self._pending = self._pending, None
+            if pending is not None and 0 <= self._clock() - pending[0] < .1:
+                # release/updateと同じlockで順序を確定。callbackはROS publishのみ。
+                publish(*pending[1:])
 
     def snapshot(self):
         with self._lock:

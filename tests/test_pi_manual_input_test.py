@@ -53,6 +53,24 @@ class TestManualInput(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.input.update(key, 2, 0, 0)
 
+    def test_pending_only_once_latest_and_release(self):
+        samples = []
+        key = self.input.open()
+        self.input.update(key, 1, .25, .5)
+        self.input.update(key, 2, .5, -.25)
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[0][1:], (.5, -.25))
+        self.input.update(key, 3, 0, 0)
+        self.now = .1
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 1)
+        self.input.update(key, 4, 1, 1)
+        self.input.release(key)
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 1)
+
     def test_rejected_input_does_not_extend_deadline(self):
         key = self.input.open()
         self.now = .2

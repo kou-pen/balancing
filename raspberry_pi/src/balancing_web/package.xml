@@ -7,6 +7,7 @@
   <license>License not yet specified</license>
   <buildtool_depend>ament_python</buildtool_depend>
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>balancing_interfaces</exec_depend>
   <exec_depend>rosbag2</exec_depend>
   <exec_depend>rosbag2_storage_mcap</exec_depend>
