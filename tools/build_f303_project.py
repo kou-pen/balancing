@@ -57,7 +57,7 @@ def verify_metadata():
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "runF303CanCycle(application, canPort, input, applyOffOnly, nullptr, nullptr)" in bridge
+    assert "runF303CanCycle(application, canPort, input, applyBoard, nullptr, nullptr)" in bridge
     assert "canPort.configure(*can)" in bridge and "canPort.start(" not in bridge
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
@@ -71,7 +71,9 @@ def verify_metadata():
     assert "mainConfirmed" not in bridge
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
-    assert "!output.prechargeOn && !output.mainOn" in gpio
+    assert "F303BoardGpio boardGpio{}" in bridge
+    assert "activeOutputsVerified_ && allowed" in gpio
+    assert "GPIOB->BSRR = requested" in gpio
     assert main.index("HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET)") < main.index("GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;")
     print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary", flush=True)
 
@@ -123,7 +125,7 @@ def build(mode, toolchain):
                  "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
                  "balancing_f303_capture_reset_flags", "F303Watchdog::start",
                  "F303Watchdog::refreshAfterCycle", "HAL_IWDG_Init", "HAL_IWDG_Refresh",
-                 "F303BoardGpio::takeInputs", "F303BoardGpio::applyOffOnly", "HAL_GPIO_EXTI_Callback"):
+                 "F303BoardGpio::takeInputs", "F303BoardGpio::apply", "HAL_GPIO_EXTI_Callback"):
         assert name in symbols, name
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
