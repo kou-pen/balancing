@@ -9,12 +9,9 @@ namespace {
 using balancing::power::Application;
 using balancing::power::CycleInput;
 
-// 回路の極性は照合済み。実装・導通確認・定数は未検証なので投入禁止を維持。
+// 実機設定・出力許可は別承認。既定ApplicationとGPIOの両境界で投入禁止。
 Application application{};
 balancing::power::F303BoardGpio boardGpio{};
-bool applyOffOnly(void*, const balancing::power::BoardOutput& output) noexcept {
-    return boardGpio.applyOffOnly(output);
-}
 balancing::power::F303Watchdog watchdog{};
 constexpr balancing::power::F303WatchdogConfig watchdogConfig{}; // 実機承認まで無効
 balancing::power::F303CanPort canPort{};
@@ -30,6 +27,16 @@ volatile bool inputError{};
 volatile std::uint32_t pendingTicks{};
 std::uint32_t lastMs{};
 std::uint64_t elapsedMs{};
+
+// GPIO適用中の新規周期・ADC異常・未処理CAN停止を検査する。
+// F303BoardGpioのIRQ排他内からのみ呼ぶ。
+bool activeCommitAllowed(void*) noexcept {
+    return !inputError && pendingTicks == 0 && timerHandle &&
+           !__HAL_TIM_GET_FLAG(timerHandle, TIM_FLAG_UPDATE) && !canPort.blocksCommit();
+}
+bool applyBoard(void*, const balancing::power::BoardOutput& output) noexcept {
+    return boardGpio.apply(output, activeCommitAllowed, nullptr);
+}
 
 // IRQから呼ぶ。取得時刻を保存し、poll時刻で再刻印しない。
 void capture(unsigned offset) noexcept {
@@ -83,11 +90,16 @@ extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef* adc) {
     if (adc == adcHandle) {
         inputError = true;
         observedValid = false;
+        boardGpio.forceOff();
     }
 }
 extern "C" void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer) {
-    if (timer == timerHandle && pendingTicks != std::numeric_limits<std::uint32_t>::max())
-        ++pendingTicks; // 滞留周期を追いつき実行せずApplicationへ通知数を渡す。
+    if (timer == timerHandle) {
+        if (pendingTicks != std::numeric_limits<std::uint32_t>::max())
+            ++pendingTicks;
+        // 滞留周期を追いつき実行しない。欠落を検知した時点でOFF要求。
+        if (pendingTicks > 1) boardGpio.forceOff();
+    }
 }
 
 extern "C" void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* can) {
@@ -96,6 +108,8 @@ extern "C" void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* can) {
     const auto primask = __get_PRIMASK();
     __disable_irq();
     canPort.capture();
+    // 明示停止は次のApplication周期を待たず出力を落とす。イベント自体は保持。
+    if (canPort.shutdownPending()) boardGpio.forceOff();
     __set_PRIMASK(primask);
 }
 extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
@@ -145,8 +159,8 @@ extern "C" void balancing_f303_poll(void) {
     input.hardwareFault = gpio.hardwareFault;
     input.shutdownPending = !gpio.estopOk || gpio.hardwareFault;
     // BRAKE_ACTIVEは観測のみ。主電源導通の代替にはしない。
-    // OFF専用適用を接続。CAN開始と送信許可、IWDG有効化は未接続。
-    const auto result = balancing::power::runF303CanCycle(application, canPort, input, applyOffOnly, nullptr, nullptr);
+    // 出力適用は接続済み。既定GPIO設定はON禁止。CAN開始/送信許可/IWDGは未接続。
+    const auto result = balancing::power::runF303CanCycle(application, canPort, input, applyBoard, nullptr, nullptr);
     // 実GPIOの適用・最終確認は未接続。許可関数もnullptrなので更新しない。
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr);
 }

@@ -13,12 +13,23 @@ struct F303GpioInputs {
     bool brakeActive{};
 };
 
-/** @brief V3のGPIO入力とOFF専用出力。物理導通の確認やONは未実装。
+/** @brief V3 GPIO入力と出力適用。既定はON禁止、物理導通は確認しない。
  * @warning 発注版との差分・実装状態と物理遮断は実機確認が必要。
  * @spec{BOARD-F303-001}
  */
 class F303BoardGpio {
 public:
+    /** @brief 起動固定の出力許可。既定はfalse、実機検証後のみtrue。
+     * @spec{BOARD-F303-001}
+     */
+    explicit F303BoardGpio(bool activeOutputsVerified = false) noexcept
+        : activeOutputsVerified_(activeOutputsVerified) {}
+
+    /** @brief GPIO以外の周期・通信停止の最終確認。IRQ排他内で短時間に評価。
+     * @spec{BOARD-F303-001}
+     */
+    using CommitAllowed = bool (*)(void*) noexcept;
+
     /** @brief EXTI falling edgeから安全入力のイベントを保存し両ENをLowにする。
      * @param pins HALのEXTI pin mask。安全入力以外は無視する。
      * @warning ON/状態遷移をISRで行わない。
@@ -32,15 +43,25 @@ public:
      */
     F303GpioInputs takeInputs() noexcept;
 
-    /** @brief OFF要求のみ適用する。ON要求は必ず拒否して両ENをLowにする。
-     * @return OFF出力ラッチとモードを確認でき、論理要求が受理された場合true。
-     * @warning 物理MOSFET導通/遮断の確認ではない。
+    /** @brief GPIO要求を一回のBSRR書込みで適用し、前後の安全入力を再確認。
+     * @param output BoardIOが生成した論理要求。
+     * @param allowed 周期・通信の追加確認。能動要求では必須。
+     * @return 適用成功。拒否時は両ENをLow要求する。
+     * @warning ODRの確認は物理MOSFETの導通/遮断確認ではない。
      * @spec{BOARD-F303-001}
      */
-    bool applyOffOnly(const BoardOutput& output) noexcept;
+    bool apply(const BoardOutput& output, CommitAllowed allowed = nullptr,
+               void* context = nullptr) noexcept;
+
+    /** @brief 両ENを同時にLow要求する。ISRでも使用可能、ONは行わない。
+     * @pre GPIOBクロック有効。状態遷移はApplicationで処理する。
+     * @spec{BOARD-F303-001}
+     */
+    static void forceOff() noexcept;
 
 private:
+    bool safetyClear() const noexcept;
+    const bool activeOutputsVerified_;
     volatile std::uint16_t falling_{};
-    static void forceOff() noexcept;
 };
 } // namespace balancing::power
