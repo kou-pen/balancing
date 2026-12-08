@@ -47,7 +47,7 @@ struct OperatorEvents {
     bool arm{false};
     bool disarm{false};
     bool clearFault{false};
-    bool clearFaultAuthorized{false};
+    bool clearFaultAuthorized{false}; // 上位で原因解消・停止・観測を確認した当該周期限りの許可
 };
 
 struct SequenceInterlocks {

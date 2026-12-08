@@ -1,4 +1,5 @@
 #include "balancing/app/DriveExecution.hpp"
+#include <algorithm>
 
 namespace balancing {
 namespace {
@@ -71,6 +72,19 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
         if (lastTick_ && now<=*lastTick_)
             input.observedFaults=input.observedFaults|FaultFlags::ControlTiming;
         if (!lastTick_ || now>*lastTick_) lastTick_=now;
+    }
+
+    if (input.operations.clearFault && sequence_.state()==RobotState::Fault) {
+        const auto record=sequence_.currentFault();
+        const auto axes=motors_.rs06Status(now);
+        // FAULT解除は非駆動への遷移であり、停止指令の受付だけを根拠にしない。
+        // 4軸のTx後の新規Reset報告と、車輪の新規ゼロ送達・旧送信終端が必要。
+        input.operations.clearFaultAuthorized &= configured_ && record &&
+            input.observedFaults==FaultFlags::None && !input.armFeedback.stopPending &&
+            std::all_of(axes.begin(),axes.end(),[](const auto& a) {
+                return a.disableConfirmed && a.feedbackFresh && !a.stopPending &&
+                       !a.motorFault && !a.stopTxFailed;
+            }) && tx_.stopDeliveryReady(record->occurredAtUs,now,config_.c620TxTimeoutUs);
     }
 
     // 両モードとも推定とRobotSequenceは同一のControlCycleを一度だけ実行。

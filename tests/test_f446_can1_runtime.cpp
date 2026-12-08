@@ -748,7 +748,7 @@ int main(int argc, char** argv)
             res=advance();
             assert(!outputs.main&&!outputs.pre&&powerResult.power.state==f303::PowerState::Fault);
             assert(res.first.control.sequence.state==RobotState::Fault&&res.second.current==0);
-            // FAULTの電源再投入後も、F446解除許可が未接続なので自動復帰しない。
+            // 電源を再投入しても自動復帰しない。RS06は故意にRunning報告を続ける。
             wait([&]{return fresh()&&state().power->value.state==WirePowerState::Fault;});
             operate(pi::Operation::PowerOn);
             reply(ResultCode::Accepted);
@@ -760,11 +760,34 @@ int main(int argc, char** argv)
             wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Fault;});
             assert(pi::operationRejection(pi::Operation::Arm,0,state()));
             assert(!motion.accept({at+101,.3,.1},state(),at+101));
-            // 実機未検証の解除許可を試験で捏造せず、最後に再度両基板を停止。
+            // 停止後の新規Reset報告が戻っても、先ほどの拒否要求は再実行しない。
+            running=false;
+            for (unsigned i=0;i<4;++i) {
+                res=advance();
+                assert(res.first.control.sequence.state==RobotState::Fault);
+            }
+            operate(pi::Operation::ClearFault);
+            res=advance();
+            assert(res.first.control.sequence.state==RobotState::Disarmed &&
+                   res.first.outputInhibited && res.second.current==0 && res.second.torque==0);
+            reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Disarmed;});
+            assert(state().robot->value.faultBits==0);
+            assert(!motion.accept({at+101,.3,.1},state(),at+101));
+            // 拒否済みstampは消費されるため、次周期の新規中立で復帰する。
+            // 解除だけではARMしない。別の明示ARMで初めて運転可能。
+            advance();
+            velocity(0,0); advance(); velocity(0,0); advance();
+            operate(pi::Operation::Arm);
+            res=advance();
+            assert(res.first.control.sequence.state==RobotState::Arming);
+            running=true; reply(ResultCode::Accepted);
+            wait([&]{return fresh()&&state().robot->value.state==WireRobotState::Balancing;});
+            // 最後に再度両基板を停止。
             operate(pi::Operation::EmergencyStop);
             res=advance();
             assert(!outputs.main&&!outputs.pre&&res.first.control.sequence.state==RobotState::Fault);
-            std::puts("PASS three-peer SIL: DISARM, explicit re-ARM, POWER_OFF, ESTOP and guarded FAULT recovery");
+            std::puts("PASS three-peer SIL: guarded CLEAR_FAULT rejection, explicit recovery and separate ARM");
             return 0;
         }
         if (reference || referenceDisabled) {

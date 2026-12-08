@@ -120,6 +120,15 @@ public:
      * @spec{BEHAV-001}
      */
     void withdraw() noexcept;
+    /** @brief 旧周期送信が全て終端し、FAULT発生以降の新規ゼロ送達が有効か。
+     * @param faultAtUs FAULTラッチ時刻 [us]。
+     * @param nowUs 同じ時計の評価時刻 [us]。
+     * @param maxAgeUs 既存の車輪送達監視期限 [us]。0は拒否。
+     * @return 停止用ゼロの照合済み送達証跡がある場合true。物理停止の証明ではない。
+     * @spec{BEHAV-001}
+     */
+    bool stopDeliveryReady(std::uint64_t faultAtUs,std::uint64_t nowUs,
+                           std::uint64_t maxAgeUs) const noexcept;
     /** @brief 記録済み送信異常を一度取り出す。
      * @spec{BEHAV-001}
      */
@@ -138,6 +147,9 @@ private:
     std::array<bool,5> queuedDriving_{},acceptedDriving_{};
     std::array<MotorPeriodicTxStatus,5> status_{};
     std::optional<std::uint64_t> activeSince_{};
+    // withdrawは旧駆動を停止用ゼロに読み替えない。実際のqueueZeroの印だけを引き継ぐ。
+    bool queuedZero_{},acceptedZero_{};
+    std::optional<std::uint64_t> lastZeroAcceptedUs_{},lastZeroSentUs_{};
     bool driving_{},fault_{};
 };
 

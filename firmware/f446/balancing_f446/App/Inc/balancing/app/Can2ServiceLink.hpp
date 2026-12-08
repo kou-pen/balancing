@@ -67,6 +67,9 @@ public:
      */
     void onPortStatus(CanBus,CanEventKind,std::uint64_t atUs) noexcept;
     /** @brief 一周期の入力を取得。解除許可は上位が決める。
+     * @param nowUs 周期時刻 [us]。
+     * @param state 更新前の運転状態。
+     * @param clearFaultAuthorized 上位の新規観測による解除候補許可。最終判断ではない。
      * @pre completeCycleと対で一度ずつ呼ぶ。
      * @spec{BEHAV-001}
      */
