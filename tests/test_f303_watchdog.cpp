@@ -54,9 +54,12 @@ int main() {
     resetFixture();
     {
         F303Watchdog w;
-        rcc.CSR=0x2c000000u; w.captureResetFlags();
-        rcc.CSR=0; w.captureResetFlags();
-        CHECK(w.resetFlags()==0x2c000000u);
+        rcc.CSR=0x2c000003u; w.captureResetFlags();
+        CHECK(rcc.CSR==3u); // リセット履歴だけを消費しLSIなどの下位ビットを保存。
+        rcc.CSR=RCC_CSR_SFTRSTF; w.captureResetFlags();
+        CHECK(rcc.CSR==RCC_CSR_SFTRSTF); // 二重捕捉で今回の履歴を消さない。
+        CHECK(w.resetFlags()==0x2c000003u);
+        CHECK(w.resetCause(RCC_CSR_PORRSTF|RCC_CSR_PINRSTF)==ResetCause::AbnormalOrUnknown);
         CHECK(w.start({})==S::Disabled && initCalls==0);
         CHECK(w.start(config)==S::Failed && initCalls==0);
         CHECK(!w.refreshAfterCycle({true,true,true},1,allow,nullptr));
@@ -71,6 +74,26 @@ int main() {
         F303Watchdog w; w.captureResetFlags();
         flash.OBR=0; // 自動起動のoption byte。無効設定でも成功扱いしない。
         CHECK(w.start({})==S::Failed && initCalls==0);
+    }
+    resetFixture();
+    {
+        F303Watchdog w;
+        CHECK(w.resetCause(RCC_CSR_PORRSTF)==ResetCause::AbnormalOrUnknown);
+    }
+    // 人工POR/PINパターンは実機確定値ではない。全リセットフラグの組合せを確認。
+    constexpr std::uint32_t flags[] = {RCC_CSR_PORRSTF,RCC_CSR_PINRSTF,RCC_CSR_V18PWRRSTF,
+        RCC_CSR_OBLRSTF,RCC_CSR_SFTRSTF,RCC_CSR_IWDGRSTF,RCC_CSR_WWDGRSTF,RCC_CSR_LPWRRSTF};
+    for (unsigned bits=0; bits<256; ++bits) {
+        F303Watchdog w; rcc.CSR=1;
+        std::uint32_t raw=0;
+        for (unsigned i=0;i<8;++i) if (bits & (1u<<i)) raw|=flags[i];
+        rcc.CSR|=raw; w.captureResetFlags();
+        CHECK(rcc.CSR==1 && w.resetFlags()==(raw|1));
+        CHECK(w.resetCause({})==ResetCause::AbnormalOrUnknown);
+        for (const auto pattern : {RCC_CSR_PORRSTF,RCC_CSR_PORRSTF|RCC_CSR_PINRSTF})
+            CHECK(w.resetCause(pattern)==(raw==pattern?ResetCause::BatteryConnection:ResetCause::AbnormalOrUnknown));
+        CHECK(w.resetCause(RCC_CSR_PINRSTF)==ResetCause::AbnormalOrUnknown);
+        CHECK(w.resetCause(raw|RCC_CSR_IWDGRSTF)==ResetCause::AbnormalOrUnknown);
     }
     resetFixture();
     for (auto cfg : {F303WatchdogConfig{true,false,32,124},F303WatchdogConfig{true,true,3,124},

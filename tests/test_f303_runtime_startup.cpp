@@ -134,7 +134,15 @@ int main(){
     HAL_ADC_ConvHalfCpltCallback(&adc); HAL_TIM_PeriodElapsedCallback(&timer);
     balancing_f303_poll();
     CHECK(b.ODR==0 && !called("refresh"));
+    // 模擬ODRをHighにして、ADC IRQより先にDMA完了が来た場合の即時OFFを検証。
+    b.ODR=enables;
+    adc.flags=ADC_FLAG_OVR;
+    HAL_ADC_ConvHalfCpltCallback(&adc);
+    CHECK(b.ODR==0);
+    adc.flags=0;
+    b.ODR=enables;
     HAL_ADC_ErrorCallback(&adc);
+    CHECK(b.ODR==0);
     ++tick; HAL_TIM_PeriodElapsedCallback(&timer); balancing_f303_poll();
     CHECK(b.ODR==0 && !called("refresh"));
     std::cout<<"PASS F303 startup ordering, cleanup, disabled default bridge and one-shot startup\n";

@@ -29,10 +29,14 @@ constexpr std::uint32_t CAN_FLAG_RQCP0=0x500, CAN_FLAG_TXOK0=0x501, CAN_FLAG_ALS
     CAN_FLAG_RQCP2=0x510, CAN_FLAG_TXOK2=0x511, CAN_FLAG_ALST2=0x512, CAN_FLAG_TERR2=0x513;
 // IWDGアダプタのレジスタとHAL入口。実際のリセットは発生させない。
 struct RCC_TypeDef { std::uint32_t CSR{}; };
+constexpr std::uint32_t RCC_CSR_V18PWRRSTF=1u<<23, RCC_CSR_OBLRSTF=1u<<25,
+    RCC_CSR_PINRSTF=1u<<26, RCC_CSR_PORRSTF=1u<<27, RCC_CSR_SFTRSTF=1u<<28,
+    RCC_CSR_IWDGRSTF=1u<<29, RCC_CSR_WWDGRSTF=1u<<30, RCC_CSR_LPWRRSTF=1u<<31;
 struct FLASH_TypeDef { std::uint32_t OBR{}; };
 struct DBGMCU_TypeDef { std::uint32_t APB1FZ{}; };
 struct IWDG_TypeDef {};
 extern RCC_TypeDef* RCC;
+inline void __HAL_RCC_CLEAR_RESET_FLAGS() { RCC->CSR &= 0x007fffffu; }
 extern FLASH_TypeDef* FLASH;
 extern DBGMCU_TypeDef* DBGMCU;
 extern IWDG_TypeDef* IWDG;

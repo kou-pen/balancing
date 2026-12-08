@@ -6,7 +6,9 @@ inline int adc1Token, tim2Token, canToken;
 inline void* ADC1=&adc1Token;
 inline void* TIM2=&tim2Token;
 inline void* CAN=&canToken;
-struct ADC_HandleTypeDef { void* Instance{ADC1}; };
+struct ADC_HandleTypeDef { void* Instance{ADC1}; std::uint32_t flags{}; };
+constexpr std::uint32_t ADC_FLAG_OVR=1u<<4;
+inline bool __HAL_ADC_GET_FLAG(ADC_HandleTypeDef* a,std::uint32_t f){return (a->flags&f)!=0;}
 struct TIM_HandleTypeDef { void* Instance{TIM2}; std::uint32_t flags{}; };
 constexpr std::uint32_t ADC_SINGLE_ENDED=0, TIM_FLAG_UPDATE=1;
 inline void __HAL_TIM_CLEAR_FLAG(TIM_HandleTypeDef* t,std::uint32_t f){t->flags&=~f;}

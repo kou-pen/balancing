@@ -34,7 +34,7 @@ def verify_metadata():
     for key, value in expected.items():
         assert values.get(key) == value, (key, values.get(key), value)
     assert "ADC2" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
-    for irq in ("EXTI3", "EXTI4", "EXTI9_5", "USB_HP_CAN_TX", "USB_LP_CAN_RX0",
+    for irq in ("ADC1_2", "EXTI3", "EXTI4", "EXTI9_5", "USB_HP_CAN_TX", "USB_LP_CAN_RX0",
                 "CAN_SCE", "TIM2", "DMA1_Channel1"):
         assert values["NVIC." + irq + "_IRQn"].startswith("true")
     meta = ET.parse(PROJECT / ".cproject")
@@ -57,8 +57,8 @@ def verify_metadata():
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "runF303CanCycle(application, canPort, input," in bridge
-    assert "applyBoard, canCommitAllowed, &applied)" in bridge
+    assert "runF303CanCycle(*application, canPort, input," in bridge
+    assert "applyBoard, canCommitAllowed, forceOff, &applied)" in bridge
     startup = (PROJECT / "App/Src/balancing/power/F303Startup.cpp").read_text()
     assert "startF303Peripherals(runtimeConfig" in bridge
     assert "if (config.canEnabled)" in startup and "port.start(config.txDeadlineMs)" in startup
@@ -73,7 +73,10 @@ def verify_metadata():
     assert "IWDG" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
     assert "MX_IWDG_Init(" not in main
     gpio = (PROJECT / "App/Src/balancing/power/F303BoardGpio.cpp").read_text()
-    assert "Application application{runtimeConfig.application}" in bridge
+    assert "std::optional<Application> application;" in bridge
+    assert "appConfig.resetCause = watchdog.resetCause(runtimeConfig.batteryResetFlags);" in bridge
+    assert "application.emplace(appConfig);" in bridge
+    assert "std::optional<std::uint32_t> batteryResetFlags{}" in config
     assert "mainConfirmed" not in bridge
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
@@ -81,7 +84,14 @@ def verify_metadata():
     assert "activeOutputsVerified_ && allowed" in gpio
     assert "GPIOB->BSRR = requested" in gpio
     assert main.index("HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET)") < main.index("GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;")
-    print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary", flush=True)
+    # 例外経路は通常制御やHALの状態に依存せず、待機前に両ENを落とす。
+    irq = (PROJECT / "Core/Src/stm32f3xx_it.c").read_text()
+    for name in ("NMI", "HardFault", "MemManage", "BusFault", "UsageFault"):
+        body = irq.split("void " + name + "_Handler(void)", 1)[1].split("while (1)", 1)[0]
+        assert "exception_power_off();" in body, name
+    assert "GPIOB->BRR = (uint32_t)(MCU_PRECHARGE_EN_Pin | MCU_MAIN_EN_Pin);" in irq
+    assert "__HAL_RCC_GPIOB_IS_CLK_ENABLED()" in irq
+    print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary / exception handlers", flush=True)
 
 
 def build(mode, toolchain):
@@ -123,7 +133,7 @@ def build(mode, toolchain):
     symbols = subprocess.check_output([str(toolchain / "arm-none-eabi-nm"), "-C", str(elf)], text=True)
     for name in ("balancing_f303_start", "balancing_f303_poll", "Application::runCycle",
                  "PowerCan::step", "PowerMonitor::evaluate", "PowerController::step",
-                 "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler",
+                 "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler", "ADC1_2_IRQHandler",
                  "EXTI3_IRQHandler", "EXTI4_IRQHandler", "EXTI9_5_IRQHandler",
                  "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
                  "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback",
@@ -137,7 +147,16 @@ def build(mode, toolchain):
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
                     "-j", ".isr_vector", str(elf), str(vector)], check=True)
-    sp, reset = struct.unpack_from("<II", vector.read_bytes())
+    vectors = vector.read_bytes()
+    # ADC1_2_IRQn=18。weak Default_Handlerへの結合では合格させない。
+    adc_irq = re.search(r"^([0-9a-fA-F]+) T ADC1_2_IRQHandler$", symbols, re.M)
+    assert adc_irq, "ADC1_2_IRQHandler must be strong"
+    assert struct.unpack_from("<I", vectors, (16+18)*4)[0] == (int(adc_irq.group(1),16)|1)
+    # CPU例外ベクタも強い実装を指していることを検査。
+    for index, name in enumerate(("NMI", "HardFault", "MemManage", "BusFault", "UsageFault"), 2):
+        handler = re.search(r"^([0-9a-fA-F]+) T " + name + r"_Handler$", symbols, re.M)
+        assert handler and struct.unpack_from("<I", vectors, index*4)[0] == (int(handler.group(1),16)|1), name
+    sp, reset = struct.unpack_from("<II", vectors)
     assert sp == 0x20008000 and 0x08000000 <= reset < 0x08020000 and reset & 1
     subprocess.run([str(toolchain / "arm-none-eabi-size"), str(elf)], check=True)
     print(f"PASS {mode} ARM project link and vectors; DO NOT FLASH", flush=True)
