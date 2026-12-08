@@ -176,7 +176,7 @@ IWDGのC ABIはF446Watchdog.hppに同居。GPIOアダプタの宣言はStatusInd
 
 ## 6. F303電源基板
 
-`firmware/f303/balancing_f303/App/{Inc,Src}/balancing/power/` に次の10ファイルを収録。
+`firmware/f303/balancing_f303/App/{Inc,Src}/balancing/power/` に電源論理コアとHAL境界を収録。
 
 | ファイル | 責務 |
 |---|---|
@@ -191,7 +191,7 @@ IWDGのC ABIはF446Watchdog.hppに同居。GPIOアダプタの宣言はStatusInd
 | [application.hpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f303/balancing_f303/App/Inc/balancing/power/application.hpp) | 周期入力・出力適用接続点・周期結果 |
 | [application.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f303/balancing_f303/App/Src/balancing/power/application.cpp) | 4モジュールの周期統合、送信候補とIWDG更新許可 |
 
-BoardIOとapplicationの論理部分を実装。CubeMX生成Core/Driversと既存Appを統合した入力検証用構成はレビュー中。`App/Inc/balancing_f303_bridge.h` がC/C++境界、`App/Src/balancing/power/F303InputBridge.cpp` がADC DMA完了・TIM2通知の採取とapplication呼出しを担当。出力適用・CAN送信・IWDGは未接続。[生成プロジェクト検証](../verification/f303-cube-project-host.md)。STM32CubeF3のARMリンク試験は[開発環境検証](../verification/f303-cube-environment.md)を参照。将来構成と決定理由は[F303仕様](../specs/boards/f303_power.md)、試験は[Controller](../verification/f303-power-controller-host.md)・[Monitor](../verification/f303-power-monitor-host.md)・[PowerCan](../verification/f303-power-can-host.md)・[BoardIO](../verification/f303-board-io-host.md)・[application](../verification/f303-application-host.md)の検証記録を参照。
+BoardIOとapplicationの論理部分を実装。CubeMX生成Core/Driversと既存Appを統合した入力検証用構成は#136で統合済み。`F303CanPort.hpp/.cpp` は電源CAN専用のフィルタ・FIFO採取・受信バッチと停止イベント保持・送信候補のHAL受付を担当（レビュー版、起動処理から未接続）。[CAN HAL検証](../verification/f303-can-port-host.md)。`App/Inc/balancing_f303_bridge.h` がC/C++境界、`App/Src/balancing/power/F303InputBridge.cpp` がADC DMA完了・TIM2通知の採取とapplication呼出しを担当。出力適用・CAN送信・IWDGは未接続。[生成プロジェクト検証](../verification/f303-cube-project-host.md)。STM32CubeF3のARMリンク試験は[開発環境検証](../verification/f303-cube-environment.md)を参照。将来構成と決定理由は[F303仕様](../specs/boards/f303_power.md)、試験は[Controller](../verification/f303-power-controller-host.md)・[Monitor](../verification/f303-power-monitor-host.md)・[PowerCan](../verification/f303-power-can-host.md)・[BoardIO](../verification/f303-board-io-host.md)・[application](../verification/f303-application-host.md)の検証記録を参照。
 
 ## 7. Raspberry Pi — パッケージ別ファイル一覧
 

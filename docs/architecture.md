@@ -34,7 +34,7 @@ flowchart LR
     IO -. 実GPIO未接続 .-> OUT["電源回路"]
 </pre>
 
-各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成をレビュー中。電源出力・CAN送信・IWDGは未接続。
+各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートをレビュー中（起動処理から未接続）。電源出力・実CAN送受信・IWDGは未接続。
 
 ## Raspberry Pi — ROS 2の構成
 
