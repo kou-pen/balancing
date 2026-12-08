@@ -1,4 +1,5 @@
 #include "balancing_f446_imu_bridge.h"
+#include "balancing_app_bridge.h"
 #include "balancing/device/ImuObservation.hpp"
 #include "balancing/device/MotorObservation.hpp"
 
@@ -34,8 +35,11 @@ extern "C" void balancing_f446_imu_poll(void)
     if (!runtime) return;
     const auto now=balancing::observationClockUs();
     if (!now) { runtime->attitude.invalidate(); return; }
-    runtime->sensor.poll(*now);
+    const bool stopped=balancing_app_imu_recovery_allowed();
     if (runtime->sensor.state()==balancing::Bno055State::Failed) runtime->attitude.invalidate();
+    runtime->sensor.poll(*now,stopped);
+    if (runtime->sensor.state()==balancing::Bno055State::Failed) runtime->attitude.invalidate();
+    else if (stopped && runtime->attitude.recoveryRequired()) runtime->attitude.reset();
     if (const auto sample=runtime->sensor.takeSample()) {
         // 実機静止を証明する上位入力は未接続。自動でバイアスを学習させない。
         runtime->attitude.accept(*sample,false,*now);

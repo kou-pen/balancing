@@ -52,7 +52,8 @@ static bool validConfig(const AttitudeFilterConfig& c) noexcept
            c.gravity_max_m_s2 > c.gravity_min_m_s2 &&
            std::isfinite(c.gyro_alpha) &&
            c.gyro_alpha >= 0.0f && c.gyro_alpha < 1.0f &&
-           std::isfinite(c.max_sample_dt_s) && c.max_sample_dt_s > 0.0f;
+           std::isfinite(c.max_sample_dt_s) && c.max_sample_dt_s > 0.0f &&
+           std::isfinite(c.stationary_gyro_max_rad_s) && c.stationary_gyro_max_rad_s > 0.0f;
 }
 
 static bool mappedSample(const ImuMount& map, const ImuSample& sample,
@@ -129,17 +130,26 @@ bool addStaticSample(AttitudeFilterState& filter, const ImuSample& sample,
      * 静止が外部で確認されたサンプルだけをバイアスの平均に使う。
      * 同じセンサ値を再度読んだだけならカウントを増やさない。
      */
-    if (!filter.initialized || filter.bias_ready ||
-        !stationary_proven || !new_measurement_proven ||
-        stamp_us > now_us ||
-        (filter.has_last_calibration_stamp &&
-         stamp_us <= filter.last_calibration_stamp_us)) {
-        return false;
-    }
+    if (!filter.initialized || filter.bias_ready) return false;
+    const auto discardAccumulation=[&] {
+        filter.gyro_sum_rad_s={};
+        filter.bias_samples_collected=0;
+    };
+    // 重複・旧報告では状態を変えない。真の新規観測で静止が崩れたら積算を破棄。
+    if (!new_measurement_proven || stamp_us>now_us ||
+        (filter.has_last_calibration_stamp && stamp_us<=filter.last_calibration_stamp_us)) return false;
+    if (filter.has_last_calibration_stamp &&
+        static_cast<double>(stamp_us-filter.last_calibration_stamp_us)*1e-6 >
+            filter.config.max_sample_dt_s) discardAccumulation();
+    filter.last_calibration_stamp_us=stamp_us;
+    filter.has_last_calibration_stamp=true;
+    if (!stationary_proven) { discardAccumulation(); return false; }
     float a[3];
     float gyro[3];
     if (!mappedSample(filter.config.mount, sample, a, gyro) ||
-        !gravityUsable(filter.config, a)) {
+        !gravityUsable(filter.config, a) ||
+        std::hypot(std::hypot(gyro[0],gyro[1]),gyro[2]) > filter.config.stationary_gyro_max_rad_s) {
+        discardAccumulation();
         return false;
     }
 
@@ -278,20 +288,45 @@ bool update(AttitudeFilterState& filter, const ImuSample& sample,
 } // namespace attitude_math
 
 ImuAttitudeSource::ImuAttitudeSource(const AttitudeFilterConfig& config) noexcept
-    : failed_{!attitude_math::initialize(filter_,config)}
-{}
+{ (void)attitude_math::initialize(filter_,config); }
+
+void ImuAttitudeSource::invalidate() noexcept
+{
+    recoveryRequired_=true;
+    filter_.latest.valid=false;
+    if (!filter_.bias_ready) {
+        filter_.gyro_sum_rad_s={};
+        filter_.bias_samples_collected=0;
+    }
+}
+
+void ImuAttitudeSource::reset(bool recalibrate) noexcept
+{
+    if (!filter_.initialized) return;
+    if (recalibrate) {
+        const auto config=filter_.config;
+        (void)attitude_math::initialize(filter_,config);
+    }
+    filter_.latest.valid=false;
+    recoveryRequired_=false;
+    // 過去の測定時刻は保持し、再シード後も同一観測を再使用しない。
+}
 bool ImuAttitudeSource::accept(const TimedImuSample& s,bool stationaryProven,std::uint64_t nowUs) noexcept
 {
-    if (failed_ || !s.newMeasurementProven || s.earliestUs>s.completedAtUs ||
-        s.completedAtUs>nowUs || nowUs-s.earliestUs>=50000) return false;
+    if (!filter_.initialized || recoveryRequired_ || !s.newMeasurementProven ||
+        s.earliestUs>s.completedAtUs || s.completedAtUs>nowUs ||
+        nowUs-s.earliestUs>=50000 ||
+        (lastAcceptedStamp_ && s.earliestUs<=*lastAcceptedStamp_)) return false;
+    lastAcceptedStamp_=s.earliestUs;
     if (!filter_.bias_ready) {
         return attitude_math::addStaticSample(filter_,s.value,stationaryProven,true,s.earliestUs,nowUs);
     }
-    // 同一報告や古い時刻を再積分しない。新規証明済みの異常測定では姿勢をラッチ無効化。
-    if (filter_.latest.valid && s.earliestUs<=filter_.latest.stamp_us) return false;
+    // 最初の重力シード失敗は待機を続ける。運転中の連続性喪失は無効化し、
+    // 非駆動状態で明示resetされるまで別の姿勢を出力しない。
+    const bool hadEstimate=filter_.latest.valid;
     AttitudeEstimate estimate{};
     if (!attitude_math::update(filter_,s.value,true,s.earliestUs,nowUs,estimate)) {
-        failed_=true;
+        if (hadEstimate) invalidate();
         return false;
     }
     return true;
@@ -299,7 +334,7 @@ bool ImuAttitudeSource::accept(const TimedImuSample& s,bool stationaryProven,std
 ImuAttitude ImuAttitudeSource::attitude(std::uint64_t nowUs) const noexcept
 {
     const auto& e=filter_.latest;
-    const bool valid=!failed_ && e.valid && e.stamp_us<=nowUs;
+    const bool valid=!recoveryRequired_ && e.valid && e.stamp_us<=nowUs;
     return {e.stamp_us,e.pitch_rad,e.roll_rad,e.pitch_rate_rad_s,e.roll_rate_rad_s,
             e.yaw_rate_rad_s,valid,valid && nowUs-e.stamp_us<50000};
 }

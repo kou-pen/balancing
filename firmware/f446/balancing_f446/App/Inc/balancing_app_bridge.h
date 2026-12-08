@@ -16,6 +16,11 @@ extern "C" {
  */
 bool balancing_app_init(void);
 
+/** @brief 非駆動状態でのIMU復旧許可。ARMING/BALANCING中はfalse。
+ * @spec{BOARD-F446-001}
+ */
+bool balancing_app_imu_recovery_allowed(void);
+
 /**
  * @brief TIM7の500 Hzイベントをメインループで消費した際に呼ぶ。
  * @spec{BOARD-F446-001}

@@ -176,6 +176,13 @@ public:
         observation_.armReadiness.configuration=driveIssues_|motorIssues_;
     }
 
+    bool imuRecoveryAllowed() const noexcept
+    {
+        return initialized_ && control_ &&
+            (control_->sequence.state()==RobotState::Disarmed ||
+             control_->sequence.state()==RobotState::Fault);
+    }
+
     bool resetWheelReference() noexcept
     {
         // 診断値から運転許可を作らない。状態機械の現在状態と未消費操作を
@@ -542,6 +549,11 @@ std::optional<ApplicationObservation> applicationObservation() noexcept
 extern "C" {
 
 /* CubeMX CからC++を初期化するブリッジ。リンク境界以外の処理を持たない。 */
+bool balancing_app_imu_recovery_allowed(void)
+{
+    return balancing::application.imuRecoveryAllowed();
+}
+
 bool balancing_app_init(void)
 {
     // 明示設定済みなら既存構成を保持。既定初期化の拒否はmainへ返す。
