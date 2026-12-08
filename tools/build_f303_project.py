@@ -58,6 +58,11 @@ def verify_metadata():
     assert "canPort.configure(*can)" in bridge and "canPort.start(" not in bridge
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
+    assert main.index("balancing_f303_capture_reset_flags();") < main.index("HAL_Init();")
+    assert "watchdogConfig{}" in bridge
+    assert "watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr)" in bridge
+    assert "IWDG" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
+    assert "MX_IWDG_Init(" not in main
     print("PASS generated .ioc / C++ metadata / input-only boundary", flush=True)
 
 
@@ -105,7 +110,9 @@ def build(mode, toolchain):
                  "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
                  "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback",
                  "runF303CanCycle", "F303CanPort::configure", "F303CanPort::capture",
-                 "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback"):
+                 "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
+                 "balancing_f303_capture_reset_flags", "F303Watchdog::start",
+                 "F303Watchdog::refreshAfterCycle", "HAL_IWDG_Init", "HAL_IWDG_Refresh"):
         assert name in symbols, name
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",

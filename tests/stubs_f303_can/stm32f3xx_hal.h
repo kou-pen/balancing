@@ -26,6 +26,25 @@ constexpr std::uint32_t CAN_IT_TX_MAILBOX_EMPTY=1;
 constexpr std::uint32_t CAN_FLAG_RQCP0=0x500, CAN_FLAG_TXOK0=0x501, CAN_FLAG_ALST0=0x502, CAN_FLAG_TERR0=0x503,
     CAN_FLAG_RQCP1=0x508, CAN_FLAG_TXOK1=0x509, CAN_FLAG_ALST1=0x50a, CAN_FLAG_TERR1=0x50b,
     CAN_FLAG_RQCP2=0x510, CAN_FLAG_TXOK2=0x511, CAN_FLAG_ALST2=0x512, CAN_FLAG_TERR2=0x513;
+// IWDGアダプタのレジスタとHAL入口。実際のリセットは発生させない。
+struct RCC_TypeDef { std::uint32_t CSR{}; };
+struct FLASH_TypeDef { std::uint32_t OBR{}; };
+struct DBGMCU_TypeDef { std::uint32_t APB1FZ{}; };
+struct IWDG_TypeDef {};
+extern RCC_TypeDef* RCC;
+extern FLASH_TypeDef* FLASH;
+extern DBGMCU_TypeDef* DBGMCU;
+extern IWDG_TypeDef* IWDG;
+constexpr std::uint32_t FLASH_OBR_IWDG_SW=0x100, DBGMCU_APB1_FZ_DBG_IWDG_STOP=0x1000;
+constexpr std::uint32_t IWDG_PRESCALER_4=0, IWDG_PRESCALER_8=1, IWDG_PRESCALER_16=2,
+    IWDG_PRESCALER_32=3, IWDG_PRESCALER_64=4, IWDG_PRESCALER_128=5, IWDG_PRESCALER_256=6,
+    IWDG_WINDOW_DISABLE=0xfff;
+struct IWDG_HandleTypeDef {
+    IWDG_TypeDef* Instance{};
+    struct { std::uint32_t Prescaler{}, Reload{}, Window{}; } Init;
+};
+HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*);
+HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*);
 std::uint32_t HAL_GetTick();
 bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*, std::uint32_t);
 void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*, std::uint32_t);

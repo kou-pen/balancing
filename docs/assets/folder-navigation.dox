@@ -240,6 +240,7 @@
 | [f303-can-port-host.md](../verification/f303-can-port-host.md) | 電源CAN用HALポートの模擬試験 |
 | [f303-can-cycle-host.md](../verification/f303-can-cycle-host.md) | CANと1 kHz周期の統合・送信再確認 |
 | [f303-can-tx-host.md](../verification/f303-can-tx-host.md) | TX終端・期限・取消監視の模擬検証 |
+| [f303-watchdog-host.md](../verification/f303-watchdog-host.md) | IWDG起動・周期完了更新の模擬検証 |
 | [f303-application-host.md](../verification/f303-application-host.md) | F303全論理モジュールの周期統合とF446対向試験 |
 | [f303-f446-power-sil.md](../verification/f303-f446-power-sil.md) | F303 1 kHz・F446 500 Hzの電源連携SIL |
 | [pi-can-peer-host.md](../verification/pi-can-peer-host.md) | Pi CAN受信境界のホスト検証 |
@@ -783,6 +784,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | <a href="PowerCan_8hpp_source.html">PowerCan.hpp</a> | 周期受信バッチと送信候補・公開API |
 | <a href="F303CanPort_8hpp_source.html">F303CanPort.hpp</a> | 電源CAN HAL境界と受信スナップショット |
 | <a href="F303CanCycle_8hpp_source.html">F303CanCycle.hpp</a> | CAN周期統合の入口と送信許可契約 |
+| <a href="F303Watchdog_8hpp_source.html">F303Watchdog.hpp</a> | IWDG固定設定・起動状態・周期更新契約 |
 | <a href="BoardIO_8hpp_source.html">BoardIO.hpp</a> | 出力直前の安全条件とLED論理出力 |
 | <a href="application_8hpp_source.html">application.hpp</a> | 周期入力・出力適用接続点・周期結果 |
 */
@@ -817,6 +819,7 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 | <a href="PowerCan_8cpp_source.html">PowerCan.cpp</a> | CAN要求集約・操作応答・状態報告 |
 | <a href="F303CanPort_8cpp_source.html">F303CanPort.cpp</a> | 完全一致フィルタ・FIFO採取・停止保持・TX受付と終端/期限回収 |
 | <a href="F303CanCycle_8cpp_source.html">F303CanCycle.cpp</a> | 周期受信・Application実行・適用後再確認と送信受付 |
+| <a href="F303Watchdog_8cpp_source.html">F303Watchdog.cpp</a> | リセット原因保存・IWDG起動・周期更新と失敗保持 |
 | <a href="BoardIO_8cpp_source.html">BoardIO.cpp</a> | 出力要求の整合確認・LED点滅 |
 | <a href="f303_2balancing__f303_2App_2Src_2balancing_2power_2application_8cpp_source.html">application.cpp</a> | 4モジュールの周期統合と完了条件 |
 */

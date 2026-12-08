@@ -324,7 +324,24 @@ sequenceDiagram
     end
 </pre>
 
-既定mainはフィルタ設定のみでCAN開始APIを呼ばず、出力適用・送信許可の両方にnullptrを渡す。実基板の即時遮断ISR、IWDGは未接続。TX監視レビュー版はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
+既定mainはフィルタ設定のみでCAN開始APIを呼ばず、出力適用・送信許可の両方にnullptrを渡す。実基板の即時遮断ISRは未接続。IWDG起動・周期更新は下記のレビュー版（既定無効）。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
+
+## F303 IWDG起動・更新（レビュー版）
+
+<pre class="mermaid">
+flowchart TD
+    R["main: RCC CSR保存"] --> I["HAL・ADC DMA・TIM2初期化"]
+    I --> S{"F303Watchdog.start"}
+    S -->|既定無効| C["1 kHz Application"]
+    S -->|明示設定で開始成功| C
+    S -->|起動失敗| E["Error_Handler"]
+    C --> G{"正常完了・新規周期・最終確認成立?"}
+    G -->|IWDG開始済み・成立| W["HAL_IWDG_Refresh"]
+    G -->|未成立/無効| N["更新なし"]
+    W -->|失敗| N
+</pre>
+
+正常完了したFAULT保持周期も更新対象。IRQや周期通知なしのpollからは更新しない。既定設定は無効かつ再確認コールバック未接続。リセット原因は生値保存のみで、PORフラグから自動投入を推論しない。期限・LSI・物理遮断は実機確認後。
 
 ## Raspberry PiのROS 2操作インターフェース（試験モード接続）
 
