@@ -46,6 +46,7 @@ public:
     /** @brief GPIO要求を一回のBSRR書込みで適用し、前後の安全入力を再確認。
      * @param output BoardIOが生成した論理要求。
      * @param allowed 周期・通信の追加確認。能動要求では必須。
+     * @param context 追加確認関数へ渡す呼出側の文脈。
      * @return 適用成功。拒否時は両ENをLow要求する。
      * @warning ODRの確認は物理MOSFETの導通/遮断確認ではない。
      * @spec{BOARD-F303-001}
