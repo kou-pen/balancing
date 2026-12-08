@@ -331,6 +331,50 @@ void testHostOnly500HzPipeline()
     assert(result.desiredMotorState == DesiredMotorState::StopAll);
 }
 
+void testClearFaultNeedsCurrentRecoveryConditions()
+{
+    ObservationFixture samples;
+    StateEstimator estimator{estimatorFixture()};
+    BalanceControl control{controlFixture()};
+    RobotSequence sequence{{50000,true}};
+    MotorCommand converter{motorFixture()};
+    ControlCycle cycle{estimator,sequence,control,converter};
+    ControlTickInput tick{};
+    tick.interlocks=simulatedInterlocks().interlocks;
+    tick.firstElapsed=2000us;
+    tick.observations=samples.observation(2000);
+    tick.observedFaults=FaultFlags::EmergencyStop;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observedFaults=FaultFlags::None;
+    tick.operations.clearFault=true;
+    tick.operations.clearFaultAuthorized=true; // 上位の候補許可だけでは解除しない
+    tick.observations=samples.observation(4000);
+    tick.observations.imu.fresh=false;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observations=samples.observation(6000);
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observations=samples.observation(8000);
+    tick.interlocks.mechanism=MechanismSafety::Safe;
+    tick.interlocks.powerReady=false;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observations=samples.observation(10000);
+    tick.interlocks.powerReady=true;
+    tick.armFeedback.stopPending=true;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observations=samples.observation(12000);
+    tick.armFeedback.stopPending=false;
+    tick.operations.disarm=true;
+    assert(cycle.step(tick).sequence.state==RobotState::Fault);
+    tick.observations=samples.observation(14000);
+    tick.operations.disarm=false;
+    tick.operations.arm=true; // 同周期ARMは再開に流用しない
+    const auto recovered=cycle.step(tick);
+    assert(recovered.sequence.state==RobotState::Disarmed);
+    assert(recovered.sequence.desiredMotorState==DesiredMotorState::StopAll);
+    assert(!recovered.motorCommandPreview && sequence.lastResolvedFault());
+}
+
 void testEstimatorFailurePreventsControl()
 {
     ObservationFixture samples;
@@ -635,6 +679,7 @@ int main()
     testGasCylinderFailureStopsCurrentCycle();
     testHostOnly500HzPipeline();
     testEstimatorFailurePreventsControl();
+    testClearFaultNeedsCurrentRecoveryConditions();
     testEndToEnd500HzSilRunner();
     testSilSensorFaultAndClockRegression();
     testMotorConversionFailureTriggersSameCycleFault();

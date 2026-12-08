@@ -1828,6 +1828,32 @@ void testSharedMotorPeriodicTx()
     assert(tx.summary()[0].failed==1);
     assert(tx.service(CanBus::Can1,link,2303).result==ScheduledTxResult::Accepted);
     assert(!tx.takeFault());
+    a.occupy(0);
+    finish(a,CanBus::Can1,0,CAN_TSR_TXOK0,2304);
+    // 解除用の証跡は単なる最後のCAN2送信完了ではない。
+    tx.beginActive(2400,4000,2000);tx.markDriving();
+    assert(tx.queue(CanBus::Can2,{CanFrame{0x200,{1},8,false}},1,2400));
+    assert(tx.service(CanBus::Can2,link,2400).result==ScheduledTxResult::Accepted);
+    b.occupy(0);tx.withdraw();
+    assert(!tx.stopDeliveryReady(2401,2401,2000));
+    finish(b,CanBus::Can2,0,CAN_TSR_TXOK0,2402); // 中止前の非ゼロが遅延Sent
+    assert(!tx.stopDeliveryReady(2401,2402,2000));
+    assert(tx.queueZero(2403));
+    assert(!tx.stopDeliveryReady(2401,2403,2000));
+    assert(tx.service(CanBus::Can2,link,2403).result==ScheduledTxResult::Accepted);
+    b.occupy(0);
+    assert(!tx.stopDeliveryReady(2401,2404,2000));
+    finish(b,CanBus::Can2,0,CAN_TSR_TXOK0,2404);
+    assert(tx.stopDeliveryReady(2401,2404,2000));
+    assert(!tx.stopDeliveryReady(2404,2404,2000)); // 受付はFAULTより前
+    assert(!tx.stopDeliveryReady(2401,2403,2000)); // 未来終端
+    assert(!tx.stopDeliveryReady(2401,2404,0));
+    assert(tx.stopDeliveryReady(2401,4403,2000) && !tx.stopDeliveryReady(2401,4404,2000));
+    assert(tx.queueZero(4405));
+    assert(tx.service(CanBus::Can2,link,4405).result==ScheduledTxResult::Accepted);
+    b.occupy(0);
+    finish(b,CanBus::Can2,0,CAN_TSR_TERR0,4406);
+    assert(tx.takeFault() && !tx.stopDeliveryReady(2401,4406,2000));
 }
 
 void testDiagnosticPartsWithScheduler()
