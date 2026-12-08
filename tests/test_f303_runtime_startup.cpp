@@ -78,7 +78,12 @@ HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*,std::uint32_t,CAN_RxHe
 HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderTypeDef*,const std::uint8_t*,std::uint32_t*){CHECK(false);return HAL_ERROR;}
 bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*,std::uint32_t){return false;}
 void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*,std::uint32_t){}
-HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){CHECK(timerRunning && dmaRunning);return record("watchdog");}
+HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
+    // LSI同期が複数制御周期かかってもTIM2/ADCトリガはまだ開始しない。
+    CHECK(!timerRunning && dmaRunning);
+    tick += 3;
+    return record("watchdog");
+}
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
 int main(){
     // 人工設定は周辺起動経路だけを確認。実機閾値・期限として採用しない。
@@ -95,11 +100,13 @@ int main(){
         if(ok){
             CHECK(dmaRunning && timerRunning && can.State==HAL_CAN_STATE_LISTENING);
             CHECK(w.state()==F303WatchdogState::Started);
-            CHECK(calls.back()=="watchdog" && calls[14]=="calibrate" && calls[15]=="dma");
+            CHECK(calls.back()=="timer" && calls[14]=="calibrate" && calls[15]=="dma");
+            CHECK(std::find(calls.begin(),calls.end(),"watchdog")<std::find(calls.begin(),calls.end(),"timer"));
             CHECK(std::find(calls.begin(),calls.end(),"can")<std::find(calls.begin(),calls.end(),"timer"));
         }else{
             CHECK(!dmaRunning && !timerRunning && can.State!=HAL_CAN_STATE_LISTENING);
-            if(failure!="watchdog") CHECK(!called("watchdog"));
+            if(failure!="watchdog" && failure!="timer") CHECK(!called("watchdog"));
+            if(failure=="watchdog") CHECK(!called("timer"));
             if(failure=="timer" || failure=="watchdog") CHECK(called("can-deinit"));
         }
     }
