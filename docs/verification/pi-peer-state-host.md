@@ -31,3 +31,9 @@ tests/test_pi_peer_state.cpp を作成し、ルートCMakeとtools/run_host_test
 Doxygenは既知の日本語翻訳警告のみ。PeerState.hpp/.cppのソースリンクとフォルダページの生成を確認した。ROS 2はVMに未導入のためament/colcon、Zenoh、vcan、実機通信は未検証。
 
 前回の88/88合格は#111時点の証拠であり、今回の変更後の合格ではない。
+
+## Gemini PI-5対応（2026-12-08、Issue #154）
+
+基準 master 1181837、ソース ef4492d、回帰試験 5f3e845。停止要求前のinvalidateと新規要求の登録が同じusに起きた場合、従来のrecentは同時刻を拒否し照合待ち自体を登録できなかった。ローカルの呼出順が確定している新規引渡しを、外部受信時刻の不確実な観測とは分離した。失効は既存pendingを消去し、同時刻以後の登録は新番号だけ、応答は引渡し・失効より厳密に後、逆行・期限到達・重複番号は従来どおり拒否する。実送信許可、CAN仕様、安全設定の変更なし。
+
+追加回帰は修正前にPowerOff同時刻登録でFAIL（LastTest.log 1524行）、修正後CTest 102/102 PASS。対象UBSanは独立CMake設定（CMAKE_CXX_FLAGS=-fsanitize=undefined -fno-sanitize-recover=all、リンクに-fsanitize=undefined）でpeer_state_tests 1/1 PASS。全通常/UBSanスクリプトはjob cb0e58847cef4e50でF446既存統合試験のUBSanコンパイルが30秒期限に達し中断（テストのFAILではない）。全スクリプト完走とは扱わない。colcon 4/4 PASS（job 2868629f98174a1b）、隔離vcan終了0、最終VCAN integration PASS（job 0ead3de094bb479c）。終了処理時のZenoh session closed警告あり。実機未実施。
