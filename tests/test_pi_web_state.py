@@ -50,10 +50,11 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
         self.clock.advance(1)
         self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
-        self.assertEqual(self.state.snapshot()["power"]["values"], {})
+        self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 2)
         self.state.update("power", self.report(state=2))
-        self.clock.advance(250_000)
+        self.clock.advance(500_000)
         self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
+        self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 2)
 
     def test_invalid_and_old_status(self):
         self.state.update("power", self.report(state=2))
@@ -84,12 +85,27 @@ class TestMonitor(unittest.TestCase):
         self.state.update("power", self.report(state=2))
         old = self.report(state=2)
         self.clock.wall += 1_000_000_000
-        self.assertEqual(self.state.snapshot()["power"]["quality"], "unknown")
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
+        self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 2)
         self.state.update("power", old)
-        self.assertEqual(self.state.snapshot()["power"]["quality"], "unknown")
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
         self.clock.advance(1)
         self.state.update("power", self.report(state=2))
         self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
+
+    def test_backward_jump_retains_stale_and_accepts_new_epoch(self):
+        self.state.update("power", self.report(state=3, fault_bits=42))
+        old = self.report(state=0)
+        self.clock.wall -= 100_000_000_000
+        stale = self.state.snapshot()["power"]
+        self.assertEqual(stale["quality"], "stale")
+        self.assertEqual(stale["values"]["fault_bits"], 42)
+        self.state.update("power", old)
+        self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 3)
+        self.clock.advance(1000)
+        self.state.update("power", self.report(state=0))
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
+        self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 0)
 
 
 if __name__ == "__main__":

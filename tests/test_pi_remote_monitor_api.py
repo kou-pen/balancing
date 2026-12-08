@@ -26,6 +26,9 @@ def run():
     for path in ("/", "/api/state", "/api/recording", "/api/operation", "/api/input-test", "/static/monitor.js"):
         assert client.get(path, base_url=base, environ_overrides=external).status_code == 200
     assert client.get("/api/state", base_url="http://invalid.example", environ_overrides=external).status_code == 403
+    assert client.get("/api/recording", base_url="http://localhost", environ_overrides=external).status_code == 403
+    assert client.get("/api/operation", base_url=base, environ_overrides=external).json["token"] is None
+    assert client.get("/api/input-test", base_url=base, environ_overrides=external).json["token"] is None
     for h in ({"Origin": base}, {**headers, "Origin": "http://invalid.example"}):
         assert client.post("/api/recording/start", base_url=base, environ_overrides=external,
                            json=body, headers=h).status_code == 403

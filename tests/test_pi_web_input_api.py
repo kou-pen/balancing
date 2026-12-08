@@ -10,7 +10,8 @@ def run():
     state = MonitorState()
     test = ManualInputTest(lambda: clock[0])
     disabled = create_app(state, None).test_client()
-    token = disabled.get("/api/input-test").json["token"]
+    assert disabled.get("/api/input-test").json["token"] is None
+    token = "invalid"
     assert not disabled.get("/api/input-test").json["enabled"]
     assert disabled.post("/api/input-test/open", json={}, headers={"X-Recording-Token":token}).status_code == 403
     client = create_app(state, None, manual_input=test).test_client()

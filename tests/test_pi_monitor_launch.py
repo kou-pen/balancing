@@ -15,6 +15,7 @@ import rclpy
 import rosbag2_py
 from can_msgs.msg import Frame
 from rclpy.serialization import deserialize_message
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from balancing_interfaces.msg import PowerStatus
 from test_pi_ros_receive import peer_config, stop
 
@@ -49,6 +50,9 @@ def run(directory, *, isolated_vcan=False):
                 bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
                 bus.bind((INTERFACE,))
                 pub = None
+                raw = []
+                raw_sub = node.create_subscription(Frame, "from_can_bus", raw.append,
+                    QoSProfile(depth=128, reliability=ReliabilityPolicy.BEST_EFFORT))
             else:
                 pub = node.create_publisher(Frame, "from_can_bus", 10)
 
@@ -120,15 +124,39 @@ def run(directory, *, isolated_vcan=False):
 
             if isolated_vcan:
                 # バスが無通信でもROSノードは状態を周期配信する。最後の値を
-                # Webが新規の状態として扱わず、期限切れで数値を消すことを確認。
+                # Webは期限切れを表示し、最後の値を保持する。
                 expired = until(lambda: v if (v := get("/api/state")["power"])["quality"] == "stale"
                                 else None, "vcan status expires on HTTP", 3)
-                assert not expired["values"], expired
+                assert expired["values"]["sequence"] == 42, expired
                 # 新規フレームだけで復帰することを実バス経由で確認する。
                 send(43)
                 until(lambda: (v := get("/api/state")["power"])["quality"] == "fresh"
                       and v["values"]["sequence"] == 43, "vcan status recovery on HTTP", .5)
                 print("PASS vcan silence expires Web status; fresh frame recovers", flush=True)
+
+                # 1500fps相当の標準C620報告を混載し、kernel filterより後に出ないことを確認。
+                raw.clear()
+                start = time.monotonic()
+                for i in range(150):
+                    assert bus.send(struct.pack("=IB3x8s", 0x200+(i%3), 8, bytes(8))) == 16
+                    if i % 15 == 0:
+                        send(43)
+                    target = start+(i+1)/1500
+                    time.sleep(max(0, target-time.monotonic()))
+                send(44)
+                until(lambda: (v := get("/api/state")["power"])["quality"] == "fresh"
+                      and v["values"]["sequence"] == 44 and any(f.id == 0x0840BC03 for f in raw),
+                      "filtered mixed bus traffic", 2)
+                assert all(f.is_extended or f.is_error for f in raw), raw
+                print("PASS launch kernel filters exclude C620 standard traffic", flush=True)
+                # vcanへの人工Bus-Off error frame。物理バスは開かない。
+                assert bus.send(struct.pack("=IB3x8s", 0x20000040, 8, bytes(8))) == 16
+                until(lambda: any(f.is_error for f in raw), "CAN error frame forwarded", 2)
+                until(lambda: get("/api/state")["power"]["quality"] == "stale", "CAN error invalidation", .5)
+                send(45)
+                until(lambda: (v := get("/api/state")["power"])["quality"] == "fresh"
+                      and v["values"]["sequence"] == 45, "CAN error recovery", 2)
+                print("PASS vcan CAN error delivery and observation recovery", flush=True)
 
             topic = ns + "/power/status"
             status = until(lambda: s if topic in (s := get("/api/recording"))["available"] else None,
@@ -148,8 +176,12 @@ def run(directory, *, isolated_vcan=False):
                 send(seq)
                 time.sleep(.03)
             # Launch全体をSIGINT終了。Webのfinallyが独立recorderを閉じることを検証。
-            launch.send_signal(signal.SIGINT)
-            assert launch.wait(timeout=18) == 0, "launch shutdown"
+            # 不完全HTTPヘッダを保持したまま終了してもbagを確定する。
+            with socket.create_connection(("127.0.0.1", http_port), timeout=1) as incomplete:
+                incomplete.sendall(b"GET /api/state HTTP/1.1\r\nHost: localhost\r\n")
+                time.sleep(.1)
+                launch.send_signal(signal.SIGINT)
+                assert launch.wait(timeout=18) == 0, "launch shutdown with incomplete HTTP"
             assert (path / "metadata.yaml").is_file()
             reader = rosbag2_py.SequentialReader()
             reader.open(rosbag2_py.StorageOptions(uri=str(path), storage_id="mcap"),

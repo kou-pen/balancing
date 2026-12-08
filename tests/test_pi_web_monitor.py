@@ -104,11 +104,11 @@ def run(directory):
         print("PASS all ten ROS topics and exact HTTP values", flush=True)
         publish("power", fresh=False)
         until(lambda: state()["power"]["quality"] == "stale", "upstream stale")
-        assert state()["power"]["values"] == {}
+        assert state()["power"]["values"]["state"] == actual["power"]["values"]["state"]
         publish("power")
         until(lambda: state()["power"]["quality"] == "fresh", "fresh recovery")
         until(lambda: all(v["quality"] == "stale" for v in state().values()), "publisher silence")
-        assert all(not v["values"] for v in state().values())
+        assert all(v["values"] for v in state().values())
         print("PASS upstream invalidation, recovery and independent ROS silence expiry", flush=True)
         assert not node.count_publishers("cmd_vel") and not node.count_publishers("to_can_bus")
         print("PASS no command publishers", flush=True)

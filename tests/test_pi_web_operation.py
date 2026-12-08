@@ -82,7 +82,8 @@ def run(directory):
               "--bag-dir",str(directory/"bags1"),*args,"-r","__node:=monitor_test"])
         disabled=until(lambda:get(url0),"default web")
         assert not disabled["enabled"]
-        post(url0,disabled["token"],1,expected=403)
+        assert disabled["token"] is None
+        post(url0,"invalid",1,expected=403
         status=until(lambda:(s if (s:=get(url))["ready"] else None),"test service ready")
         token=status["token"]
         post(url,"invalid",1,expected=403)
