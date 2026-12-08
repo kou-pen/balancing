@@ -45,8 +45,12 @@ private:
 
     static ClockPair clockPair() {
         using namespace std::chrono;
-        return {duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count(),
-                duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count()};
+        for (unsigned i=0;;++i) {
+            const auto before=duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+            const auto wall=duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+            const auto after=duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
+            if (after-before<=1000000 || i==2) return {wall,before+(after-before)/2};
+        }
     }
 
     ClockPair checkedClock() {
@@ -57,7 +61,10 @@ private:
         if (wallElapsed < 0 || steadyElapsed < 0 ||
             std::llabs(wallElapsed - steadyElapsed) > 20000000) {
             boundaryNs_ = current.wallNs;
-            // 過去に受理したstampの上限は維持し、再受理を防ぐ。
+            // 新しい時計区間を開始し、鮮度期限1回分は候補を破棄する。
+            // 人工試験用。同じstampを持つ別時計区間の完全な識別はできない。
+            lastAcceptedNs_=0;
+            resumeNs_=current.steadyNs+maxAgeNs_;
         }
         lastClock_ = current;
         return current;
@@ -69,7 +76,7 @@ private:
         if (stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
         const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec;
         // 起動以前・未来・期限到達・重複/逆順の指令を新規入力とみなさない。
-        if (stampNs <= boundaryNs_ || stampNs <= lastAcceptedNs_ ||
+        if (current.steadyNs<resumeNs_ || stampNs <= boundaryNs_ || stampNs <= lastAcceptedNs_ ||
             stampNs > current.wallNs || current.wallNs - stampNs >= maxAgeNs_) return;
         const auto& linear = value.twist.linear;
         const auto& angular = value.twist.angular;
@@ -84,7 +91,7 @@ private:
 
     std::int64_t maxAgeNs_{};
     std::int64_t boundaryNs_{};
-    std::int64_t lastAcceptedNs_{};
+    std::int64_t lastAcceptedNs_{},resumeNs_{};
     ClockPair lastClock_{};
     rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr output_;
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr input_;

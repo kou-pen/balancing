@@ -19,6 +19,7 @@
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <limits>
@@ -48,6 +49,8 @@ using namespace std::chrono;
 class CanReceiveNode final : public rclcpp::Node {
 public:
     CanReceiveNode() : Node("balancing_can_receive") {
+        if (get_parameter("use_sim_time").as_bool())
+            throw std::invalid_argument("CAN kernel timestamps require system time");
         // 初期試験値。実機での通信期限は別途検証・確定する。
         // 稼働中の設定変更でPeerStateの期限とROSパラメータが乖離しないよう読取専用。
         statusAgeUs_ = readAge("status_max_age_ms", 500);
@@ -89,8 +92,6 @@ public:
         }
         // 速度候補は通常監視から分離し、明示した人工試験だけで購読・発行する。
         if (declare_parameter<bool>("enable_motion_test", false, testMode)) {
-            if (get_parameter("use_sim_time").as_bool())
-                throw std::invalid_argument("motion test requires system time");
             const auto age = readAge("motion_max_age_ms", 100);
             rcl_interfaces::msg::ParameterDescriptor limits;
             limits.read_only = true;
@@ -126,9 +127,14 @@ private:
      * @spec{BOARD-PI-001}
      */
     static ClockPair clockPair() {
-        const auto wall = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
-        const auto steady = duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
-        return {wall, static_cast<std::uint64_t>(steady)};
+        // 単調時計で壁時計を挟み、プリエンプションによる採取のずれを小さくする。
+        for (unsigned i=0;;++i) {
+            const auto before=duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+            const auto wall=duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
+            const auto after=duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+            if (after-before<=1000 || i==2)
+                return {wall,static_cast<std::uint64_t>(before+(after-before)/2)};
+        }
     }
 
     std::uint64_t readAge(const char* name, std::int64_t defaultMs) {
@@ -193,9 +199,13 @@ private:
         // 大きな時刻補正（20 ms超）を検知したら旧データを失効する。
         // 小さな補正・未通知の欠落・送信元の真正性までは保証できない。
         const auto wallDelta = clock.wallNs - lastClock_.wallNs;
-        const auto steadyDelta = static_cast<std::int64_t>(clock.steadyUs - lastClock_.steadyUs) * 1000;
-        if (wallDelta < 0 || std::llabs(wallDelta - steadyDelta) > 20000000) {
+        const auto steadyDelta = (static_cast<std::int64_t>(clock.steadyUs) -
+                                  static_cast<std::int64_t>(lastClock_.steadyUs))*1000;
+        if (wallDelta < 0 || steadyDelta<0 || std::llabs(wallDelta - steadyDelta) > 20000000) {
             invalidate(clock);
+            lastMotionStampNs_=0;
+            // 人工試験専用。旧キューを消費するため鮮度期限1回分は速度候補を止める。
+            motionResumeUs_=clock.steadyUs+motionMaxAgeUs_;
         }
         lastClock_ = clock;
         return clock;
@@ -217,7 +227,7 @@ private:
         if (age > clock.steadyUs) return;
         const auto receivedUs = clock.steadyUs - age;
         if (input.is_error) {
-            if (age < statusAgeUs_) {
+            if (age < std::max(statusAgeUs_,responseAgeUs_)) {
                 invalidate(clock);
                 publishStatus(clock.steadyUs);
             }
@@ -231,7 +241,7 @@ private:
         if (stampNs <= lastStampNs_[index]) return;
 
         if (std::holds_alternative<protocol::NodeId>(*decoded)) {
-            if (age < statusAgeUs_) {
+            if (age < std::max(statusAgeUs_,responseAgeUs_)) {
                 invalidate(clock);
                 publishStatus(clock.steadyUs);
             }
@@ -256,8 +266,10 @@ private:
                     return static_cast<std::uint8_t>(v.result);
                 }, *matched);
                 finishOperation(msg::OperationResult::MATCHED, wire);
-                // 受理応答の後に新しい状態報告を待つ。要求以前のON/DISARMEDで次の操作を通さない。
-                invalidate(clock);
+                // 応答のバス時刻を境界にする。後続の状態が同じROSキューにあっても捨てない。
+                peer_.invalidateAt(receivedUs,clock.steadyUs);
+                if (motion_) motion_->invalidate(clock.steadyUs);
+                wallBoundaryNs_=std::max<std::int64_t>(wallBoundaryNs_,stampNs);
                 publishStatus(clock.steadyUs);
             }
             return;
@@ -369,7 +381,7 @@ private:
         expireOperation(clock);
         updateMotionBoundary(clock);
         const auto& stamp = value.header.stamp;
-        if (!motionState_ || stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
+        if (clock.steadyUs<motionResumeUs_ || !motionState_ || stamp.sec < 0 || stamp.nanosec >= 1000000000U) return;
         const auto stampNs = static_cast<std::int64_t>(stamp.sec) * 1000000000LL + stamp.nanosec;
         if (stampNs <= wallBoundaryNs_ || stampNs <= lastMotionStampNs_ || stampNs > clock.wallNs) return;
         // 換算時の丸め・時計採取誤差で同じROS stampを再受理しない。
@@ -391,7 +403,12 @@ private:
         candidate.is_extended = frame->extended;
         candidate.dlc = frame->dlc;
         candidate.data = frame->data;
-        motionOut_->publish(candidate);
+        try { motionOut_->publish(candidate); }
+        catch (const std::exception& e) {
+            invalidate(checkedClock());
+            publishStatus(clockPair().steadyUs);
+            RCLCPP_ERROR(get_logger(),"motion candidate publish failed: %s",e.what());
+        }
     }
 
     void publishStatus(std::uint64_t nowUs) {
@@ -404,7 +421,7 @@ private:
         power.request_pending = snapshot.powerPending;
         if (snapshot.power) {
             const auto& sample = *snapshot.power;
-            power.sample_age_us = nowUs - sample.receivedAtUs;
+            power.sample_age_us = nowUs>=sample.receivedAtUs ? nowUs-sample.receivedAtUs : std::numeric_limits<std::uint64_t>::max();
             power.state = static_cast<std::uint8_t>(sample.value.state);
             power.flags = sample.value.flags;
             power.fault_bits = sample.value.faultBits;
@@ -418,7 +435,7 @@ private:
         robot.request_pending = snapshot.robotPending;
         if (snapshot.robot) {
             const auto& sample = *snapshot.robot;
-            robot.sample_age_us = nowUs - sample.receivedAtUs;
+            robot.sample_age_us = nowUs>=sample.receivedAtUs ? nowUs-sample.receivedAtUs : std::numeric_limits<std::uint64_t>::max();
             robot.state = static_cast<std::uint8_t>(sample.value.state);
             robot.source = static_cast<std::uint8_t>(sample.value.source);
             robot.flags = sample.value.flags;
@@ -433,7 +450,9 @@ private:
                        Message value, std::uint64_t receivedUs) {
         // stampは発行時刻。受信元時刻の絶対値ではなく経過usを渡す。
         value.stamp = now();
-        value.sample_age_us = clockPair().steadyUs - receivedUs;
+        const auto nowUs=clockPair().steadyUs;
+        if (nowUs<receivedUs) return;
+        value.sample_age_us = nowUs - receivedUs;
         if (value.sample_age_us < observationAgeUs_) publisher->publish(value);
     }
 
@@ -473,7 +492,7 @@ private:
 
     std::optional<MotionCandidate> motion_;
     std::optional<protocol::WireRobotState> motionState_;
-    std::uint64_t motionMaxAgeUs_{};
+    std::uint64_t motionMaxAgeUs_{}, motionResumeUs_{};
     std::int64_t lastMotionStampNs_{};
     rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr motionOut_;
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr motionIn_;

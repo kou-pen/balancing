@@ -10,12 +10,17 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
 from balancing_interfaces import msg
 from flask import Flask, jsonify, render_template, request, abort
-from werkzeug.serving import make_server
+from werkzeug.serving import make_server, WSGIRequestHandler
 
 from .state import MonitorState
 from .recorder import Recorder
 from .operation_test import OperationTest
 from .manual_input_test import ManualInputTest
+
+
+class MonitorRequestHandler(WSGIRequestHandler):
+    # 未完了HTTPヘッダで無期限に接続を占有しない。
+    timeout = 2
 
 
 class MonitorNode(Node):
@@ -63,7 +68,10 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
         if not allow_lan:
             if request.remote_addr != "127.0.0.1" or host not in ("127.0.0.1", "localhost"):
                 abort(403)
-        elif host != "localhost":
+        elif host == "localhost":
+            if request.remote_addr != "127.0.0.1":
+                abort(403)
+        else:
             # IPアドレスでの接続に絞り、任意の外部DNS名は受け付けない。
             try:
                 ipaddress.IPv4Address(host)
@@ -118,7 +126,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     @app.get("/api/operation")
     def operation_status():
         return jsonify(**(operation.snapshot() if operation is not None else
-                          {"enabled": False, "ready": False, "operations": []}), token=token)
+                          {"enabled": False, "ready": False, "operations": []}), token=token if operation is not None else None)
 
     @app.post("/api/operation/submit")
     def operation_submit():
@@ -136,7 +144,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     @app.get("/api/input-test")
     def input_status():
         return jsonify(**(manual_input.snapshot() if manual_input is not None else
-                          {"enabled": False, "active": False, "value": None}), token=token)
+                          {"enabled": False, "active": False, "value": None}), token=token if manual_input is not None else None)
 
     @app.post("/api/input-test/<action>")
     def input_action(action):
@@ -213,7 +221,9 @@ def main():
                 publisher.publish(message)
 
             node.create_timer(.01, lambda: manual_input.publish_pending(publish_input))
-        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan), threaded=True)
+        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan),
+                             threaded=True, request_handler=MonitorRequestHandler)
+        server.block_on_close = False
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         node.get_logger().info(f"Monitor and recording: http://{args.host}:{args.port}")
@@ -221,13 +231,18 @@ def main():
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
         pass
     finally:
-        if server is not None:
-            if worker is not None and worker.is_alive():
+        # HTTP受付停止後、ソケット回収より先に記録終了を確定する。
+        try:
+            if server is not None and worker is not None and worker.is_alive():
                 server.shutdown()
-                worker.join()
-            server.server_close()
-        if recorder is not None:
-            recorder.close()
+                worker.join(timeout=2)
+        finally:
+            try:
+                if recorder is not None:
+                    recorder.close()
+            finally:
+                if server is not None:
+                    server.server_close()
         if node is not None:
             node.destroy_node()
         if rclpy.ok():

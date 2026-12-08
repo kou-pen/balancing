@@ -7,7 +7,7 @@ import time
 # 初期監視値。CANノードの既定値に合わせるが、安全条件として使用しない。
 STATUS_LIMIT_US = 500_000
 OBSERVATION_LIMIT_US = 250_000
-STREAM_LIMIT_US = 250_000
+STREAM_LIMIT_US = 1_000_000
 
 STATUS_FIELDS = {
     "power": ("state", "flags", "fault_bits", "sequence", "request_pending"),
@@ -43,7 +43,10 @@ class MonitorState:
         if (wall < self._last_wall or steady < self._last_steady or
                 abs((wall - self._last_wall) - (steady - self._last_steady)) > 20_000_000):
             self._boundary = wall
-            self._samples.clear()
+            # 時計区間が変わっても最後の値を診断用に残す。
+            for sample in self._samples.values():
+                sample["fresh"] = False
+                sample["stamp_ns"] = 0
         self._last_wall, self._last_steady = wall, steady
         return wall, steady
 
@@ -107,6 +110,6 @@ class MonitorState:
                     "age_ms": None if age_us is None else round(age_us / 1000, 1),
                     "remaining_ms": min(limit - age_us, STREAM_LIMIT_US - stream_age_us) // 1000
                     if quality == "fresh" else 0,
-                    "values": dict(sample["values"]) if quality == "fresh" else {},
+                    "values": dict(sample["values"]),
                 }
             return result

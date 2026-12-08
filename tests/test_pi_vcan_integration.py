@@ -305,4 +305,9 @@ if __name__ == "__main__":
     executable = build_fixture()
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-three-peer-") as directory:
         run_full_operation(Path(directory), board_executable=executable)
+    # 同じROS/Python環境でHTTPルートの境界も回帰。物理CAN接続なし。
+    from test_pi_remote_monitor_api import run as run_remote_api
+    from test_pi_web_input_api import run as run_input_api
+    run_remote_api()
+    run_input_api()
     print("VCAN integration PASS")

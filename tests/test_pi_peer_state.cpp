@@ -39,6 +39,24 @@ CanFrame remoteRequest(RemoteRequestKind kind,std::uint16_t id) {
 
 int main() {
     {
+        // 応答の処理遅延中に次の電源状態も到着した場合、バス時刻を境界にする。
+        PeerState peer(timing);
+        CHECK(peer.acceptStatus(power(WirePowerState::Off),10,10));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,1),20));
+        CHECK(peer.acceptResponse(powerResult(PowerRequestKind::On,1),30,60));
+        peer.invalidateAt(30,60);
+        CHECK(!peer.snapshot(60).powerFresh);
+        CHECK(!peer.acceptStatus(power(WirePowerState::On),29,61));
+        CHECK(!peer.acceptStatus(power(WirePowerState::On),30,61));
+        CHECK(peer.acceptStatus(power(WirePowerState::Precharge),31,61));
+        CHECK(peer.snapshot(61).powerFresh);
+        CHECK(peer.snapshot(61).power->value.state==WirePowerState::Precharge);
+        peer.invalidate(62);
+        peer.invalidateAt(31,63);
+        CHECK(!peer.acceptStatus(power(WirePowerState::On),61,63));
+        CHECK(peer.acceptStatus(power(WirePowerState::Off),63,63));
+    }
+    {
         // 未設定期限では観測・通常応答待ちを有効化しない。
         PeerState peer;
         CHECK(!peer.acceptStatus(power(WirePowerState::On),0,0));

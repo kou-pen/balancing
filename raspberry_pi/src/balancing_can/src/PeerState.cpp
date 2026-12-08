@@ -19,6 +19,17 @@ void PeerState::invalidate(std::uint64_t nowUs) noexcept {
     robotRequest_.pending.reset();
 }
 
+void PeerState::invalidateAt(std::uint64_t receivedAtUs,std::uint64_t nowUs) noexcept {
+    if (!advance(nowUs) || receivedAtUs>nowUs) {
+        invalidate(nowUs);
+        return;
+    }
+    // 既存のより新しい失効境界を後退させない。
+    if (!invalidatedAt_ || receivedAtUs>*invalidatedAt_) invalidatedAt_=receivedAtUs;
+    powerRequest_.pending.reset();
+    robotRequest_.pending.reset();
+}
+
 bool PeerState::advance(std::uint64_t nowUs) noexcept {
     if (lastNow_ && nowUs < *lastNow_) {
         // 時刻逆行を契機に旧状態と応答待ちを失効させる。高水位を逆行させない。

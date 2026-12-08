@@ -277,15 +277,17 @@ def run(directory, board_executable=None):
         assert bytes(candidates[0].data) == frames[0][1]
         post("/api/input-test/update", body, 409)
         post("/api/input-test/release", {"session":session})
+        until(lambda: len(frames)==2 and len(candidates)==2, "release zero")
+        assert frames[-1] == (0x0880C401 | socket.CAN_EFF_FLAG, struct.pack(">ff",0.,0.))
         drain(.25)
-        assert len(frames) == 1 and len(candidates) == 1
+        assert len(frames) == 2 and len(candidates) == 2
         assert not get("/api/input-test")["active"]
         # 受信期限後は新しいHTTP入力であっても運動候補を出さない。
         until(lambda: get("/api/state")["robot"]["quality"] == "stale", "stale state")
         session = post("/api/input-test/open", {}, 201)["session"]
         post("/api/input-test/update", {**body,"session":session})
         drain(.2)
-        assert len(frames) == 1 and len(candidates) == 1
+        assert len(frames) == 2 and len(candidates) == 2
         print("PASS HTTP -> real mux/guard -> motion candidate -> real vcan; release/stale/no replay", flush=True)
 
         shutdown_launch(deactivate_sender=True)

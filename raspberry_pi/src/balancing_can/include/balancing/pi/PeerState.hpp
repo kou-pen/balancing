@@ -85,6 +85,10 @@ public:
      * @spec{BOARD-PI-001}
      */
     void invalidate(std::uint64_t nowUs) noexcept;
+    /** @brief 一致応答の受信境界で失効する。処理時刻より前の後続状態を受理可能。
+     * @spec{BOARD-PI-001}
+     */
+    void invalidateAt(std::uint64_t receivedAtUs,std::uint64_t nowUs) noexcept;
 
     /** @brief 状態の生値と鮮度を返す。期限ちょうどは失効。
      * @warning 旧値が残っていてもfresh=falseなら操作条件に使用しない。

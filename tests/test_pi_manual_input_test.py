@@ -69,7 +69,16 @@ class TestManualInput(unittest.TestCase):
         self.input.update(key, 4, 1, 1)
         self.input.release(key)
         self.input.publish_pending(lambda *v: samples.append(v))
-        self.assertEqual(len(samples), 1)
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(samples[-1][1:], (0.0, 0.0))
+        key = self.input.open()
+        self.input.update(key, 1, .5, .5)
+        self.now += .25
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.input.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(samples[-1][1:], (0.0, 0.0))
 
     def test_rejected_input_does_not_extend_deadline(self):
         key = self.input.open()
