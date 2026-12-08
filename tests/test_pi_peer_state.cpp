@@ -141,6 +141,33 @@ int main() {
         CHECK(!peer.trackSubmitted(*encodeMotionCommand({0,0}),17));
     }
     {
+        // 停止前のinvalidateと引渡しが同じusでも、呼出順は明確。
+        // 旧要求/観測は復活させず、新しい停止番号だけ後続応答を照合する。
+        PeerState peer(timing);
+        CHECK(peer.acceptStatus(power(WirePowerState::On),10,10));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,1),11));
+        CHECK(peer.trackSubmitted(remoteRequest(RemoteRequestKind::Arm,1),11));
+        peer.invalidate(20);
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::Off,2),20));
+        CHECK(peer.trackSubmitted(remoteRequest(RemoteRequestKind::Disarm,2),20));
+        CHECK(peer.snapshot(20).powerPending && peer.snapshot(20).robotPending);
+        CHECK(!peer.snapshot(20).powerFresh);
+        CHECK(!peer.acceptStatus(power(WirePowerState::On),20,20));
+        CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::Off,2),20,20));
+        CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,1),21,21));
+        CHECK(!peer.acceptResponse(robotResult(RemoteRequestKind::Arm,1),21,21));
+        CHECK(peer.acceptResponse(powerResult(PowerRequestKind::Off,2,WirePowerState::Off),22,22));
+        CHECK(peer.acceptResponse(robotResult(RemoteRequestKind::Disarm,2),22,22));
+        // 同じusの再失効は呼出順に従い、新しい待ちも必ず取り消す。
+        peer.invalidate(23);
+        CHECK(peer.trackSubmitted(remoteRequest(RemoteRequestKind::Disarm,3),23));
+        peer.invalidate(23);
+        CHECK(!peer.snapshot(23).robotPending);
+        CHECK(!peer.acceptResponse(robotResult(RemoteRequestKind::Disarm,3),24,24));
+        CHECK(peer.trackSubmitted(remoteRequest(RemoteRequestKind::Disarm,4),24));
+        CHECK(!peer.snapshot(124).robotPending);
+    }
+    {
         // 重複した番号が実際に下位へ渡された場合は応答の由来を識別できない。
         PeerState peer(timing);
         CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,1),10));
