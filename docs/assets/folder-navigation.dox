@@ -242,6 +242,7 @@
 | [f303-can-tx-host.md](../verification/f303-can-tx-host.md) | TX終端・期限・取消監視の模擬検証 |
 | [f303-watchdog-host.md](../verification/f303-watchdog-host.md) | IWDG起動・周期完了更新の模擬検証 |
 | [f303-board-gpio-host.md](../verification/f303-board-gpio-host.md) | V3回路再照合・GPIO入力/遮断要求・OFF専用出力 |
+| [f303-bus-ready-host.md](../verification/f303-bus-ready-host.md) | V3に合わせたBUS READYへの状態遷移改訂 |
 | [f303-application-host.md](../verification/f303-application-host.md) | F303全論理モジュールの周期統合とF446対向試験 |
 | [f303-f446-power-sil.md](../verification/f303-f446-power-sil.md) | F303 1 kHz・F446 500 Hzの電源連携SIL |
 | [pi-can-peer-host.md](../verification/pi-can-peer-host.md) | Pi CAN受信境界のホスト検証 |

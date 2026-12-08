@@ -43,6 +43,7 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 - [F303 CAN TX終端・期限管理](f303-can-tx-host.md)（模擬HAL、期限値未確定）
 - [F303 IWDG起動・周期完了更新](f303-watchdog-host.md)（模擬HAL、既定無効）
 - [F303 V3回路照合・GPIO入力とOFF専用適用](f303-board-gpio-host.md)（回路/BOM/ネットリスト・模擬HAL、ON禁止）
+- [F303 BUS READYへの状態遷移改訂](f303-bus-ready-host.md)（F303-03改訂、実負荷未検証）
 - [applicationの全論理モジュール統合](f303-application-host.md)（模擬基板）
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
 
