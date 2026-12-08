@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 状態監視と記録だけの部分起動。rmw_zenoh_cppのpeer間通信を使う。"""
+"""BOARD-PI-001: 通常は受信監視。隔離試験だけ送信を含む一括起動。"""
 import json
 import os
 import subprocess
@@ -24,7 +24,7 @@ def generate_launch_description():
     test_mode = LaunchConfiguration("isolated_operation_test")
 
     def check_test_environment(context):
-        # 試験モードは通常のLANや物理CANでは起動しない。送信ノードはここでは生成しない。
+        # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
         if not IfCondition(test_mode).evaluate(context):
             return []
         links = json.loads(subprocess.check_output(["ip", "-j", "-details", "link", "show"], text=True))
@@ -47,7 +47,7 @@ def generate_launch_description():
 
     def stop_all(reason):
         return OpaqueFunction(function=shutdown_once, args=[reason])
-    # インターフェース指定時だけ受信ノードを追加する。senderは生成しない。
+    # インターフェース指定時だけ受信ノードを追加する。通常は送信ノードなし。
     # bus timeはカーネル受信時刻であり、滞留フレームを新規報告と誤認しないために必要。
     receiver = LifecycleNode(
         package="ros2_socketcan", executable="socket_can_receiver_node_exe",
@@ -61,24 +61,67 @@ def generate_launch_description():
         }],
         output="screen",
         on_exit=[stop_all("SocketCAN receiver exited")])
-    # lifecycleのconfigure成功を確認してからactivateする。失敗時は起動を再試行しない。
-    configure = RegisterEventHandler(OnProcessStart(
-        target_action=receiver,
-        on_start=[EmitEvent(event=ChangeState(
-            lifecycle_node_matcher=matches_action(receiver),
-            transition_id=Transition.TRANSITION_CONFIGURE))]))
-    activate = RegisterEventHandler(OnStateTransition(
-        target_lifecycle_node=receiver, start_state="configuring", goal_state="inactive",
-        entities=[EmitEvent(event=ChangeState(
-            lifecycle_node_matcher=matches_action(receiver),
-            transition_id=Transition.TRANSITION_ACTIVATE))]))
-    # 受信開始に失敗した場合に監視だけが起動済みに見えないよう、Launch全体を終了する。
-    configure_failed = RegisterEventHandler(OnStateTransition(
-        target_lifecycle_node=receiver, start_state="configuring", goal_state="unconfigured",
-        entities=[stop_all("SocketCAN configure failed")]))
-    activate_failed = RegisterEventHandler(OnStateTransition(
-        target_lifecycle_node=receiver, start_state="activating", goal_state="inactive",
-        entities=[stop_all("SocketCAN activate failed")]))
+    # 試験時だけ操作・速度の各候補を既存SocketCAN senderに結合する。
+    # 物理CANや通常監視では起動条件が成立しない。
+    senders = [
+        LifecycleNode(package="ros2_socketcan", executable="socket_can_sender_node_exe",
+                      name=f"socket_can_{kind}_sender", namespace=namespace,
+                      condition=IfCondition(test_mode),
+                      parameters=[{"interface": "vcanbaltest", "enable_can_fd": False,
+                                   "enable_frame_loopback": True}],
+                      remappings=[("to_can_bus", f"{kind}_frame_candidate")],
+                      output="screen", on_exit=[stop_all(f"SocketCAN {kind} sender exited")])
+        for kind in ("motion", "operation")
+    ]
+    test_web = Node(package="balancing_web", executable="monitor", namespace=namespace,
+                    arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
+                               "--bag-dir", LaunchConfiguration("bag_dir"), "--enable-operation-test",
+                               "--enable-input-test", "--enable-input-ros-test"],
+                    output="screen", sigterm_timeout="12", sigkill_timeout="3",
+                    on_exit=[stop_all("Web test monitor exited")])
+    active = set()
+
+    def transport_active(context, label):
+        # HTTP操作を公開するのは全3端点のactive成立後。一部だけ開始した状態で
+        # 操作受付を開始しない。終了要求後の遅延通知でもWebを起動しない。
+        if context.is_shutdown or shutdown_requested or label in active:
+            return []
+        active.add(label)
+        if IfCondition(test_mode).evaluate(context) and active == {"receiver", "motion", "operation"}:
+            return [test_web]
+        return []
+
+    def lifecycle_handlers(node, label):
+        return [
+            RegisterEventHandler(OnProcessStart(
+                target_action=node, on_start=[EmitEvent(event=ChangeState(
+                    lifecycle_node_matcher=matches_action(node),
+                    transition_id=Transition.TRANSITION_CONFIGURE))])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, start_state="configuring", goal_state="inactive",
+                entities=[EmitEvent(event=ChangeState(
+                    lifecycle_node_matcher=matches_action(node),
+                    transition_id=Transition.TRANSITION_ACTIVATE))])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, start_state="activating", goal_state="active",
+                entities=[OpaqueFunction(function=transport_active, args=[label])])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, start_state="configuring", goal_state="unconfigured",
+                entities=[stop_all(f"SocketCAN {label} configure failed")])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, start_state="activating", goal_state="inactive",
+                entities=[stop_all(f"SocketCAN {label} activate failed")])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, goal_state="errorprocessing",
+                entities=[stop_all(f"SocketCAN {label} lifecycle error")])),
+            RegisterEventHandler(OnStateTransition(
+                target_lifecycle_node=node, start_state="active", goal_state="deactivating",
+                entities=[stop_all(f"SocketCAN {label} deactivated")])),
+        ]
+
+    transport = [receiver, *senders]
+    handlers = [handler for node, label in zip(transport, ("receiver", "motion", "operation"))
+                for handler in lifecycle_handlers(node, label)]
     # 管理対象ノードの終了時には残りも停止し、Web側が記録を確定する。
     return LaunchDescription([
         DeclareLaunchArgument("isolated_operation_test", default_value="false", choices=["false", "true"],
@@ -100,7 +143,7 @@ def generate_launch_description():
                                'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
                                'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'),
         OpaqueFunction(function=check_test_environment),
-        configure, activate, configure_failed, activate_failed, receiver,
+        *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
@@ -117,13 +160,6 @@ def generate_launch_description():
                         "--bag-dir", LaunchConfiguration("bag_dir")],
              output="screen", sigterm_timeout="12", sigkill_timeout="3",
              on_exit=[stop_all("Web monitor exited")]),
-        Node(package="balancing_web", executable="monitor", namespace=namespace,
-             condition=IfCondition(test_mode),
-             arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
-                        "--bag-dir", LaunchConfiguration("bag_dir"), "--enable-operation-test",
-                        "--enable-input-test", "--enable-input-ros-test"],
-             output="screen", sigterm_timeout="12", sigkill_timeout="3",
-             on_exit=[stop_all("Web test monitor exited")]),
         Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,
              condition=IfCondition(test_mode),
              parameters=[str(Path(get_package_share_directory("balancing_bringup")) /

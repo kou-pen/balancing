@@ -266,6 +266,7 @@
 | [three-peer-sil-host.md](../verification/three-peer-sil-host.md) | F303・F446・Piの実論理結合 |
 | [f446-drive-runtime-common-host.md](../verification/f446-drive-runtime-common-host.md) | 通常FWとSILの周期実行所有者共通化 |
 | [pi-three-peer-vcan-host.md](../verification/pi-three-peer-vcan-host.md) | Web・ROS・実vcanとF303/F446実コードの同時結合 |
+| [pi-runtime-launch-host.md](../verification/pi-runtime-launch-host.md) | 隔離CAN送受信Lifecycle一括管理 |
 | [f446-dual-can-runtime-host.md](../verification/f446-dual-can-runtime-host.md) | F446 CAN1/CAN2共通受信ランタイムのホスト検証 |
 | [f446-dualsense-input-host.md](../verification/f446-dualsense-input-host.md) | F446 DualSense USB入力境界 |
 | [f446-file-consolidation.md](../verification/f446-file-consolidation.md) | F446の小規模ファイル統合 |

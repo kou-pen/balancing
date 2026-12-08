@@ -18,7 +18,6 @@ from test_pi_ros_receive import peer_config, stop
 def run(directory, board_executable=None):
     preflight()
     import rclpy
-    from ament_index_python.packages import get_package_prefix
     from can_msgs.msg import Frame
     from balancing_interfaces.srv import Operate
     from balancing_interfaces.msg import OperationResult
@@ -32,7 +31,6 @@ def run(directory, board_executable=None):
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     node = bus = launch = boards = None
-    senders = []
     logs = []
 
     def spawn(args, name):
@@ -45,14 +43,6 @@ def run(directory, board_executable=None):
                         f"namespace:={ns}", f"can_interface:={INTERFACE}",
                         "isolated_operation_test:=true", "web_host:=127.0.0.1",
                         f"web_port:={port}", f"bag_dir:={directory / 'bags'}"], "launch.log")
-        # senderは製品Launchではなく、隔離を検証した試験ハーネスだけで接続する。
-        package = "ros2_socketcan"
-        exe = Path(get_package_prefix(package)) / "lib" / package / "socket_can_sender_node_exe"
-        for kind in ("motion", "operation"):
-            senders.append(spawn([str(exe), "--ros-args", "-r", f"__ns:={ns}",
-                "-r", f"__node:=test_{kind}_sender", "-p", f"interface:={INTERFACE}",
-                "-p", "enable_can_fd:=false", "-p", "enable_frame_loopback:=true",
-                "-r", f"to_can_bus:={kind}_frame_candidate"], f"{kind}-sender.log"))
         rclpy.init()
         node = rclpy.create_node("test", namespace=ns)
         bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
@@ -65,7 +55,7 @@ def run(directory, board_executable=None):
         ]
 
         def pump():
-            assert launch.poll() is None and all(p.poll() is None for p in senders), "child exited"
+            assert launch.poll() is None, "launch exited"
             rclpy.spin_once(node, timeout_sec=.005)
             while True:
                 try:
@@ -122,25 +112,18 @@ def run(directory, board_executable=None):
                   s["robot"]["values"]["state"] == robot and
                   s["robot"]["values"]["source"] == source, "state report", .5)
 
-        for kind in ("motion", "operation"):
-            life = node.create_client(ChangeState, f"test_{kind}_sender/change_state")
-            until(life.service_is_ready, f"{kind} sender discovery", 12)
-            for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
-                req = ChangeState.Request()
-                req.transition.id = transition
-                future = life.call_async(req)
-                until(future.done, f"{kind} sender lifecycle")
-                assert future.result().success
-            node.destroy_client(life)
-        receiver = node.create_client(GetState, "socket_can_receiver/get_state")
-        until(receiver.service_is_ready, "receiver discovery", 12)
-        end = time.monotonic() + 12
-        while True:
-            future = receiver.call_async(GetState.Request())
-            until(future.done, "receiver state")
-            if future.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
-                break
-            assert time.monotonic() < end
+        # ハーネスはLifecycleを操作しない。Launch自身が3端点を開始することを確認。
+        for name in ("socket_can_receiver", "socket_can_motion_sender", "socket_can_operation_sender"):
+            client = node.create_client(GetState, f"{name}/get_state")
+            until(client.service_is_ready, f"{name} discovery", 12)
+            end = time.monotonic() + 12
+            while True:
+                future = client.call_async(GetState.Request())
+                until(future.done, f"{name} state")
+                if future.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
+                    break
+                assert time.monotonic() < end
+            node.destroy_client(client)
         status = until(lambda: s if (s:=get("/api/operation"))["ready"] else None, "HTTP ready")
         token = status["token"]
         assert get("/api/input-test")["enabled"]
@@ -152,16 +135,37 @@ def run(directory, board_executable=None):
               node.count_subscribers("operation_frame_candidate") == 2, "full graph", 12)
         drain(1.0)
 
-        def shutdown_launch():
-            launch.send_signal(signal.SIGINT)
+        def shutdown_launch(*, deactivate_sender=False):
+            if deactivate_sender:
+                # 異常終了と同様、送信端点の非active化で全体を閉じる。
+                # 駆動中の試験ではなく、全操作終了後の隔離バス上で実施。
+                client = node.create_client(ChangeState, "socket_can_operation_sender/change_state")
+                until(client.service_is_ready, "sender deactivation service")
+                req = ChangeState.Request()
+                req.transition.id = Transition.TRANSITION_DEACTIVATE
+                future = client.call_async(req)
+                # Launchが先に終了する場合があるため応答の到着を必須としない。
+                end = time.monotonic() + 8
+                while launch.poll() is None and not future.done():
+                    assert time.monotonic() < end
+                    rclpy.spin_once(node, timeout_sec=.05)
+                if future.done():
+                    response = future.result()
+                    assert response is None or response.success
+                node.destroy_client(client)
+            else:
+                launch.send_signal(signal.SIGINT)
             assert launch.wait(timeout=20) == 0
             end = time.monotonic() + 5
-            while node.count_publishers("cmd_vel_manual") or node.count_publishers("motion_frame_candidate"):
+            managed = {"socket_can_receiver", "socket_can_motion_sender", "socket_can_operation_sender",
+                       "balancing_can_receive", "balancing_web_monitor", "twist_mux", "manual_command_guard"}
+            while any(name in managed and namespace == ns
+                      for name, namespace in node.get_node_names_and_namespaces()):
                 assert time.monotonic() < end, "managed graph remains"
                 rclpy.spin_once(node, timeout_sec=.05)
             with socket.socket() as sock:
                 assert sock.connect_ex(("127.0.0.1", port)) != 0
-            print("PASS integrated launch shutdown stops Web/mux/guard/receiver", flush=True)
+            print("PASS integrated launch starts/stops all 3 SocketCAN lifecycle endpoints and Web/mux/guard", flush=True)
 
         if board_executable is not None:
             from pi_three_peer_fixture import Boards, scenario
@@ -284,7 +288,8 @@ def run(directory, board_executable=None):
         assert len(frames) == 1 and len(candidates) == 1
         print("PASS HTTP -> real mux/guard -> motion candidate -> real vcan; release/stale/no replay", flush=True)
 
-        shutdown_launch()
+        shutdown_launch(deactivate_sender=True)
+        print("PASS sender deactivation terminates entire isolated launch", flush=True)
     finally:
         if bus is not None:
             bus.close()
@@ -292,8 +297,6 @@ def run(directory, board_executable=None):
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
-        for sender in reversed(senders):
-            stop(sender)
         stop(launch)
         for log in logs:
             log.seek(0)

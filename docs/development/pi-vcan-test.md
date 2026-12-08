@@ -58,7 +58,7 @@ flowchart LR
 
 ## Web操作・速度の全経路試験
 
-同じ隔離vcan内で monitor.launch.py の isolated_operation_test:=true を使用する。通常のネットワーク、root、物理CAN、ループバック以外のHTTPは起動前に拒否する。受信・Web・mux・guardを一括起動し、試験ハーネスだけが速度候補と明示操作候補を別々の実vcan senderに接続する。全7種類の明示操作でCAN ID/DLC/データを照合し、人工応答・停止優先・期限・再送なしを確認する。製品Launchにはsenderを含めない。[従来の検証](../verification/pi-full-operation-host.md)・[明示操作の全経路検証](../verification/pi-web-operation-can-host.md)。
+同じ隔離vcan内で monitor.launch.py の isolated_operation_test:=true を使用する。通常のネットワーク、root、物理CAN、ループバック以外のHTTPは起動前に拒否する。受信・Web・mux・guard・操作/速度senderをLaunchで一括管理する。全3 SocketCAN端点のACTIVE成立後に試験Webを開始する。全7種類の明示操作でCAN ID/DLC/データを照合し、人工応答・停止優先・期限・再送なしを確認する。通常監視モードにはsenderを起動しない。隔離試験モードに限り送信端点を起動し、非ACTIVE化や終了時には全体終了を要求する。[従来の検証](../verification/pi-full-operation-host.md)・[明示操作の全経路検証](../verification/pi-web-operation-can-host.md)。
 
 ## Web/ROS・F303/F446実コードの同時結合（レビュー版）
 
