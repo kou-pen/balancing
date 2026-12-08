@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""実Web→mux→guard→候補→実vcanを専用名前空間で検証。物理CAN禁止。"""
+"""実Web→操作/速度候補→実vcanを専用名前空間で検証。物理CAN禁止。"""
 import json
 import os
 import signal
@@ -20,6 +20,8 @@ def run(directory):
     import rclpy
     from ament_index_python.packages import get_package_prefix
     from can_msgs.msg import Frame
+    from balancing_interfaces.srv import Operate
+    from balancing_interfaces.msg import OperationResult
     from lifecycle_msgs.srv import ChangeState, GetState
     from lifecycle_msgs.msg import State, Transition
 
@@ -29,7 +31,8 @@ def run(directory):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
-    node = bus = launch = sender = None
+    node = bus = launch = None
+    senders = []
     logs = []
 
     def spawn(args, name):
@@ -45,10 +48,11 @@ def run(directory):
         # senderは製品Launchではなく、隔離を検証した試験ハーネスだけで接続する。
         package = "ros2_socketcan"
         exe = Path(get_package_prefix(package)) / "lib" / package / "socket_can_sender_node_exe"
-        sender = spawn([str(exe), "--ros-args", "-r", f"__ns:={ns}",
-                        "-r", "__node:=test_motion_sender", "-p", f"interface:={INTERFACE}",
-                        "-p", "enable_can_fd:=false", "-p", "enable_frame_loopback:=true",
-                        "-r", "to_can_bus:=motion_frame_candidate"], "sender.log")
+        for kind in ("motion", "operation"):
+            senders.append(spawn([str(exe), "--ros-args", "-r", f"__ns:={ns}",
+                "-r", f"__node:=test_{kind}_sender", "-p", f"interface:={INTERFACE}",
+                "-p", "enable_can_fd:=false", "-p", "enable_frame_loopback:=true",
+                "-r", f"to_can_bus:={kind}_frame_candidate"], f"{kind}-sender.log"))
         rclpy.init()
         node = rclpy.create_node("test", namespace=ns)
         bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
@@ -61,7 +65,7 @@ def run(directory):
         ]
 
         def pump():
-            assert launch.poll() is None and sender.poll() is None, "child exited"
+            assert launch.poll() is None and all(p.poll() is None for p in senders), "child exited"
             rclpy.spin_once(node, timeout_sec=.005)
             while True:
                 try:
@@ -110,16 +114,19 @@ def run(directory):
             send(0x0CC04C01, struct.pack(">BBHHH", robot, source, 0, 0, 0))
             until(lambda: (s:=get("/api/state"))["power"]["quality"] == "fresh" and
                   s["power"]["values"]["sequence"] == seq and s["robot"]["quality"] == "fresh" and
-                  s["robot"]["values"]["state"] == robot, "state report", .5)
+                  s["robot"]["values"]["state"] == robot and
+                  s["robot"]["values"]["source"] == source, "state report", .5)
 
-        life = node.create_client(ChangeState, "test_motion_sender/change_state")
-        until(life.service_is_ready, "sender discovery", 12)
-        for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
-            req = ChangeState.Request()
-            req.transition.id = transition
-            future = life.call_async(req)
-            until(future.done, "sender lifecycle")
-            assert future.result().success
+        for kind in ("motion", "operation"):
+            life = node.create_client(ChangeState, f"test_{kind}_sender/change_state")
+            until(life.service_is_ready, f"{kind} sender discovery", 12)
+            for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
+                req = ChangeState.Request()
+                req.transition.id = transition
+                future = life.call_async(req)
+                until(future.done, f"{kind} sender lifecycle")
+                assert future.result().success
+            node.destroy_client(life)
         receiver = node.create_client(GetState, "socket_can_receiver/get_state")
         until(receiver.service_is_ready, "receiver discovery", 12)
         end = time.monotonic() + 12
@@ -136,25 +143,104 @@ def run(directory):
               node.count_subscribers("cmd_vel_manual") == 1 and
               node.count_publishers("cmd_vel") == 1 and
               node.count_subscribers("cmd_vel") == 1 and
-              node.count_subscribers("motion_frame_candidate") >= 2, "full graph", 12)
+              node.count_subscribers("motion_frame_candidate") == 2 and
+              node.count_subscribers("operation_frame_candidate") == 2, "full graph", 12)
         drain(1.0)
 
-        # HTTP明示操作の候補と応答照合。ここではoperation senderを接続せず観測する。
-        report(0, 0, 70)
-        key = post("/api/operation/submit", {"operation":1,"source":0}, 202)["id"]
-        until(lambda: len(operations) == 1, "web power candidate")
-        f = operations[-1]
-        assert f.id == 0x0840C801 and f.dlc == 2
-        rid = struct.unpack(">H", bytes(f.data[:2]))[0]
-        send(0x08408C04, struct.pack(">HHBBBB", rid, 1, 0, 2, 0, 0))
-        until(lambda: any(r["id"] == key and r["phase"] == "completed"
-                          for r in get("/api/operation")["operations"]), "web result")
-        assert not frames
-        print("PASS integrated launch HTTP operation -> CAN candidate -> matched response", flush=True)
+        q = Operate.Request
+        def row(key):
+            return next((r for r in get("/api/operation")["operations"] if r["id"] == key), {})
+        def phase(key, name, seconds=2):
+            return until(lambda: r if (r:=row(key)).get("phase")==name else None,
+                         f"operation {key} {name}", seconds)
+        def submit(op, source=0):
+            return post("/api/operation/submit", {"operation":op,"source":source}, 202)["id"]
+        def operation(op, ident, source=0, tracked=True):
+            # HTTP受付だけでは成功と見なさず、独立RAW socketの実CANバイトを照合。
+            before, observed = len(frames), len(operations)
+            key = submit(op, source)
+            r = phase(key, "submitted" if tracked else "untracked")
+            rid = r["request_id"]
+            payload = struct.pack(">H", rid) if tracked else b""
+            if op == q.SELECT_SOURCE:
+                payload += bytes([source])
+            until(lambda: len(frames)>before and len(operations)>observed, "actual HTTP operation TX")
+            assert frames[before:] == [(ident | socket.CAN_EFF_FLAG, payload)], frames[before:]
+            assert len(operations)==observed+1
+            f=operations[-1]
+            assert f.id==ident and f.is_extended and not f.is_rtr and not f.is_error
+            assert f.dlc==len(payload) and bytes(f.data[:f.dlc])==payload
+            return key, rid
+        def ack(op, rid, state, result=0):
+            power = op in (q.POWER_ON,q.POWER_OFF)
+            send(0x08408C04 if power else 0x08804C06,
+                 struct.pack(">HHBBBB", rid, op if power else op-1, result, state, 0, 0))
+        def matched(key):
+            r=phase(key,"completed")
+            assert r["completion"]==OperationResult.MATCHED and r["wire_result"]==OperationResult.ACCEPTED
+        def stale():
+            return until(lambda: get("/api/state")["power"]["quality"]!="fresh" and
+                         get("/api/state")["robot"]["quality"]!="fresh", "invalidate old state")
 
-        # 実vcanで人工ON/BALANCINGを通知し、HTTP正規化入力の実バイトを検証。
-        report(2, 2, 71)
+        # 不明状態のARMは拒否され、実vcanに何も送られない。
+        phase(submit(q.ARM), "rejected")
+        drain(.05)
+        assert not frames and not operations
+        report(0,0,70,source=0)
+        key,rid=operation(q.POWER_ON,0x0840C801)
+        # 同番号・別種別や異番号の応答では完了しない。
+        ack(q.POWER_OFF,rid,0)
+        ack(q.POWER_ON,rid+1,2)
+        drain(.08)
+        assert row(key)["phase"]=="submitted"
+        ack(q.POWER_ON,rid,2)
+        matched(key)
+        stale()
+        phase(submit(q.ARM),"rejected")
+        print("PASS HTTP POWER_ON -> real vcan -> exact result; acceptance is not ON",flush=True)
+
+        report(2,0,71,source=0)
+        phase(submit(q.ARM),"rejected")
+        key,rid=operation(q.SELECT_SOURCE,0x0880C405,source=1)
+        ack(q.SELECT_SOURCE,rid,0)
+        matched(key)
+        stale()
+        report(2,0,72)
+        arm,arid=operation(q.ARM,0x0880C402)
+        disarm,drid=operation(q.DISARM,0x0480C403)
+        assert phase(arm,"completed")["completion"]==OperationResult.CANCELLED
+        ack(q.ARM,arid,1)
+        ack(q.DISARM,drid,0)
+        matched(disarm)
+        assert row(arm)["completion"]==OperationResult.CANCELLED
+        # 鮮度喪失後も停止操作は引渡す。
+        stale()
+        key,rid=operation(q.POWER_OFF,0x0440C802)
+        ack(q.POWER_OFF,rid,0)
+        matched(key)
+        operation(q.EMERGENCY_STOP,0x0004FC01,tracked=False)
+        print("PASS HTTP SELECT_SOURCE / ARM / DISARM / POWER_OFF / DLC0 ESTOP; stop cancels ARM",flush=True)
+
+        report(2,3,73)
+        key,rid=operation(q.CLEAR_FAULT,0x0880C404)
+        before=len(frames)
+        assert phase(key,"completed")["completion"]==OperationResult.TIMEOUT
+        ack(q.CLEAR_FAULT,rid,0)
+        drain(.12)
+        assert len(frames)==before and row(key)["completion"]==OperationResult.TIMEOUT
+        print("PASS HTTP CLEAR_FAULT timeout; late response ignored and no retransmit",flush=True)
+
+        # 正常ARM応答だけではBALANCINGにならない。新規状態を受けて速度を許可する。
+        report(2,0,74)
+        key,rid=operation(q.ARM,0x0880C402)
+        ack(q.ARM,rid,1)
+        matched(key)
+        stale()
+        report(2,2,75)
         drain(.04)
+        # 以降は操作フレームとは分離して速度送信だけを観測。
+        assert len(frames)==len(operations)==8 and not candidates
+        frames.clear()
         session = post("/api/input-test/open", {}, 201)["session"]
         body = {"session":session, "sequence":1, "forward":.5, "turn":-.25}
         post("/api/input-test/update", body)
@@ -190,7 +276,8 @@ def run(directory):
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
-        stop(sender)
+        for sender in reversed(senders):
+            stop(sender)
         stop(launch)
         for log in logs:
             log.seek(0)
