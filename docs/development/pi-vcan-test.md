@@ -58,7 +58,7 @@ flowchart LR
 
 ## Web操作・速度の全経路試験
 
-同じ隔離vcan内で monitor.launch.py の isolated_operation_test:=true を使用する。通常のネットワーク、root、物理CAN、ループバック以外のHTTPは起動前に拒否する。受信・Web・mux・guardを一括起動し、試験ハーネスだけが速度候補を実vcan senderに接続する。Web明示操作は候補観測と人工応答照合で検証する。製品Launchにはsenderを含めない。[検証記録](../verification/pi-full-operation-host.md)。
+同じ隔離vcan内で monitor.launch.py の isolated_operation_test:=true を使用する。通常のネットワーク、root、物理CAN、ループバック以外のHTTPは起動前に拒否する。受信・Web・mux・guardを一括起動し、試験ハーネスだけが速度候補と明示操作候補を別々の実vcan senderに接続する。全7種類の明示操作でCAN ID/DLC/データを照合し、人工応答・停止優先・期限・再送なしを確認する。製品Launchにはsenderを含めない。[従来の検証](../verification/pi-full-operation-host.md)・[明示操作の全経路検証](../verification/pi-web-operation-can-host.md)。
 
 ## 合格条件
 
@@ -71,7 +71,7 @@ flowchart LR
 | 欠落 | 応答期限切れ、状態失効、自動再送なし |
 | 監視Launch | 自動activate、vcan→HTTP、MCAP読戻し、全管理ノード停止 |
 | Web鮮度（追加試験） | 状態報告途絶でstale・値消去、新規vcan状態フレームでfreshに復帰 |
-| Web全経路 | HTTP操作候補と照合、HTTP速度→実mux/guard→CAN候補→実vcan、解放・失効・再送なし、全管理ノード停止 |
+| Web全経路 | HTTP全7操作→実vcan→応答照合、停止による取消し・期限超過、HTTP速度→実mux/guard→CAN候補→実vcan、解放・失効・再送なし、全管理ノード停止 |
 
 試験用状態期限1200 ms・応答期限1000 msを使用。実機の確定値ではない。実送信滞留の最悪時間、物理CANの送信完了通知、バスオフ、番号枯渇/再起動、物理機構安全はこの試験の対象外。実CAN送信の有効化は別承認。
 

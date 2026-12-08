@@ -1,6 +1,6 @@
 # ソフトウェア構成
 
-**基準：2026-12-08、master dc65fa9（#130まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+**基準：2026-12-08、master db73551（#144まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
 
 ## 1. ロボット全体
 
@@ -19,8 +19,8 @@ flowchart LR
 | 機器・フォルダ | 責務 | 実装状況・入口 |
 |---|---|---|
 | firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
-| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIO入力/OFF専用は#141、BUS READYは#142統合済み。GPIO能動出力接続は#143統合済み、起動経路統合はレビュー版（既定禁止） |
-| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #130まで統合。操作・速度入力は試験段階 |
+| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIO入力/OFF専用は#141、BUS READYは#142統合済み。GPIO能動出力接続は#143統合済み、起動経路統合は#144統合済み（既定禁止） |
+| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #135まで操作・速度の隔離結合を統合。Web明示操作のvcan送信試験はレビュー中 |
 
 ## F303 — 電源基板の論理構成
 
@@ -47,7 +47,7 @@ flowchart LR
     APP --> WDG["正常周期完了・再確認からIWDG更新（既定無効）"]
 </pre>
 
-各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続を#138で統合。TX終端・期限回収は#139で統合（既定起動ではフィルタ設定のみ）。IWDG起動・周期完了更新を#140で統合（既定無効）。V3回路照合・GPIO入力/EXTI/OFF専用を#141、BUS READYを#142で統合。GPIO能動出力の原子的適用と停止再確認を#143で統合。起動経路とCAN/IWDG更新の最終接続はレビュー中。既定設定では電源ON・CAN開始・IWDG開始を禁止し、実機パラメータは保留。
+各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続を#138で統合。TX終端・期限回収は#139で統合（既定起動ではフィルタ設定のみ）。IWDG起動・周期完了更新を#140で統合（既定無効）。V3回路照合・GPIO入力/EXTI/OFF専用を#141、BUS READYを#142で統合。GPIO能動出力の原子的適用と停止再確認を#143で統合。起動経路とCAN/IWDG更新の最終接続を#144で統合。既定設定では電源ON・CAN開始・IWDG開始を禁止し、実機パラメータは保留。
 
 ## Raspberry Pi — ROS 2の構成
 
@@ -59,10 +59,13 @@ flowchart LR
     W -->|"明示記録"| B["rosbag2 / MCAP"]
     W -->|"LAN HTTP"| U["操作PCブラウザ"]
     W -. 試験用サービス .-> C
-    M["twist_mux → ManualCommandGuard"] -. CAN未接続 .-> C
+    W -. 試験用速度入力 .-> M["twist_mux → ManualCommandGuard"]
+    M -. 試験用速度候補 .-> C
+    C -. 隔離試験だけ .-> T["SocketCAN sender / 操作・速度"]
+    T -. 仮想バスのみ .-> V
 </pre>
 
-ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。物理CANは未検証。送信・実速度入力は未接続。
+ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作も実vcan送信で検証するレビュー版を追加。物理CAN・実機用送信・外部ブラウザは未検証。
 
 [Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
 

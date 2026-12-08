@@ -7,9 +7,9 @@
 | 対象 | 確認済み | 未確認 |
 |---|---|---|
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
-| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（#140）・V3 GPIO入力/OFF専用接続（#141）・BUS READY（#142）・GPIO能動出力適用（#143）・最終起動経路（レビュー版） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
-| Pi | #130まで統合、peer ROS結合7/7、peer vcan・監視Launch・MCAP記録、MCP自動試験7群PASS | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
-| 全体ホスト | #127のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
+| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（#140）・V3 GPIO入力/OFF専用接続（#141）・BUS READY（#142）・GPIO能動出力適用（#143）・最終起動経路（#144） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
+| Pi | #135まで統合、peer ROS・vcan・監視Launch・MCAP記録・隔離速度送信。Web全7操作のvcan送信をレビュー中 | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
+| 全体ホスト | #144のCTest 101/101・通常/UBSan PASS | 実機の3機器結合 |
 
 #127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。
 

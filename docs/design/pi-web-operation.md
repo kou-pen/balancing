@@ -44,4 +44,4 @@ HTTPスレッドはローカル受付のみ、ROS executorの20msタイマーが
 
 ## 検証
 
-[検証記録](../verification/pi-web-operation-host.md)。人工フレームのみを使用し、物理CAN、vcan、実機は起動しない。#117の隔離vcan本試験は別試験として全4試験群・2回合格済み。
+[従来の検証記録](../verification/pi-web-operation-host.md)は人工フレームのみ。現在は[Web明示操作の隔離CAN結合検証](../verification/pi-web-operation-can-host.md)でHTTP→ROS→候補→実vcan→人工応答→HTTPの全経路を確認する。通常Launchにはsenderを追加せず、物理CAN・実機は起動しない。
