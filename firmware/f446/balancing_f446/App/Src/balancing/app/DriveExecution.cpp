@@ -42,19 +42,19 @@ bool DriveExecution::queue(CanBus bus,const MotorFramePreview& preview,std::uint
 }
 bool DriveExecution::acceptStopCycle(const ApplicationObservation& obs,std::uint64_t now) noexcept
 {
-    // 停止専用は番号付きの新規回収だけを新世代にする。欠落・重複を後追いしない。
+    // 停止専用は新規回収のみ。欠落した周期を後追いせず現在のゼロを送る。
     const auto& health=obs.cycleHealth;
     if (!health.inProgress || !health.lastStarted || !obs.motors) return false;
     const auto ticket=*health.lastStarted;
     const bool fresh=(!lastGeneration_ || obs.motors->generation>*lastGeneration_) &&
         now>=ticket.startedAtUs && (!lastClock_ || now>=*lastClock_);
-    const bool consecutive=!lastTicket_ ||
-        (static_cast<std::uint32_t>(ticket.eventSequence-lastTicket_->eventSequence)==1u &&
-         ticket.startedAtUs>lastTicket_->startedAtUs);
-    if (!lastTicket_ || ticket.startedAtUs>lastTicket_->startedAtUs) lastTicket_=ticket;
-    if (!fresh) return false;
+    const auto delta=lastTicket_?
+        static_cast<std::uint32_t>(ticket.eventSequence-lastTicket_->eventSequence):1u;
+    const bool forward=delta!=0u && delta<0x80000000u &&
+        (!lastTicket_ || ticket.startedAtUs>lastTicket_->startedAtUs);
+    if (!fresh || !forward) return false;
+    lastTicket_=ticket;
     lastGeneration_=obs.motors->generation;
-    if (!consecutive) return false;
     cycleSeen_=true;
     return true;
 }
@@ -66,8 +66,8 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
     input.interlocks.driveLimitsVerified &= configured_;
     input.observedFaults=input.observedFaults|pending_;
     pending_=FaultFlags::None;
+    input.armFeedback=motors_.rs06ArmFeedback(now);
     if (compose_) {
-        input.armFeedback=motors_.rs06ArmFeedback(now);
         input.observedFaults=input.observedFaults|txFaults(now)|motors_.takeObservedFaults(now);
         if (lastTick_ && now<=*lastTick_)
             input.observedFaults=input.observedFaults|FaultFlags::ControlTiming;
@@ -79,12 +79,15 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
         const auto axes=motors_.rs06Status(now);
         // FAULT解除は非駆動への遷移であり、停止指令の受付だけを根拠にしない。
         // 4軸のTx後の新規Reset報告と、車輪の新規ゼロ送達・旧送信終端が必要。
-        input.operations.clearFaultAuthorized &= configured_ && record &&
+        // 停止専用構成では既存の車輪ゼロ周期(2ms)を送達鮮度に使う。
+        // 駆動用のゲイン・期限設定が未検証でも停止確認は可能。
+        const auto zeroAge=compose_?config_.c620TxTimeoutUs:2000u;
+        input.operations.clearFaultAuthorized &= motors_.hasRs06Configuration() && record &&
             input.observedFaults==FaultFlags::None && !input.armFeedback.stopPending &&
             std::all_of(axes.begin(),axes.end(),[](const auto& a) {
                 return a.disableConfirmed && a.feedbackFresh && !a.stopPending &&
                        !a.motorFault && !a.stopTxFailed;
-            }) && tx_.stopDeliveryReady(record->occurredAtUs,now,config_.c620TxTimeoutUs);
+            }) && tx_.stopDeliveryReady(record->occurredAtUs,now,zeroAge);
     }
 
     // 両モードとも推定とRobotSequenceは同一のControlCycleを一度だけ実行。
@@ -210,7 +213,11 @@ bool DriveRuntimeExecution::bind(RobotSequence& sequence,MotorService& motors,Mo
 DriveExecutionResult DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
     RemoteControlService& remote,ApplicationObservation& observation,ControlTickInput input) noexcept
 {
-    if (!execution_) return {cycle.step(input)};
+    if (!execution_) {
+        // 受信専用では停止送達を証明できない。
+        input.operations.clearFaultAuthorized=false;
+        return {cycle.step(input)};
+    }
     if (execution_->hasDrivePath()) {
         // 運動目標は現在の観測時刻・状態を用いる。安全条件を新たにtrueにしない。
         const auto now=input.observations.motors.sampledAtUs;

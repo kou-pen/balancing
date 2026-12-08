@@ -78,18 +78,8 @@ RobotSequenceResult RobotSequence::update(const RobotSequenceInput& input,
         observed = observed | FaultFlags::ArmTimeout;
     }
 
-    // 明示解除の許可に加え、現在も判定できる発生時の保護条件の回復を確認する。
-    // 通信側が報告する継続中の異常は observedFaults から毎周期入力される。
-    if (currentFault_) {
-        if (hasFlag(currentFault_->triggerFlags, FaultFlags::InterlockLost) &&
-            (!ready || input.rs06.stopPending)) {
-            observed = observed | FaultFlags::InterlockLost;
-        }
-        if (hasFlag(currentFault_->triggerFlags, FaultFlags::MechanismUnsafe) &&
-            mechanism != MechanismSafety::Safe) {
-            observed = observed | FaultFlags::MechanismUnsafe;
-        }
-    }
+    // FAULTの履歴を現在の異常へ再注入しない。停止状態への明示復帰と
+    // ARMの推定・機構・校正条件は別。継続中の実故障はobservedFaultsで拒否する。
     // 先に周期の異常をすべて集める。手動DISARMや4軸確認でFAULTを上書きしない。
     if (observed != FaultFlags::None) {
         latchFault(observed, nowUs);
@@ -126,7 +116,8 @@ RobotSequenceResult RobotSequence::update(const RobotSequenceInput& input,
         }
         break;
     case RobotState::Fault:
-        if (input.operations.clearFault && input.operations.clearFaultAuthorized) {
+        if (input.operations.clearFault && input.operations.clearFaultAuthorized &&
+            !input.operations.disarm && !input.rs06.stopPending) {
             lastResolvedFault_ = currentFault_;
             currentFault_.reset();
             // 解除とARMが同時でも、この周期の処理はDISARMEDで終了する。

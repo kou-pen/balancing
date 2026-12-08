@@ -83,14 +83,11 @@ ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
 
     const auto before = sequence_.state();
     if (before == RobotState::Fault && decision.operations.clearFault) {
-        // 解除候補を現在の推定で再検査。旧観測や未検証設定で解除しない。
-        // 初期姿勢の指定範囲ではなく、独立した機構安全の成立を確認する。
-        const auto& safe=decision.interlocks;
+        // 解除は非駆動への遷移。推定・校正・機構安全は次のARMで検査する。
+        // 上位の停止送達確認と現在の実故障・電源状態は省略しない。
         decision.operations.clearFaultAuthorized &=
-            hasEstimate && observed==FaultFlags::None && !decision.operations.disarm &&
-            !decision.rs06.stopPending && safe.imuReady && safe.motorsReady &&
-            safe.powerReady && safe.calibrationVerified && safe.modelVerified &&
-            safe.driveLimitsVerified && safe.mechanism==MechanismSafety::Safe;
+            observed==FaultFlags::None && !decision.operations.disarm &&
+            !decision.rs06.stopPending && decision.interlocks.powerReady;
     }
     if (before == RobotState::Disarmed && input.operations.arm && hasEstimate) {
         // ARM直前の現左右脚長を1回捕捉する（MOTOR-159）。
