@@ -425,8 +425,11 @@ static void MX_GPIO_Init(void)
 void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
-  /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  /* 初期化途中の失敗でも、GPIOBが利用可能なら両ENをLowにする。 */
+  if (__HAL_RCC_GPIOB_IS_CLK_ENABLED()) {
+    HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET);
+  }
   while (1)
   {
   }

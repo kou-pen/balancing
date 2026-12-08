@@ -41,14 +41,36 @@ F303GpioInputs F303BoardGpio::takeInputs() noexcept {
             (levels & BRAKE_ACTIVE_Pin) != 0u};
 }
 
-bool F303BoardGpio::applyOffOnly(const BoardOutput& output) noexcept {
+bool F303BoardGpio::safetyClear() const noexcept {
+    // IRQ禁止は外部信号を止めない。立下りの保留も含めて再確認する。
+    return (GPIOB->IDR & safety) == safety && !falling_ &&
+           (EXTI->PR & safety) == 0u;
+}
+
+bool F303BoardGpio::apply(const BoardOutput& output, CommitAllowed allowed,
+                         void* context) noexcept {
     const auto saved = __get_PRIMASK();
     __disable_irq();
-    // 現段階は基板上の独立導通確認が存在しないので、能動出力は一切生成しない。
-    forceOff();
-    const bool ok = output.accepted && !output.prechargeOn && !output.mainOn &&
-                    (GPIOB->MODER & modeMask) == outputMode &&
-                    (GPIOB->ODR & enables) == 0u;
+    const auto requested = static_cast<std::uint32_t>(
+        (output.prechargeOn ? MCU_PRECHARGE_EN_Pin : 0u) |
+        (output.mainOn ? MCU_MAIN_EN_Pin : 0u));
+    const auto modeOk = [] { return (GPIOB->MODER & modeMask) == outputMode; };
+    const auto activeOk = [&] {
+        return activeOutputsVerified_ && allowed && allowed(context) && safetyClear();
+    };
+    // OFFは停止・未検証中でも適用する。ONだけ追加許可とラッチの確認が必要。
+    bool ok = output.accepted && modeOk() && (!requested || activeOk());
+    if (ok && requested) {
+        // BSRRで両ENのset/resetを一回のレジスタ書込みにまとめる。
+        // 個別HAL書込みで一時的に意図しない出力組を作らない。
+        GPIOB->BSRR = requested | ((static_cast<std::uint32_t>(enables) & ~requested) << 16u);
+        // 書込み中に到着した停止・周期欠落を見逃さない。
+        ok = activeOk() && modeOk() && (GPIOB->ODR & enables) == requested;
+    } else {
+        forceOff();
+        ok = ok && (GPIOB->ODR & enables) == 0u;
+    }
+    if (!ok) forceOff();
     HAL_GPIO_WritePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin,
                       ok && output.ledOn ? GPIO_PIN_SET : GPIO_PIN_RESET);
     __set_PRIMASK(saved);

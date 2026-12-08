@@ -1,6 +1,13 @@
 #pragma once
 #include <cstdint>
-struct GPIO_TypeDef { std::uint32_t IDR{}, ODR{}, MODER{}; };
+struct FakeBsrr {
+    std::uint32_t* odr;
+    void operator=(std::uint32_t value);
+};
+struct GPIO_TypeDef {
+    std::uint32_t IDR{}, ODR{}, MODER{};
+    FakeBsrr BSRR{&ODR};
+};
 struct EXTI_TypeDef { std::uint32_t PR{}; };
 extern GPIO_TypeDef* GPIOA;
 extern GPIO_TypeDef* GPIOB;

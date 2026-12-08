@@ -69,6 +69,11 @@ public:
      */
     bool blocksCommit() const noexcept;
 
+    /** @brief 採取済みの明示停止要求。IRQ排他下で参照し消費しない。
+     * @spec{PROTO-PWR-001}
+     */
+    bool shutdownPending() const noexcept { return pending_.shutdown != PowerCommand::None; }
+
     /** @brief 既存メールボックスへの取消要求。取消完了とは区別する。
      * @spec{PROTO-PWR-001}
      */
