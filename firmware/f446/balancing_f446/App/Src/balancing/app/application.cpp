@@ -343,8 +343,8 @@ public:
         observation_.power = control_->power.snapshot(nowUs);
         input.interlocks.powerReady = observation_.power.ready;
         // Piの明示解除は、同じ周期の新規観測が成立した場合のみ候補にする。
-        // 実際の解除許可はDriveExecutionの停止送達とControlCycleの推定・保護判定
-        // を通過してからRobotSequenceへ渡す。受信側だけでFAULTを消さない。
+        // 実際の解除許可はDriveExecutionの停止送達と現在の実故障判定を
+        // 通過してからRobotSequenceへ渡す。推定・校正は次のARM条件。
         const bool recoveryObservation=monotonicSample && timing_.elapsed_valid &&
             timing_.elapsed_us<6000u && observation_.power.ready &&
             !motors->can1BusOff && !motors->can2BusOff &&

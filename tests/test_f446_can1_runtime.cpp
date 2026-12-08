@@ -505,10 +505,11 @@ int main(int argc, char** argv)
             rx(*encodeRemoteRequest({kind,id,source}));
         };
         bool suppressPower=false;
+        bool periodicRsReports=false;
         const auto feedback=[&](bool running,unsigned wheel=1000) {
             // Type2角度=-pi/2付近、速度・トルク中心。4軸の新規報告をIRQ経由で供給。
             for (unsigned id=11;id<=14;++id) {
-                const auto rawId=(2u<<24u)|((running?2u:0u)<<22u)|(id<<8u)|0x5au;
+                const auto rawId=((periodicRsReports?24u:2u)<<24u)|((running?2u:0u)<<22u)|(id<<8u)|0x5au;
                 can1.sFIFOMailBox[0]={(rawId<<3u)|CAN_RI0R_IDE,8u,0x0080ff6fu,0x2c010080u};
                 can1.RF0R.count=1;
                 assert(balancing_f446_can1_capture_irq());
@@ -824,8 +825,15 @@ int main(int argc, char** argv)
                 res=advance();
                 assert(res.first.control.sequence.state==RobotState::Fault);
             }
+            // Type2確認後にType24だけで500ms維持してから明示解除する。
+            periodicRsReports=true;
+            for (unsigned i=0;i<250;++i) {
+                res=advance();
+                assert(res.first.control.sequence.state==RobotState::Fault);
+            }
             operate(pi::Operation::ClearFault);
             res=advance();
+            periodicRsReports=false;
             assert(res.first.control.sequence.state==RobotState::Disarmed &&
                    res.first.outputInhibited && res.second.current==0 && res.second.torque==0);
             reply(ResultCode::Accepted);

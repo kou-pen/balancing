@@ -2,7 +2,7 @@
 
 対象：BEHAV-001 MOTOR-154/155、BOARD-F446-001、PROTO-REMOTE-001、T-F446-04/T-VERIFY-18。基準master 5c9f607（#146）、実装 b40a7f3、試験 2065ae3。実機定数・CAN ID変更なし。
 
-## 実装
+## 実装（当初PR。現行契約は末尾のGemini対応を参照）
 
 従来のApplicationはCan2ServiceLink::takeCycleInputの解除許可を既定falseのまま使用していた。以下の三段階で既存の明示CLEAR_FAULTを接続する。
 
@@ -25,3 +25,11 @@
 仕様整合13/7/168/650 PASS、Doxygen終了0（job 0482872038ea48d6、既存日本語言語警告のみ）。
 
 実機通電・書込み・物理CAN送信なし。実機閾値・物理停止・実機非ゼロ出力接続の検証は保留。実機TODOを完了扱いしない。
+
+## Gemini 制約-7/11対応（Issue #154、基準master 593b67b）
+
+- 非駆動への明示復帰と再ARMを分離。ControlCycleの推定・校正・モデル・上限・機構安全の解除ゲートとRobotSequenceの過去InterlockLost/MechanismUnsafe再注入を除去。現在の実故障、停止未完了、電源ON・新規観測、同周期DISARM拒否、全軸ResetとFAULT後ゼロ送達は維持する。範囲外でも非駆動へ戻れるがARMは拒否。
+- 停止専用の結合済み構成も停止証跡で解除可能（既存2msゼロ周期を鮮度境界に使用）。受信専用・未結合では解除不可。既定の駆動許可は変更なし。
+- 車輪連続性欠落時は推定が成立しなくても明示解除し、既存DISARMED原点更新入口を利用できる。FAULT中の原点更新自体は許可しない。停止確認・旧CAN終端待ち・明示校正条件を維持。
+- 制約-11: 正方向の新規ティック（欠落含む）で現在のゼロ指令を1世代発行。過去周期の追いつき送信、重複・逆行・未回収からの新規生成は禁止。IWDG条件は変更しない。
+- ホスト試験: 停止専用実コードでBus-Off復帰後の明示CLEAR_FAULT成功（IMU・推定・駆動設定なし）、別ARM拒否。3機器SILでType2確認後500msのType24のみからの解除・再ARM。範囲外で解除後ARM拒否、同周期DISARMと実故障優先、ティック欠落時のゼロ継続を確認。CTest103/103 PASS。対象UBSan31/31 PASS（job 0c3a8377ed984a71）、CubeIDE管理Debug/Release/BenchDebugのクリーンビルド・ELF/モード別シンボル照合PASS（job d628826e0e77441e）。仕様整合/Doxygen PASS（既知言語警告）。物理停止、実CAN遅延、実機での原点更新操作、全UBSanスクリプトは未検証。
