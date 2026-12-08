@@ -204,7 +204,7 @@ def unavailable_interface(directory):
             log.seek(0)
             output = log.read()
             print(output[-4000:])
-            assert "SocketCAN configure failed" in output or "SocketCAN receiver exited" in output
+            assert "SocketCAN receiver configure failed" in output or "SocketCAN receiver exited" in output
             assert "socket_can_sender" not in output
             assert "Caught exception in launch" not in output
             assert "Error opening CAN receiver" in output
