@@ -2,6 +2,7 @@
 #include "balancing/power/F303CanCycle.hpp"
 #include "balancing/power/F303Startup.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
+#include "balancing/power/F303Clock.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -23,12 +24,11 @@ TIM_HandleTypeDef* timerHandle{};
 // 3チャネル×2組。半転送/全転送IRQで完成した組だけを取得する。
 alignas(4) volatile std::uint16_t dmaSamples[6]{};
 volatile std::uint16_t observed[3]{};
-volatile std::uint32_t observedMs{};
+volatile std::uint64_t observedUs{};
 volatile bool observedValid{};
 volatile bool inputError{};
 volatile std::uint32_t pendingTicks{};
-std::uint32_t lastMs{};
-std::uint64_t elapsedMs{};
+balancing::power::F303Clock clock{};
 
 // いずれも短いIRQ排他内から呼ぶ。新規周期に古い結果を適用しない。
 bool cycleCurrent() noexcept {
@@ -76,7 +76,7 @@ void capture(unsigned offset) noexcept {
         return;
     }
     for (unsigned i = 0; i < 3; ++i) observed[i] = dmaSamples[offset + i];
-    observedMs = HAL_GetTick();
+    observedUs = clock.sample();
     observedValid = true;
 }
 }
@@ -90,7 +90,7 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
     if (startupAttempted) return false;
     startupAttempted = true;
     boardGpio.forceOff();
-    if (!adc || !timer || !can) return false;
+    if (!adc || !timer || !can || !clock.start()) return false;
     // main前の固定構築ではリセット原因を渡せない。捕捉済み原因をここで確定する。
     auto appConfig = runtimeConfig.application;
     appConfig.resetCause = watchdog.resetCause(runtimeConfig.batteryResetFlags);
@@ -99,7 +99,6 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
     canHandle = can;
     adcHandle = adc;
     timerHandle = timer;
-    lastMs = HAL_GetTick();
     runtimeStarted = balancing::power::startF303Peripherals(runtimeConfig, *adc, *timer, *can,
         reinterpret_cast<std::uint32_t*>(const_cast<std::uint16_t*>(dmaSamples)),
         canPort, watchdog);
@@ -166,16 +165,14 @@ extern "C" void balancing_f303_poll(void) {
     pendingTicks = 0;
     // 周期がない間に停止パルスを消費しない。
     const auto gpio = ticks ? boardGpio.takeInputs() : balancing::power::F303GpioInputs{};
-    const std::uint32_t now = HAL_GetTick();
-    const std::uint32_t stamp = observedMs;
+    // ADC観測と同じDWT時計。64bit時刻もIRQ排他内でコピーする。
+    const auto now = clock.sample();
+    const auto stamp = observedUs;
     // DMA callbackより先にメインが周期を処理するケースも拒否する。
     if (adcHandle && __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR)) rejectAdc();
     const bool valid = observedValid && !inputError;
     const std::uint16_t imon = observed[0], vbat = observed[1], drive = observed[2];
     __set_PRIMASK(primask);
-    // HAL tickの32bitラップを同一の単調時刻へ拡張。1ms分解能であり実機周期計測ではない。
-    elapsedMs += static_cast<std::uint32_t>(now - lastMs);
-    lastMs = now;
     // TX終端と期限はタイマ通知がない主ループでも回収する。
     if (!ticks) {
         const auto saved = __get_PRIMASK();
@@ -187,10 +184,8 @@ extern "C" void balancing_f303_poll(void) {
     }
     CycleInput input{};
     input.pendingTicks = ticks;
-    input.nowUs = elapsedMs * 1000ULL;
-    const auto age = static_cast<std::uint32_t>(now - stamp);
-    input.adc = {valid && age <= elapsedMs, vbat, drive, imon,
-                 age <= elapsedMs ? (elapsedMs - age) * 1000ULL : 0ULL};
+    input.nowUs = now;
+    input.adc = {valid && stamp <= now, vbat, drive, imon, stamp};
     input.estopOk = gpio.estopOk;
     input.hardwareFault = gpio.hardwareFault;
     input.shutdownPending = !gpio.estopOk || gpio.hardwareFault;

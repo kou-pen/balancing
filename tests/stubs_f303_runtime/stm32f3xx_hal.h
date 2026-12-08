@@ -2,6 +2,16 @@
 // 実F303の起動経路をホストで試験する。全周辺は人工レジスタ。
 #include "../stubs_f303_can/stm32f3xx_hal.h"
 #include "../stubs_f303_gpio/stm32f3xx_hal.h"
+// Cortex-M4のDWTを模擬。SysTickとは独立に進める。
+struct FakeDwt { std::uint32_t CTRL{},CYCCNT{}; };
+struct FakeCoreDebug { std::uint32_t DEMCR{}; };
+inline FakeDwt fakeDwt{};
+inline FakeCoreDebug fakeCoreDebug{};
+inline FakeDwt* DWT=&fakeDwt;
+inline FakeCoreDebug* CoreDebug=&fakeCoreDebug;
+inline std::uint32_t SystemCoreClock=72000000u;
+constexpr std::uint32_t DWT_CTRL_NOCYCCNT_Msk=1u<<25,
+    DWT_CTRL_CYCCNTENA_Msk=1u, CoreDebug_DEMCR_TRCENA_Msk=1u<<24;
 inline int adc1Token, tim2Token, canToken;
 inline void* ADC1=&adc1Token;
 inline void* TIM2=&tim2Token;

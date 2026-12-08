@@ -114,8 +114,10 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
     }
 
     if (stage_ == Stage::Fault) {
-        // 解除は新規正常観測と明示ONの同時成立だけ。失敗した要求を予約しない。
-        if (!onRequest || !newObservation || !in.protectionOk) return result(rejected);
+        // 明示ONと現在の有効・鮮度内の正常観測で解除する。
+        // 同じ観測の再評価でも受付可能だが、次のプリチャージ成立には新規観測が必要。
+        // 失敗した要求を予約しない。
+        if (!onRequest || !observed || !in.protectionOk) return result(rejected);
         runRequested_ = true;
         startPrecharge(nowUs);
         return result(PowerCommandResult::Accepted);
