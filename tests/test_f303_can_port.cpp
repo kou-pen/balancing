@@ -305,8 +305,17 @@ int main() {
     CHECK(!port.take().rx.lost);
     inject(on); readFail=true; port.capture(); CHECK(port.take().rx.lost);
     readFail=false; fifo.clear();
+    // HALのstickyエラーを試験側で消さず、欠落を一度記録した後の復帰を確認。
     can.ErrorCode=HAL_CAN_ERROR_RX_FOV0; port.capture(); CHECK(port.take().rx.lost);
-    can.ErrorCode=0;
+    CHECK(!(can.ErrorCode & HAL_CAN_ERROR_RX_FOV0));
+    port.capture(); CHECK(!port.take().rx.lost);
+    inject(on); port.capture(); snap=port.take();
+    CHECK(!snap.rx.lost && snap.rx.count==1);
+    // Bus-Offは別の継続障害。FOV0だけ消してもBOFを隠さない。
+    can.ErrorCode=HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF;
+    port.capture(); CHECK(port.take().rx.lost && can.ErrorCode==HAL_CAN_ERROR_BOF);
+    port.capture(); CHECK(port.take().rx.lost);
+    can.ErrorCode=0; // このケースのみ模擬Bus-Offを終了。実機復旧は別の試験。
     // 出力は受付結果のみ。未許可ID・満杯・HAL失敗を再送しない。
     CHECK(port.submit(on)==CanTxSubmitResult::Invalid);
     CHECK(port.submit(stop)==CanTxSubmitResult::Invalid);
