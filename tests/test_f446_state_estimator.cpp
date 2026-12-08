@@ -195,6 +195,18 @@ void testJointRangesInCalibratedCoordinates()
     assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
     bad=config; bad.legs[0].motor.calibrated=false;
     assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
+    // 同脚の相方が欠測しても、校正済みの有効な単軸角から既知逸脱を返す。
+    input.rs06[1].fresh=false;
+    assert(estimator.checkJointRanges(input)==R::Unverified);
+    input.rs06[0].latest->report.angleRad=1.26f;
+    assert(estimator.checkJointRanges(input)==R::Outside);
+    input.rs06[1].fresh=true;
+    input.rs06[1].latest->report.velocityRadPerSec=std::numeric_limits<float>::quiet_NaN();
+    assert(estimator.checkJointRanges(input)==R::Outside);
+    input.rs06[0].latest->report.angleRad=0.25f;
+    // 速度は角度範囲の評価に不要。動的安全判定や全状態推定には別途必要。
+    assert(estimator.checkJointRanges(input)==R::Within);
+    input.rs06[1].latest->report.velocityRadPerSec=0;
     input.rs06[3].fresh=false;
     assert(estimator.checkJointRanges(input)==R::Unverified);
     input.rs06[0].latest->report.angleRad=1.26f;
