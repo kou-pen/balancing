@@ -65,6 +65,8 @@ private:
     CanTxScheduler& can1Tx_;
     // 停止枠に登録済みでメールボックスの受付待ちにあるトークン。0は空き。
     std::array<TxToken, 4> queuedStops_{};
+    // ARM取消時に自動再送中の旧Type3も明示取消する。終端まで同じ番号を保持。
+    std::array<TxToken, 4> acceptedEnables_{};
 };
 
 /** @brief 周期送信対象ごとの受付・終端の累計。物理動作の証明ではない。

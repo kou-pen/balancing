@@ -71,6 +71,12 @@ CanTxSubmitResult CanPort::trySend(const CanFrame& frame, TxToken token, std::ui
     if (busOff_ || pendingBusOff_ || busOffDelivered_ || rxLostAtUs_) {
         return CanTxSubmitResult::Busy;
     }
+    if (recoveryTxDrain_) {
+        // 復帰通知後も旧トークン全件の終端回収とHW空きを待つ。
+        for (std::size_t i=0;i<mailboxes_.size();++i)
+            if (mailboxes_[i].token || !(status & emptyBit(i))) return CanTxSubmitResult::Busy;
+        recoveryTxDrain_=false;
+    }
     if (HAL_CAN_GetState(&handle_) != HAL_CAN_STATE_LISTENING) {
         return CanTxSubmitResult::NotReady;
     }
@@ -125,6 +131,7 @@ void CanPort::observeBus(std::uint32_t txStatus, std::uint64_t atUs) noexcept
     auto& can = *handle_.Instance;
     const bool off = (can.ESR & CAN_ESR_BOFF) != 0u;
     if (off && !busOff_) {
+        recoveryTxDrain_=true;
         // 主ループが読む前に復旧しても、最初の故障イベントを保持する。
         if (!pendingBusOff_) {
             pendingBusOff_ = atUs;
@@ -143,6 +150,13 @@ void CanPort::observeBus(std::uint32_t txStatus, std::uint64_t atUs) noexcept
         busRecoveredAtUs_ = atUs;
     }
     busOff_ = off;
+}
+
+void CanPort::pollBus(std::uint64_t atUs) noexcept
+{
+    if (!handle_.Instance) return;
+    InterruptGuard lock;
+    observeBus(handle_.Instance->TSR, atUs);
 }
 
 void CanPort::captureInterrupt(std::uint64_t atUs) noexcept

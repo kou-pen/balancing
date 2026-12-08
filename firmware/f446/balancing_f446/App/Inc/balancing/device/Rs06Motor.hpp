@@ -59,10 +59,11 @@ public:
     void requestEnable() noexcept;
 
     /** @brief 有効化を取り消し、この軸の停止送信を要求する。
+     *  @param[in] nowUs 共通単調時計 [us]。確認途絶時は既存30ms期限で再要求。
      *  @note 受付済み送信の終端を待つ間も停止要求を保持する。
      *  @spec{PROTO-RS06-001}
      */
-    void requestStop() noexcept;
+    void requestStop(std::uint64_t nowUs) noexcept;
 
     /** @brief 未受付の要求フレームと結果照合用のトークンを取得する。
      *  @return 受付待ちの送信候補。送信中または要求なしならnullopt。
@@ -86,6 +87,11 @@ public:
      *  @spec{PROTO-RS06-001}
      */
     bool onFeedback(const Rs06StateReport& feedback, std::uint64_t receivedAtUs) noexcept;
+
+    /** @brief 受信欠落/バス断でType2の連続確認を破棄する。
+     * @spec{PROTO-RS06-001}
+     */
+    void invalidateConfirmation() noexcept { latestStatus_.reset(); }
 
     /** @brief 軸の有効化・停止・鮮度の判定結果を返す。
      *  @param[in] nowUs 制御周期の単調時計時刻 [us]。

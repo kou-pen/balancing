@@ -1,6 +1,7 @@
 #include "balancing/app/Can2ServiceLink.hpp"
 #include "balancing/communication/can/CanTxScheduler.hpp"
 #include <limits>
+#include <algorithm>
 
 namespace balancing {
 namespace {
@@ -307,24 +308,29 @@ void Can2ServiceLink::submitPending(CanTxScheduler& tx,std::uint64_t nowUs) noex
     }
     if (powerExchange_ && !recent(powerExchange_->atUs,nowUs)) powerExchange_.reset();
     const TxToken token{serial_+1,config_.tokenOrigin};
-    const auto send=[&](const CanFrame& frame) {
-        const auto result=tx.trySubmitBackground(frame,token,nowUs);
+    const auto deadline=[](std::uint64_t at,std::uint64_t lifetime) {
+        return at+std::min(lifetime,std::numeric_limits<std::uint64_t>::max()-at);
+    };
+    const auto send=[&](const CanFrame& frame,std::uint64_t expiresAtUs) {
+        const auto result=tx.trySubmitBackground(frame,token,nowUs,expiresAtUs);
         if (result==CanTxSubmitResult::Accepted) ++serial_;
         return result==CanTxSubmitResult::Accepted;
     };
     // FAULTは最優先の背景データ。通常状態遷移のワイヤIDは未決定のため送らない。
     const auto part=diagnostics_.nextPending();
     if (part) if (const auto frame=faultFrame(*part)) {
-        if (send(*frame)) (void)diagnostics_.onAccepted(*part,token);
+        if (send(*frame,deadline(nowUs,config_.requestLifetimeUs))) (void)diagnostics_.onAccepted(*part,token);
         return;
     }
     if (responseCount_) {
-        if (send(responses_[0].frame)) { responseInFlight_=token; removeResponse(); }
+        if (send(responses_[0].frame,deadline(responses_[0].atUs,config_.requestLifetimeUs))) {
+            responseInFlight_=token; removeResponse();
+        }
         return;
     }
     if (powerExchange_ && !powerExchange_->token) {
         const auto frame=encodePowerRequest({NodeId::F446,powerExchange_->kind,powerExchange_->id});
-        if (frame && send(*frame)) powerExchange_->token=token;
+        if (frame && send(*frame,deadline(powerExchange_->atUs,config_.requestLifetimeUs))) powerExchange_->token=token;
         return;
     }
     // 最新の有効観測だけを周期配信。購読期限を過ぎたら基本周期へ戻る。
@@ -337,7 +343,7 @@ void Can2ServiceLink::submitPending(CanTxScheduler& tx,std::uint64_t nowUs) noex
         const auto period=nowUs<lease.untilUs?std::uint64_t{lease.periodMs}*1000u:config_.basePeriodUs;
         if (lastTelemetryTx_[i] && (nowUs<*lastTelemetryTx_[i] ||
             nowUs-*lastTelemetryTx_[i]<period)) continue;
-        if (send(*telemetry_[i])) {
+        if (send(*telemetry_[i],deadline(*telemetryAtUs_,config_.telemetryLifetimeUs))) {
             lastTelemetryTx_[i]=nowUs;
             nextTelemetry_=(i+1)%telemetry_.size();
         }

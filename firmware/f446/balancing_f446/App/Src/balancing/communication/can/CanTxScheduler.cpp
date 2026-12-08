@@ -13,6 +13,7 @@ CanTxScheduler::CanTxScheduler(CanPort& port) noexcept : port_{port}
 CanTxSubmitResult CanTxScheduler::trySubmit(const CanFrame& frame, TxToken token,
                                             std::uint64_t nowUs) noexcept
 {
+    expireAccepted(nowUs);
     // 直送も停止の優先順位を守る。通常イベントでFIFOがすでに空でも、その終端まで
     // 次のフレームは待つ。先に投入すると小さいCAN IDが通常イベントを追い越し得る。
     if (hasStop() || eventCount_ != 0 || hasEventInFlight() || hasQueuedPeriodic(token) ||
@@ -23,8 +24,10 @@ CanTxSubmitResult CanTxScheduler::trySubmit(const CanFrame& frame, TxToken token
 }
 
 CanTxSubmitResult CanTxScheduler::trySubmitBackground(const CanFrame& frame, TxToken token,
-                                                      std::uint64_t nowUs) noexcept
+                                                      std::uint64_t nowUs, std::uint64_t expiresAtUs) noexcept
 {
+    expireAccepted(nowUs);
+    if (expiresAtUs && nowUs>=expiresAtUs) return CanTxSubmitResult::Invalid;
     // 診断で3枠を埋めたり周期要求より先に新しいフレームを投入したりしない。
     // 背景送信は通常FIFOに入れないので、その終端待ちで周期処理を塞がない。
     if (!token.serial || !frame.validForTransmit()) return CanTxSubmitResult::Invalid;
@@ -34,7 +37,9 @@ CanTxSubmitResult CanTxScheduler::trySubmitBackground(const CanFrame& frame, TxT
         std::any_of(accepted_.begin(),accepted_.end(),[](const AcceptedTx& tx){ return tx.background || tx.cancellationPending; })) {
         return CanTxSubmitResult::Busy;
     }
-    return submit(frame,{token,nowUs,0,false,true});
+    AcceptedTx accepted{token,nowUs,0,false,true};
+    accepted.expiresAtUs=expiresAtUs;
+    return submit(frame,accepted);
 }
 
 bool CanTxScheduler::isAccepted(TxToken token) const noexcept
@@ -121,6 +126,26 @@ PeriodicBatchResult CanTxScheduler::replacePeriodic(const PeriodicTxBatch& batch
     return PeriodicBatchResult::Queued;
 }
 
+void CanTxScheduler::cancelAccepted(TxToken token) noexcept
+{
+    if (!token.serial) return;
+    for (auto& entry : accepted_) {
+        if (entry.token==token && !entry.cancellationPending) {
+            entry.cancellationPending=true;
+            (void)port_.requestAbort(token);
+        }
+    }
+}
+
+void CanTxScheduler::expireAccepted(std::uint64_t nowUs) noexcept
+{
+    // 自動再送中の旧フレームを期限なくメールボックスに残さない。
+    // 送信が既に終わっていれば終端を待ち、物理送信結果は捏造しない。
+    for (const auto& entry : accepted_)
+        if (entry.token.serial && entry.expiresAtUs && nowUs>=entry.expiresAtUs)
+            cancelAccepted(entry.token);
+}
+
 void CanTxScheduler::invalidatePeriodic() noexcept
 {
     periodic_.requests={};
@@ -176,8 +201,15 @@ StopEnqueueResult CanTxScheduler::enqueueStop(std::size_t target, const CanFrame
 
 ScheduledTxProgress CanTxScheduler::service(std::uint64_t nowUs) noexcept
 {
+    expireAccepted(nowUs);
     if (hasStop()) {
         return serviceStop(nowUs);
+    }
+    // 旧送信の取消中でも、期限切れの未受付イベントは破棄できる。
+    if (eventCount_ && nowUs>=events_[eventHead_].expiresAtUs) {
+        const auto token=events_[eventHead_].token;
+        popEvent();
+        return {ScheduledTxResult::Expired,token};
     }
     // 旧周期の中止終端が未確認なら新しい周期・通常要求は入れない。
     if (std::any_of(accepted_.begin(),accepted_.end(),
@@ -194,12 +226,6 @@ ScheduledTxProgress CanTxScheduler::service(std::uint64_t nowUs) noexcept
 
     const auto& request = events_[eventHead_];
     const auto token = request.token;
-    if (nowUs >= request.expiresAtUs) {
-        // 期限はソフトウェア内の待ちに対して評価する。先行送信やポート復旧を待ってから
-        // 判定すると、すでに無効な操作がFIFOの先頭に居続ける。
-        popEvent();
-        return {ScheduledTxResult::Expired, token};
-    }
     // TXFPは無効。次の通常イベントのTXRQは前のイベントの終端を回収した後に立てる。
     if (hasEventInFlight()) {
         return {ScheduledTxResult::Busy, {}};
@@ -207,7 +233,9 @@ ScheduledTxProgress CanTxScheduler::service(std::uint64_t nowUs) noexcept
 
     // 受付済みの要求はsubmit()が照合表へ移す。起動前や空きなしで未受付なら
     // 同じ先頭を残し、次の呼び出しで期限を再確認する。
-    const auto result = submitScheduled(request.frame, {token, nowUs, 0, true});
+    AcceptedTx accepted{token,nowUs,0,true};
+    accepted.expiresAtUs=request.expiresAtUs;
+    const auto result = submitScheduled(request.frame, accepted);
     if (result.result == ScheduledTxResult::Accepted || result.result == ScheduledTxResult::Invalid) {
         popEvent();
     }
@@ -224,7 +252,7 @@ ScheduledTxProgress CanTxScheduler::serviceStop(std::uint64_t nowUs) noexcept
             const auto target=static_cast<std::size_t>(&slot-stops_.data());
             // 旧指令が停止より後に到達し得る軸だけ終端を待つ。他軸の停止を遅延させない。
             return std::none_of(accepted_.begin(),accepted_.end(),[target](const AcceptedTx& tx) {
-                return tx.cancellationPending && tx.periodicTarget==target;
+                return tx.cancellationPending && tx.periodicGeneration && tx.periodicTarget==target;
             });
         });
     if (pending == stops_.end()) {
@@ -311,7 +339,7 @@ ScheduledTxProgress CanTxScheduler::servicePeriodic(std::uint64_t nowUs) noexcep
 
     const auto target=static_cast<std::size_t>(slot-periodic_.requests.begin());
     const auto progress = submitScheduled(request.frame, {token, nowUs, periodic_.generation,
-                                                           false,false,false,target});
+                                                           false,false,false,target,periodic_.expiresAtUs});
     if (progress.result == ScheduledTxResult::Accepted || progress.result == ScheduledTxResult::Invalid) {
         slot->reset();
     }
