@@ -425,7 +425,8 @@ int main(int argc, char** argv)
     if (argc==2 && std::strncmp(argv[1],"--drive-sil",11)==0) {
         using namespace balancing;
         using namespace balancing::protocol;
-        const bool threePeer=std::strcmp(argv[1],"--drive-sil-three-peer")==0;
+        const bool bridgeMode=std::strcmp(argv[1],"--drive-sil-vcan-bridge")==0;
+        const bool threePeer=bridgeMode || std::strcmp(argv[1],"--drive-sil-three-peer")==0;
         const bool usbHostMode=std::strcmp(argv[1],"--drive-sil-usb-host")==0;
         const bool usbMode=std::strcmp(argv[1],"--drive-sil-usb")==0 || usbHostMode;
         const bool shortDeadline=std::strcmp(argv[1],"--drive-sil-short-deadline")==0;
@@ -451,6 +452,8 @@ int main(int argc, char** argv)
         // これらは人工fixture。現物のCADやゲイン、送信期限、モータIDではない。
         p.communication.communication={200000,100000,20000,20,1000,4,0xCA2u,false};
         p.communication.operatorConfig={10000,2000,2,3,0.01f,0.01f,10,10,true};
+        // HTTPの独立サンプルを仮想時刻で配送するfixture。実機期限ではない。
+        if (bridgeMode) p.communication.operatorConfig.input_timeout_us=100000;
         p.communication.faultSlots=faults.data(); p.communication.faultCapacity=faults.size();
         if (usbMode) p.communication.usb={{1,4,{1,0,128,255,false,2},{2,0,128,255,false,3},
                                           {3,1},{3,2},true},10000,4000,2000};
@@ -542,6 +545,13 @@ int main(int argc, char** argv)
         std::optional<pi::MatchedResponse> matched;
         std::uint64_t peerStamp{};
         const auto deliverPi=[&](const CanFrame& f,std::uint64_t at) {
+            if (bridgeMode) {
+                // ホスト専用のテキスト境界。CANソケットやデバイスを直接開かない。
+                std::printf("F %08x %u",static_cast<unsigned>(f.id),static_cast<unsigned>(f.dlc));
+                for (unsigned i=0;i<f.dlc;++i) std::printf(" %02x",static_cast<unsigned>(f.data[i]));
+                std::puts("");
+                return;
+            }
             if (!piPeer) return;
             const auto incoming=pi::decodeIncoming(f,false,false);
             if (!incoming) return;
@@ -567,7 +577,7 @@ int main(int argc, char** argv)
                     if (holdWheel && bus==CAN2 && !(m.TIR&CAN_TI0R_IDE)) continue;
                     if (holdTorque && bus==CAN1 && ((m.TIR>>27u)&31u)==1) continue;
                     classify(*bus,i,counts);
-                    if (piPeer && bus==CAN2 && (m.TIR&CAN_TI0R_IDE)) {
+                    if ((piPeer || bridgeMode) && bus==CAN2 && (m.TIR&CAN_TI0R_IDE)) {
                         CanFrame frame{m.TIR>>3u,{},static_cast<std::uint8_t>(m.TDTR&15u),true};
                         for (unsigned j=0;j<4;++j) {
                             frame.data[j]=static_cast<std::uint8_t>(m.TDLR>>(8*j));
@@ -598,7 +608,7 @@ int main(int argc, char** argv)
             f303::Application power{powerConfig};
             f303::PowerCanRx powerRx{};
             f303::CycleResult powerResult{};
-            piPeer.emplace(pi::PeerTiming{500000,500000});
+            if (!bridgeMode) piPeer.emplace(pi::PeerTiming{500000,500000});
             pi::MotionCandidate motion{{100000,1,2},0};
             suppressPower=true; // 既存の人工ON報告を完全に無効化。
             std::uint64_t at=0;
@@ -652,6 +662,49 @@ int main(int argc, char** argv)
                     assert(counts.torque==0 && counts.current==0);
                 return std::make_pair(result,counts);
             };
+            if (bridgeMode) {
+                // 1行のTは入力なし、Rは新規CANフレーム1件を伴う2msステップ。
+                // RS06模型は送信完了した有効化・停止を見て次周期の報告を変える。
+                // すべての応答と状態は上の実Application/メールボックスから取得。
+                unsigned enabled=0,stopped=0;
+                char command{};
+                while (std::scanf(" %c",&command)==1) {
+                    if (command=='R') {
+                        unsigned id{},dlc{};
+                        assert(std::scanf("%x %u",&id,&dlc)==2 && id<=0x1fffffffu && dlc<=8);
+                        CanFrame frame{id,{},static_cast<std::uint8_t>(dlc),true};
+                        for (unsigned i=0;i<dlc;++i) {
+                            unsigned byte{};
+                            assert(std::scanf("%x",&byte)==1 && byte<=255);
+                            frame.data[i]=static_cast<std::uint8_t>(byte);
+                        }
+                        assert(decodePowerRequest(frame) || decodeRemoteRequest(frame) ||
+                               decodeMotionCommand(frame) || decodeEmergencyStop(frame));
+                        send(frame);
+                    } else assert(command=='T');
+                    const auto [result,counts]=advance();
+                    if (counts.stop) {
+                        enabled=0;stopped+=counts.stop;
+                        if (stopped>=4) {running=false;stopped=0;}
+                    }
+                    if (counts.enable) {
+                        stopped=0;enabled+=counts.enable;
+                        if (enabled>=4) {running=true;enabled=0;}
+                    }
+                    const auto obs=applicationObservation();
+                    const auto target=obs->operatorTarget.value_or(OperatorTarget{});
+                    std::printf("S %llu %u %u %u %u %u %u %u %u %u %u %.8g %.8g\n",
+                        static_cast<unsigned long long>(at),
+                        static_cast<unsigned>(powerResult.power.state),
+                        static_cast<unsigned>(result.control.sequence.state),
+                        static_cast<unsigned>(outputs.pre),static_cast<unsigned>(outputs.main),
+                        static_cast<unsigned>(target.operator_ready),counts.stop,counts.enable,
+                        counts.torque,counts.zero,counts.current,
+                        static_cast<double>(target.speed_m_s),static_cast<double>(target.yaw_rate_rad_s));
+                    std::fflush(stdout);
+                }
+                return 0;
+            }
             const auto wait=[&](auto condition) {
                 for (unsigned i=0;i<300 && !condition();++i) advance();
                 assert(condition());
