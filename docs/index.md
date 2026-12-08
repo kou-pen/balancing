@@ -1,6 +1,6 @@
 # docs/
 
-2026-12-08、master 142bbc5（#149まで統合）とPi一括起動レビュー版を基準に整理。[独立レビュー引継ぎ](ai/review-handoff.md)
+2026-12-08、master 1d773f8（#150まで統合）とF446関節範囲評価レビュー版を基準に整理。[独立レビュー引継ぎ](ai/review-handoff.md)
 
 現行コードを調べる入口は、[architecture.md](architecture.md)（全体）→ [design/public-api.md](design/public-api.md)（フォルダ別）→ [diagrams.md](diagrams.md)（処理順序）です。Doxygenでは左側の実フォルダ名から各ソースの宣言・実装へ移動できます。
 
