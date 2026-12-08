@@ -1,0 +1,123 @@
+#include "balancing/power/F303CanPort.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <deque>
+#include <iostream>
+#include <vector>
+
+using namespace balancing;
+using namespace balancing::power;
+using namespace balancing::protocol;
+#define CHECK(x) do { if (!(x)) { std::cerr << "line " << __LINE__ << ": " << #x << '\n'; std::exit(1); } } while(false)
+namespace {
+struct Rx { CAN_RxHeaderTypeDef header{}; std::array<std::uint8_t,8> bytes{}; };
+std::deque<Rx> fifo;
+std::vector<CAN_FilterTypeDef> filters;
+std::vector<CanFrame> sent;
+bool readFail{}, writeFail{};
+int failBank{-1};
+unsigned freeMailboxes{3};
+void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
+    Rx rx{};
+    rx.header.ExtId=f.id;
+    rx.header.IDE=f.extended?CAN_ID_EXT:0;
+    rx.header.RTR=rtr;
+    rx.header.DLC=dlc==255?f.dlc:dlc;
+    rx.bytes=f.data;
+    fifo.push_back(rx);
+}
+}
+HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef*, const CAN_FilterTypeDef* f) {
+    if (static_cast<int>(f->FilterBank)==failBank) return HAL_ERROR;
+    filters.push_back(*f); return HAL_OK;
+}
+std::uint32_t HAL_CAN_GetError(const CAN_HandleTypeDef* c) { return c->ErrorCode; }
+std::uint32_t HAL_CAN_GetRxFifoFillLevel(const CAN_HandleTypeDef*, std::uint32_t f) {
+    CHECK(f==CAN_RX_FIFO0); return static_cast<std::uint32_t>(fifo.size());
+}
+HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*, std::uint32_t f, CAN_RxHeaderTypeDef* h, std::uint8_t* d) {
+    CHECK(f==CAN_RX_FIFO0);
+    if (readFail || fifo.empty()) return HAL_ERROR;
+    *h=fifo.front().header;
+    std::copy(fifo.front().bytes.begin(),fifo.front().bytes.end(),d);
+    fifo.pop_front(); return HAL_OK;
+}
+std::uint32_t HAL_CAN_GetTxMailboxesFreeLevel(const CAN_HandleTypeDef*) { return freeMailboxes; }
+HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTypeDef* h,
+                                     const std::uint8_t* d, std::uint32_t* mailbox) {
+    CHECK(h->IDE==CAN_ID_EXT && h->RTR==CAN_RTR_DATA && h->TransmitGlobalTime==DISABLE);
+    if (writeFail) return HAL_ERROR;
+    CHECK(freeMailboxes>0);
+    CanFrame frame{}; frame.id=h->ExtId; frame.extended=true; frame.dlc=static_cast<std::uint8_t>(h->DLC);
+    std::copy_n(d,8,frame.data.begin()); sent.push_back(frame);
+    *mailbox=1; --freeMailboxes; return HAL_OK;
+}
+int main() {
+    F303CanPort port;
+    CAN_HandleTypeDef can{};
+    auto on=*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7});
+    auto off=*encodePowerRequest({NodeId::F446,PowerRequestKind::Off,8});
+    auto stop=*encodeEmergencyStop(NodeId::Pi);
+    auto status=*encodePowerStatus({WirePowerState::Fault,0,0,42});
+    CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
+    can.Init.AutoRetransmission=ENABLE;
+    CHECK(!port.configure(can) && filters.empty());
+    can.Init.AutoRetransmission=DISABLE;
+    failBank=2;
+    CHECK(!port.configure(can) && port.submit(status)==CanTxSubmitResult::NotReady);
+    filters.clear(); failBank=-1;
+    CHECK(port.configure(can) && filters.size()==14);
+    // ワイヤCodecと独立に決められた仕様IDを全バンクのレジスタ値と照合。
+    constexpr std::array<std::uint32_t,6> ids{0x00047c01,0x0004fc01,0x04404802,0x0440c802,0x08404801,0x0840c801};
+    for (unsigned i=0;i<14;++i) {
+        const auto& f=filters[i];
+        CHECK(f.FilterBank==i && f.FilterFIFOAssignment==CAN_FILTER_FIFO0 &&
+              f.FilterMode==CAN_FILTERMODE_IDLIST && f.FilterScale==CAN_FILTERSCALE_32BIT);
+        CHECK(f.FilterActivation==(i<3?CAN_FILTER_ENABLE:CAN_FILTER_DISABLE));
+        if(i<3) {
+            CHECK(((f.FilterIdHigh<<16)|f.FilterIdLow)==((ids[i*2]<<3)|4));
+            CHECK(((f.FilterMaskIdHigh<<16)|f.FilterMaskIdLow)==((ids[i*2+1]<<3)|4));
+        }
+    }
+    CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
+    can.State=HAL_CAN_STATE_LISTENING; // 人工HAL状態。実CAN起動なし。
+    inject(on); inject(off); inject(stop);
+    port.capture();
+    auto snap=port.take();
+    CHECK(snap.rx.count==3 && !snap.rx.lost && snap.shutdown==PowerCommand::EmergencyStop);
+    CHECK(decodePowerRequest(snap.rx.frames[0])->requestId==7);
+    CHECK(port.take().rx.count==0 && port.take().shutdown==PowerCommand::None);
+    // ハードフィルタをすり抜けた場合にもソフトで拒否。
+    auto standard=on; standard.extended=false;
+    inject(standard); inject(on,CAN_RTR_REMOTE); inject(on,CAN_RTR_DATA,9);
+    port.capture(); CHECK(port.take().rx.count==0);
+    inject(*encodeEmergencyStop(NodeId::F303)); inject(on,CAN_RTR_DATA,1); inject(status);
+    port.capture(); CHECK(port.take().rx.count==0);
+    // 容量を超えた既知停止もラッチに残し、次周期へ古いONを持ち越さない。
+    for (unsigned i=0;i<8;++i) inject(on);
+    inject(off); inject(stop); inject(off);
+    port.capture(); CHECK(fifo.size()==8);
+    port.capture(); port.capture(); port.capture();
+    snap=port.take();
+    CHECK(snap.rx.count==8 && snap.rx.lost && snap.shutdown==PowerCommand::EmergencyStop);
+    CHECK(port.take().rx.count==0 && !port.take().rx.lost);
+    inject(on); readFail=true; port.capture(); CHECK(port.take().rx.lost);
+    readFail=false; fifo.clear();
+    can.ErrorCode=HAL_CAN_ERROR_RX_FOV0; port.capture(); CHECK(port.take().rx.lost);
+    can.ErrorCode=0;
+    // 出力は受付結果のみ。未許可ID・満杯・HAL失敗を再送しない。
+    CHECK(port.submit(on)==CanTxSubmitResult::Invalid);
+    CHECK(port.submit(stop)==CanTxSubmitResult::Invalid);
+    CHECK(port.submit(status)==CanTxSubmitResult::Accepted);
+    CHECK(sent.size()==1 && decodePowerStatus(sent[0])->sequence==42);
+    auto result=*encodePowerResult({NodeId::F446,PowerRequestKind::Off,8,ResultCode::Accepted,WirePowerState::Off});
+    CHECK(port.submit(result)==CanTxSubmitResult::Accepted);
+    CHECK(port.submit(*encodeEmergencyStop(NodeId::F303))==CanTxSubmitResult::Accepted);
+    CHECK(port.submit(status)==CanTxSubmitResult::Busy && sent.size()==3);
+    freeMailboxes=3; writeFail=true;
+    CHECK(port.submit(status)==CanTxSubmitResult::NotReady && sent.size()==3);
+    can.ErrorCode=HAL_CAN_ERROR_BOF; writeFail=false;
+    CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
+    CHECK(sent.size()==3);
+    std::cout<<"PASS F303 CAN HAL boundary, filters, stop retention, loss and no queued retries\n";
+}

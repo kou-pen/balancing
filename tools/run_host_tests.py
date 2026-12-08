@@ -587,6 +587,19 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
+# F303実HALポートを隔離スタブで検証。実CANの開始や送信は行わない。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_f303_can_port{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(ROOT / "tests/stubs_f303_can"), "-I", str(f303_app / "Inc"),
+                    "-I", str(F446_APP / "Inc"),
+                    str(f303_app / "Src/balancing/power/F303CanPort.cpp"),
+                    *[str(app_source / ("communication/can/" + name)) for name in
+                      ("PowerBoardCodec.cpp", "ProtocolId.cpp", "ProtocolPayload.cpp")],
+                    str(ROOT / "tests/test_f303_can_port.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
 # BoardIOの論理出力境界とLED表示。実GPIOに接続しない。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable = OUT / f"test_f303_board_io{suffix}"
