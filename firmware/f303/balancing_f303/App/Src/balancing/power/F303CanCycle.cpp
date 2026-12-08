@@ -25,7 +25,7 @@ void mergeShutdown(CycleInput& in, PowerCommand incoming) noexcept {
 
 F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
                                   CycleInput input, ApplyBoardOutput apply,
-                                  CanCommitAllowed commit, void* context) noexcept {
+                                  CanCommitAllowed commit, CanForceOff forceOff, void* context) noexcept {
     F303CanCycleResult result{};
     {
         InterruptGuard guard;
@@ -40,6 +40,9 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
         InterruptGuard guard;
         // IRQ保留中のFIFOも採取。既知停止をバッチ超過時にも残す。
         port.capture();
+        // FIFOをメイン側で空にするとRX IRQが発火しないことがある。
+        // 既知停止はIRQ経路と同じくここで直ちに出力を落とす。
+        if (port.shutdownPending() && forceOff) forceOff(context);
         const auto snapshot = port.take();
         input.rx = snapshot.rx;
         mergeShutdown(input, snapshot.shutdown);
@@ -53,6 +56,8 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
         // 適用中の新規停止、FIFO残留、外部の停止ラッチ/周期超過を再確認。
         // 未接続の基板ではcommitを渡さず、物理CAN送信候補を受付けない。
         port.capture();
+        // 出力適用中に到着した停止も次周期まで物理出力に残さない。
+        if (port.shutdownPending() && forceOff) forceOff(context);
         if (!result.cycle.completed || !commit || port.blocksCommit() || !commit(context)) {
             port.cancelPending();
             result.suppressed = true;

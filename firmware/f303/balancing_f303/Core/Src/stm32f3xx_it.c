@@ -51,11 +51,23 @@
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-
+/* CPU例外では通常のC++状態機械やHALを呼ばない。GPIOBのクロックが
+ * 有効なら両ENを一回のBRR書込みでLowにし、IWDGを待つ前に遮断要求する。
+ * 他のIRQによる再投入を防ぐ。ハードウェア独立遮断は別途必要。 */
+static inline void exception_power_off(void)
+{
+  __disable_irq();
+  if (__HAL_RCC_GPIOB_IS_CLK_ENABLED())
+  {
+    GPIOB->BRR = (uint32_t)(MCU_PRECHARGE_EN_Pin | MCU_MAIN_EN_Pin);
+    __DSB();
+  }
+}
 /* USER CODE END 0 */
 
 /* External variables --------------------------------------------------------*/
 extern DMA_HandleTypeDef hdma_adc1;
+extern ADC_HandleTypeDef hadc1;
 extern CAN_HandleTypeDef hcan;
 extern TIM_HandleTypeDef htim2;
 /* USER CODE BEGIN EV */
@@ -71,7 +83,7 @@ extern TIM_HandleTypeDef htim2;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
-
+  exception_power_off();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)
@@ -86,7 +98,7 @@ void NMI_Handler(void)
 void HardFault_Handler(void)
 {
   /* USER CODE BEGIN HardFault_IRQn 0 */
-
+  exception_power_off();
   /* USER CODE END HardFault_IRQn 0 */
   while (1)
   {
@@ -101,7 +113,7 @@ void HardFault_Handler(void)
 void MemManage_Handler(void)
 {
   /* USER CODE BEGIN MemoryManagement_IRQn 0 */
-
+  exception_power_off();
   /* USER CODE END MemoryManagement_IRQn 0 */
   while (1)
   {
@@ -116,7 +128,7 @@ void MemManage_Handler(void)
 void BusFault_Handler(void)
 {
   /* USER CODE BEGIN BusFault_IRQn 0 */
-
+  exception_power_off();
   /* USER CODE END BusFault_IRQn 0 */
   while (1)
   {
@@ -131,7 +143,7 @@ void BusFault_Handler(void)
 void UsageFault_Handler(void)
 {
   /* USER CODE BEGIN UsageFault_IRQn 0 */
-
+  exception_power_off();
   /* USER CODE END UsageFault_IRQn 0 */
   while (1)
   {
@@ -212,6 +224,16 @@ void DMA1_Channel1_IRQHandler(void)
   /* USER CODE BEGIN DMA1_Channel1_IRQn 1 */
 
   /* USER CODE END DMA1_Channel1_IRQn 1 */
+}
+
+/* ADC overrunはDMA完了とは独立に通知される。HALのエラーcallbackへ接続する。 */
+void ADC1_2_IRQHandler(void)
+{
+  /* USER CODE BEGIN ADC1_2_IRQn 0 */
+  /* USER CODE END ADC1_2_IRQn 0 */
+  HAL_ADC_IRQHandler(&hadc1);
+  /* USER CODE BEGIN ADC1_2_IRQn 1 */
+  /* USER CODE END ADC1_2_IRQn 1 */
 }
 
 void EXTI3_IRQHandler(void)

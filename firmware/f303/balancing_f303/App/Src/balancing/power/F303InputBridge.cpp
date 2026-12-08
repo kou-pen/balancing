@@ -11,7 +11,7 @@ using balancing::power::CycleInput;
 
 // 実機設定はここに集約する。推定値・人工試験値を設定しない。
 constexpr balancing::power::F303RuntimeConfig runtimeConfig{};
-Application application{runtimeConfig.application};
+std::optional<Application> application;
 balancing::power::F303BoardGpio boardGpio{runtimeConfig.application.powerPinsVerified};
 balancing::power::F303Watchdog watchdog{};
 bool startupAttempted{};
@@ -36,7 +36,8 @@ bool cycleCurrent() noexcept {
            !__HAL_TIM_GET_FLAG(timerHandle, TIM_FLAG_UPDATE);
 }
 bool activeCommitAllowed(void*) noexcept {
-    return cycleCurrent() && !inputError && canHandle &&
+    return cycleCurrent() && !inputError && adcHandle &&
+           !__HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR) && canHandle &&
            canHandle->State == HAL_CAN_STATE_LISTENING &&
            watchdog.state() == balancing::power::F303WatchdogState::Started &&
            !canPort.blocksCommit();
@@ -54,13 +55,26 @@ bool completionStillValid(void* context) noexcept {
     if (!boardGpio.matchesApplied(applied)) return false;
     return !(applied.prechargeOn || applied.mainOn) || activeCommitAllowed(nullptr);
 }
+void forceOff(void*) noexcept { boardGpio.forceOff(); }
 bool canCommitAllowed(void* context) noexcept {
     return runtimeConfig.canEnabled && completionStillValid(context);
+}
+
+// ADCの順序を失った場合は次のDMA完了を正常値と扱えない。
+void rejectAdc() noexcept {
+    inputError = true;
+    observedValid = false;
+    boardGpio.forceOff();
 }
 
 // IRQから呼ぶ。取得時刻を保存し、poll時刻で再刻印しない。
 void capture(unsigned offset) noexcept {
     if (inputError) return;
+    // ADC IRQよりDMA完了が先に処理されても、保留OVRを見落とさない。
+    if (!adcHandle || __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR)) {
+        rejectAdc();
+        return;
+    }
     for (unsigned i = 0; i < 3; ++i) observed[i] = dmaSamples[offset + i];
     observedMs = HAL_GetTick();
     observedValid = true;
@@ -77,6 +91,10 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
     startupAttempted = true;
     boardGpio.forceOff();
     if (!adc || !timer || !can) return false;
+    // main前の固定構築ではリセット原因を渡せない。捕捉済み原因をここで確定する。
+    auto appConfig = runtimeConfig.application;
+    appConfig.resetCause = watchdog.resetCause(runtimeConfig.batteryResetFlags);
+    application.emplace(appConfig);
     // IRQからは観測・停止だけを受け付け、Applicationは起動成功後に実行。
     canHandle = can;
     adcHandle = adc;
@@ -103,11 +121,7 @@ extern "C" void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* adc) {
     if (adc == adcHandle) capture(3);
 }
 extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef* adc) {
-    if (adc == adcHandle) {
-        inputError = true;
-        observedValid = false;
-        boardGpio.forceOff();
-    }
+    if (adc == adcHandle) rejectAdc();
 }
 extern "C" void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer) {
     if (timer == timerHandle) {
@@ -143,7 +157,7 @@ extern "C" void HAL_GPIO_EXTI_Callback(std::uint16_t pins) {
 
 extern "C" void balancing_f303_poll(void) {
     // 起動失敗後やIWDG更新失敗後に制御を再開しない。
-    if (!runtimeStarted) return;
+    if (!runtimeStarted || !application) return;
     // Cortex-M4単一コアでIRQ更新とスナップショットを排他する。
     const auto primask = __get_PRIMASK();
     __disable_irq();
@@ -153,6 +167,8 @@ extern "C" void balancing_f303_poll(void) {
     const auto gpio = ticks ? boardGpio.takeInputs() : balancing::power::F303GpioInputs{};
     const std::uint32_t now = HAL_GetTick();
     const std::uint32_t stamp = observedMs;
+    // DMA callbackより先にメインが周期を処理するケースも拒否する。
+    if (adcHandle && __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR)) rejectAdc();
     const bool valid = observedValid && !inputError;
     const std::uint16_t imon = observed[0], vbat = observed[1], drive = observed[2];
     __set_PRIMASK(primask);
@@ -179,8 +195,8 @@ extern "C" void balancing_f303_poll(void) {
     // BRAKE_ACTIVEは観測のみ。主電源導通の代替にはしない。
     // 当該周期の適用成功証跡を送信/IWDGの再確認に共用し、持ち越さない。
     balancing::power::BoardOutput applied{};
-    const auto result = balancing::power::runF303CanCycle(application, canPort, input,
-        applyBoard, canCommitAllowed, &applied);
+    const auto result = balancing::power::runF303CanCycle(*application, canPort, input,
+        applyBoard, canCommitAllowed, forceOff, &applied);
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied);
     if (watchdog.state() == balancing::power::F303WatchdogState::Failed) {
         const auto saved = __get_PRIMASK();

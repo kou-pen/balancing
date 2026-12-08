@@ -137,10 +137,15 @@ bool applyCycle(void* ctx,const BoardOutput& out) noexcept {
     board.main=!board.reject && out.mainOn;
     if(board.lateStop) {
         inject(*encodeEmergencyStop(NodeId::Pi));
-        // 実機では別の即時遮断ISRが必要。ここでは通信候補の競合だけ検証。
+        // IRQを発火させず、メインのFIFO回収だけで停止を検出する状況。
         board.lateStop=false;
     }
     return !board.reject;
+}
+void forceOffCycle(void* ctx) noexcept {
+    CHECK(primask==1);
+    auto& board=*static_cast<MockBoard*>(ctx);
+    board.pre=board.main=false;
 }
 bool commitCycle(void* ctx) noexcept {
     CHECK(primask==1);
@@ -175,7 +180,7 @@ void testCycle() {
         CHECK(notificationMask==(CAN_IT_RX_FIFO0_MSG_PENDING|CAN_IT_RX_FIFO0_OVERRUN|CAN_IT_BUSOFF|CAN_IT_ERROR));
         Application app(cycleConfig);
         MockBoard board;
-        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,&board);};
+        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,forceOffCycle,&board);};
         inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,123}));
         port.capture(); // CAN IRQを模擬。
         auto i=input(0,0); i.pendingTicks=0;
@@ -216,6 +221,7 @@ void testCycle() {
         const auto sentBefore=sent.size();
         r=run(input(10000));
         CHECK(r.suppressed && r.submitted==0 && sent.size()==sentBefore);
+        CHECK(!board.pre && !board.main); // 同周期のFIFO回収でOFF、次のtickを待たない。
         r=run(input(11000));
         CHECK(r.cycle.power.state==State::Fault && !board.pre && !board.main);
         CHECK(r.submitted==1 && decodePowerStatus(sent.back())->state==WirePowerState::Fault);
@@ -238,9 +244,9 @@ void testCycle() {
         CHECK(port.configure(can) && port.start(5));
         Application app; MockBoard board;
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7}));
-        auto r=runF303CanCycle(app,port,input(0),nullptr,nullptr,nullptr);
+        auto r=runF303CanCycle(app,port,input(0),nullptr,nullptr,nullptr,nullptr);
         CHECK(r.suppressed && !r.cycle.completed && sent.empty());
-        r=runF303CanCycle(app,port,input(1000),applyCycle,nullptr,&board);
+        r=runF303CanCycle(app,port,input(1000),applyCycle,nullptr,forceOffCycle,&board);
         CHECK(r.suppressed && r.submitted==0 && sent.empty() && !board.pre && !board.main);
     }
     std::cout<<"PASS F303 HAL CAN to 1kHz application and guarded TX cycle\n";
@@ -401,7 +407,7 @@ int main() {
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
         nowMs=5;
         auto i=input(5000); i.pendingTicks=0;
-        auto r=runF303CanCycle(app,tx,i,nullptr,nullptr,nullptr);
+        auto r=runF303CanCycle(app,tx,i,nullptr,nullptr,nullptr,nullptr);
         CHECK(!r.cycle.ran && r.terminals.expired==1 && abortCount==1);
         handle.State=HAL_CAN_STATE_ERROR;
         CHECK(tx.serviceTx().unusable);
