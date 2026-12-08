@@ -597,3 +597,7 @@ add_test(NAME balancing_pi_vcan_guard_tests
 # Web手動入力の試験キャッシュをROSなしで検証する。
 add_test(NAME balancing_pi_manual_input_test_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_manual_input_test.py)
+
+# Webの停止受付順・ESTOP優先順位をROSなしで検証する。
+add_test(NAME balancing_pi_operation_queue_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_operation_queue.py)

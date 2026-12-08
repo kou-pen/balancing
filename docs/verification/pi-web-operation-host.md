@@ -27,3 +27,9 @@ python3 tests/test_pi_web_operation.py
 ```
 
 [設計](../design/pi-web-operation.md)。
+
+## Gemini PI-4対応（2026-12-08、Issue #154）
+
+基準master 89d9e54。未送信ESTOPが後続のDISARM/OFFで取り消される欠陥を、ROSを模擬した受付順試験で再現（3件中2件FAIL、request 85fa51db73ee4fdf）。停止要求は非停止の未送信項目のみを取消し、ESTOPを優先して引き渡す。Web側は試験パネル有効・token取得済みなら他のHTTP処理中も停止ボタンを使用できる。複数HTTP処理数を管理し、非停止の進行中拒否を維持する。送信済み要求の取消しは従来のC++側責務。サービス未接続、キュー/履歴上限、期限による受付拒否は維持し、実CAN送信・物理停止を保証しない。
+
+追加単体3/3 PASS、CTest 103/103 PASS、colcon 4/4 PASS（job a3beeb2b19374d1c）、隔離vcan終了0・最終VCAN integration PASS（job 8d0243dc1d3a44d3）。Zenoh終了時の既知警告あり。試験をCTestと通常ホスト試験スクリプトに登録。JSの実ブラウザ実行は未検証（VMのnode直接実行は許可されない）。全通常/UBSanスクリプトの再実行、ARM・実機は今回未実施。
