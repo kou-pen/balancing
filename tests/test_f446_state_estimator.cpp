@@ -156,6 +156,59 @@ void testSixAxisAndImuOneTick()
     near(std::get<ControlSnapshot>(restarted).chassis.positionM, 0.0f);
 }
 
+void testJointRangesInCalibratedCoordinates()
+{
+    // 関節範囲・伝達比は人工値。脚幾何やIMUの姿勢と独立した現在角の検査。
+    auto config = fixtureConfig();
+    config.legs[0].motor = {{0.25f,-0.25f},{0.5f,-0.5f},{1,-1},1,2,true};
+    config.legs[1].motor = {{0,0},{0,0},{1,1},1,1,true};
+    config.jointRanges = std::array<JointRange,4>{{{0.0f,1.0f,true},{-1.0f,0.0f,true},
+                           {-2.0f,-1.0f,true},{-2.0f,-1.0f,true}}};
+    MotorFeedbackSnapshot input{};
+    input.sampledAtUs=8000;
+    fillLegs(input,7000);
+    input.rs06[0].latest->report.angleRad=0.25f; // q=+0.5
+    input.rs06[1].latest->report.angleRad=-0.25f; // q=-0.5
+    StateEstimator estimator{config};
+    using R=JointRangeResult;
+    assert(estimator.checkJointRanges(input)==R::Within);
+    assert(StateEstimator{StateEstimatorConfig{}}.checkJointRanges(input)==R::NotConfigured);
+
+    // 校正後の上下端を含む区間。余裕の設定そのものは実機承認事項。
+    input.rs06[0].latest->report.angleRad=1.25f; // q=1
+    input.rs06[1].latest->report.angleRad=0.75f; // q=-1（逆向き）
+    assert(estimator.checkJointRanges(input)==R::Within);
+    input.rs06[1].latest->report.angleRad=0.76f;
+    assert(estimator.checkJointRanges(input)==R::Outside);
+    input.rs06[1].latest->report.angleRad=0.75f;
+    input.rs06[0].latest->report.angleRad=1.26f;
+    assert(estimator.checkJointRanges(input)==R::Outside);
+    // 周期角の丸め込みで別の回転位置を範囲内にしない。
+    input.rs06[0].latest->report.angleRad=0.25f+4*kPi;
+    assert(estimator.checkJointRanges(input)==R::Outside);
+    input.rs06[0].latest->report.angleRad=0.25f;
+    auto bad=config; (*bad.jointRanges)[2].verified=false;
+    assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
+    bad=config; (*bad.jointRanges)[2].lowerRad=(*bad.jointRanges)[2].upperRad;
+    assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
+    bad=config; (*bad.jointRanges)[2].upperRad=std::numeric_limits<float>::infinity();
+    assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
+    bad=config; bad.legs[0].motor.calibrated=false;
+    assert(StateEstimator{bad}.checkJointRanges(input)==R::Unverified);
+    input.rs06[3].fresh=false;
+    assert(estimator.checkJointRanges(input)==R::Unverified);
+    input.rs06[0].latest->report.angleRad=1.26f;
+    assert(estimator.checkJointRanges(input)==R::Outside); // 別脚欠損で既知の範囲外を隠さない
+    input.rs06[0].latest->report.angleRad=0.25f;
+    input.rs06[3].fresh=true; input.rs06[3].latest->receivedAtUs=8001;
+    assert(estimator.checkJointRanges(input)==R::Unverified);
+    input.rs06[3].latest->receivedAtUs=7000;
+    input.rs06[3].latest->report.angleRad=std::numeric_limits<float>::quiet_NaN();
+    assert(estimator.checkJointRanges(input)==R::Unverified);
+    input.rs06[3].latest.reset();
+    assert(estimator.checkJointRanges(input)==R::Unverified);
+}
+
 void testInvalidInputDoesNotProducePartialSnapshot()
 {
     StateEstimator estimator{fixtureConfig()};
@@ -234,6 +287,7 @@ void testStaleWheelBoundaryAndImuRecovery()
 int main()
 {
     testSixAxisAndImuOneTick();
+    testJointRangesInCalibratedCoordinates();
     testInvalidInputDoesNotProducePartialSnapshot();
     testStaleWheelBoundaryAndImuRecovery();
     std::puts("PASS: StateEstimator IMU + 6 motors, C11 math, time stamps and failure isolation");
