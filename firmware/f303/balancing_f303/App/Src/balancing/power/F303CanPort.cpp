@@ -75,9 +75,14 @@ bool F303CanPort::start(std::uint32_t txDeadlineMs) noexcept {
 
 void F303CanPort::capture() noexcept {
     if (!can_ || can_->State != HAL_CAN_STATE_LISTENING) return;
-    // HALのエラーコードは復旧処理が明示的に消すまで保持される。
-    // 受信欠落を無視して新規ONを許可しない。
-    if (HAL_CAN_GetError(can_) & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF)) markRxLost();
+    // HALのErrorCodeはsticky。FIFO0欠落を周期バッチへ記録してから
+    // このビットだけ消費する。呼出側のIRQ排他下なのでHAL IRQと競合しない。
+    // 過去の1回の欠落だけで以降の新規ONを永久拒否しない。
+    const auto errors = HAL_CAN_GetError(can_);
+    if (errors & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF)) markRxLost();
+    if (errors & HAL_CAN_ERROR_RX_FOV0)
+        can_->ErrorCode &= ~HAL_CAN_ERROR_RX_FOV0;
+    // BOFなど他の障害は消さない。Bus-Off復旧は送信取消・実状態確認と別途扱う。
     // bxCAN FIFO深さは3。受信が続いてもIRQを無制限に占有しない。
     for (unsigned i = 0; i < 3 && HAL_CAN_GetRxFifoFillLevel(can_, CAN_RX_FIFO0); ++i) {
         CAN_RxHeaderTypeDef header{};
