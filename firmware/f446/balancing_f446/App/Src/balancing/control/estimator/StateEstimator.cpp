@@ -101,24 +101,21 @@ JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& m
     if (!config_.jointRanges) return JointRangeResult::NotConfigured;
     bool complete = true;
     for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
-        std::array<float,2> angles{}, rates{};
-        bool observed = true;
-        for (std::size_t joint = 0; joint < 2; ++joint) {
+        for (unsigned joint = 0; joint < 2; ++joint) {
+            // 角度範囲だけは単軸で評価可能。相方の欠測や速度の不良で
+            // 既知の範囲外を未確認に隠さない。全状態推定は従来の2軸変換を使う。
             const auto& feedback = motors.rs06[leg*2+joint];
             if (!feedback.fresh || !feedback.latest ||
                 feedback.latest->receivedAtUs > motors.sampledAtUs) {
-                observed = false;
-                break;
+                complete = false;
+                continue;
             }
-            angles[joint] = feedback.latest->report.angleRad;
-            rates[joint] = feedback.latest->report.velocityRadPerSec;
-        }
-        LegJointState state{};
-        if (!observed || !LegKinematics::motorToJoint(config_.legs[leg].motor,angles,rates,state)) {
-            complete = false;
-            continue;
-        }
-        for (std::size_t joint = 0; joint < 2; ++joint) {
+            const auto angle = LegKinematics::motorAngleToJoint(
+                config_.legs[leg].motor, joint, feedback.latest->report.angleRad);
+            if (!angle) {
+                complete = false;
+                continue;
+            }
             const auto& range = (*config_.jointRanges)[leg*2+joint];
             // 未承認・非有限・逆転/幅ゼロは範囲を推測せず未確認扱い。
             if (!range.verified || !std::isfinite(range.lowerRad) ||
@@ -126,11 +123,11 @@ JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& m
                 complete = false;
                 continue;
             }
-            if (state.angleRad[joint] < range.lowerRad || state.angleRad[joint] > range.upperRad)
+            if (*angle < range.lowerRad || *angle > range.upperRad)
                 return JointRangeResult::Outside;
         }
     }
-    // 他の脚の観測が欠けていても、成立済みの範囲外は隠さない。
+    // 他の軸の観測が欠けていても、成立済みの範囲外は隠さない。
     // 範囲内は衝突・制動余裕や全体機構安全の証明ではない。
     return complete ? JointRangeResult::Within : JointRangeResult::Unverified;
 }
