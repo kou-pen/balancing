@@ -593,7 +593,9 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
                     "-I", str(ROOT / "tests/stubs_f303_can"), "-I", str(f303_app / "Inc"),
                     "-I", str(F446_APP / "Inc"),
-                    str(f303_app / "Src/balancing/power/F303CanPort.cpp"),
+                    *[str(f303_app / ("Src/balancing/power/" + name)) for name in
+                      ("F303CanPort.cpp", "F303CanCycle.cpp", "application.cpp", "PowerController.cpp",
+                       "PowerMonitor.cpp", "PowerCan.cpp", "BoardIO.cpp")],
                     *[str(app_source / ("communication/can/" + name)) for name in
                       ("PowerBoardCodec.cpp", "ProtocolId.cpp", "ProtocolPayload.cpp")],
                     str(ROOT / "tests/test_f303_can_port.cpp"),
