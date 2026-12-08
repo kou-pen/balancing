@@ -17,6 +17,8 @@
 
 速度入力の試験用ROS接続は[Pi速度候補のROS結合検証](pi-ros-motion-host.md)を参照。実CAN送信未接続。
 
+Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-full-operation-host.md)を参照。実機用送信は未接続。
+
 ## F446の起動処理統合時の基準（e1e279a・過去の記録）
 
 | 項目 | 結果 |
