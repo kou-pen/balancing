@@ -57,21 +57,27 @@ def verify_metadata():
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "runF303CanCycle(application, canPort, input, applyBoard, nullptr, nullptr)" in bridge
-    assert "canPort.configure(*can)" in bridge and "canPort.start(" not in bridge
+    assert "runF303CanCycle(application, canPort, input," in bridge
+    assert "applyBoard, canCommitAllowed, &applied)" in bridge
+    startup = (PROJECT / "App/Src/balancing/power/F303Startup.cpp").read_text()
+    assert "startF303Peripherals(runtimeConfig" in bridge
+    assert "if (config.canEnabled)" in startup and "port.start(config.txDeadlineMs)" in startup
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
     assert main.index("balancing_f303_capture_reset_flags();") < main.index("HAL_Init();")
-    assert "watchdogConfig{}" in bridge
-    assert "watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr)" in bridge
+    assert "F303RuntimeConfig runtimeConfig{}" in bridge
+    assert "watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied)" in bridge
+    config = (PROJECT / "App/Inc/balancing/power/F303Startup.hpp").read_text()
+    for default in ("ApplicationConfig application{}", "bool canEnabled{}", "std::uint32_t txDeadlineMs{}", "F303WatchdogConfig watchdog{}"):
+        assert default in config
     assert "IWDG" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
     assert "MX_IWDG_Init(" not in main
     gpio = (PROJECT / "App/Src/balancing/power/F303BoardGpio.cpp").read_text()
-    assert "Application application{}" in bridge
+    assert "Application application{runtimeConfig.application}" in bridge
     assert "mainConfirmed" not in bridge
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
-    assert "F303BoardGpio boardGpio{}" in bridge
+    assert "F303BoardGpio boardGpio{runtimeConfig.application.powerPinsVerified}" in bridge
     assert "activeOutputsVerified_ && allowed" in gpio
     assert "GPIOB->BSRR = requested" in gpio
     assert main.index("HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET)") < main.index("GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;")
@@ -125,7 +131,8 @@ def build(mode, toolchain):
                  "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
                  "balancing_f303_capture_reset_flags", "F303Watchdog::start",
                  "F303Watchdog::refreshAfterCycle", "HAL_IWDG_Init", "HAL_IWDG_Refresh",
-                 "F303BoardGpio::takeInputs", "F303BoardGpio::apply", "HAL_GPIO_EXTI_Callback"):
+                 "F303BoardGpio::takeInputs", "F303BoardGpio::apply", "HAL_GPIO_EXTI_Callback",
+                 "startF303Peripherals", "F303BoardGpio::matchesApplied"):
         assert name in symbols, name
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",

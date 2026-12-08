@@ -8,6 +8,7 @@ struct CAN_HandleTypeDef {
     struct { FunctionalState AutoRetransmission{DISABLE}; } Init;
     HAL_CAN_StateTypeDef State{HAL_CAN_STATE_READY};
     std::uint32_t ErrorCode{};
+    void* Instance{};
 };
 struct CAN_FilterTypeDef {
     std::uint32_t FilterIdHigh, FilterIdLow, FilterMaskIdHigh, FilterMaskIdLow;

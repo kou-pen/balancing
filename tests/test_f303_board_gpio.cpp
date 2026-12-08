@@ -85,6 +85,17 @@ int main(){
     CHECK(active.apply({true,true,true,true},commit) && b.ODR==enables);
     CHECK(active.apply({false,true,true,true},commit) && b.ODR==GPIO_PIN_6);
     CHECK(activeWrites==3 && primask==0);
+    // 送信・IWDG更新直前の再確認は、当該周期で適用した出力と一致する必要がある。
+    primask=1;
+    CHECK(active.matchesApplied({false,true,true,true}));
+    CHECK(!active.matchesApplied({true,true,true,true}));
+    CHECK(!active.matchesApplied({false,true,true,false}));
+    e.PR=GPIO_PIN_7;
+    CHECK(!active.matchesApplied({false,true,true,true}));
+    active.forceOff();
+    CHECK(active.matchesApplied({false,false,false,true})); // 正常FAULT保持
+    CHECK(!active.matchesApplied({false,true,true,true}));
+    e.PR=0; primask=0;
     // 現在Low、未消費IRQ、保留EXTIはそれぞれ能動要求を拒否する。
     for (auto pin : {GPIO_PIN_3,GPIO_PIN_4,GPIO_PIN_7}) {
         b.IDR=healthy & ~pin;

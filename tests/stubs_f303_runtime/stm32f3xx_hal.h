@@ -1,0 +1,18 @@
+#pragma once
+// 実F303の起動経路をホストで試験する。全周辺は人工レジスタ。
+#include "../stubs_f303_can/stm32f3xx_hal.h"
+#include "../stubs_f303_gpio/stm32f3xx_hal.h"
+inline int adc1Token, tim2Token, canToken;
+inline void* ADC1=&adc1Token;
+inline void* TIM2=&tim2Token;
+inline void* CAN=&canToken;
+struct ADC_HandleTypeDef { void* Instance{ADC1}; };
+struct TIM_HandleTypeDef { void* Instance{TIM2}; std::uint32_t flags{}; };
+constexpr std::uint32_t ADC_SINGLE_ENDED=0, TIM_FLAG_UPDATE=1;
+inline void __HAL_TIM_CLEAR_FLAG(TIM_HandleTypeDef* t,std::uint32_t f){t->flags&=~f;}
+inline bool __HAL_TIM_GET_FLAG(TIM_HandleTypeDef* t,std::uint32_t f){return (t->flags&f)!=0;}
+HAL_StatusTypeDef HAL_ADCEx_Calibration_Start(ADC_HandleTypeDef*,std::uint32_t);
+HAL_StatusTypeDef HAL_ADC_Start_DMA(ADC_HandleTypeDef*,std::uint32_t*,std::uint32_t);
+HAL_StatusTypeDef HAL_ADC_Stop_DMA(ADC_HandleTypeDef*);
+HAL_StatusTypeDef HAL_TIM_Base_Start_IT(TIM_HandleTypeDef*);
+HAL_StatusTypeDef HAL_TIM_Base_Stop_IT(TIM_HandleTypeDef*);
