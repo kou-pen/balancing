@@ -488,6 +488,13 @@ target_link_libraries(balancing_f303_board_io_tests PRIVATE balancing_f303_power
 target_compile_options(balancing_f303_board_io_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_f303_board_io_tests COMMAND balancing_f303_board_io_tests)
 
+add_executable(balancing_f303_board_gpio_tests tests/test_f303_board_gpio.cpp
+    ${F303_APP}/Src/balancing/power/F303BoardGpio.cpp)
+target_include_directories(balancing_f303_board_gpio_tests PRIVATE tests/stubs_f303_gpio)
+target_link_libraries(balancing_f303_board_gpio_tests PRIVATE balancing_f303_power)
+target_compile_options(balancing_f303_board_gpio_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_f303_board_gpio_tests COMMAND balancing_f303_board_gpio_tests)
+
 # applicationは実HALから独立した周期統合。実機接続は未実装。
 add_library(balancing_f303_application STATIC
     ${F303_APP}/Src/balancing/power/application.cpp)

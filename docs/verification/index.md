@@ -7,7 +7,7 @@
 | 対象 | 確認済み | 未確認 |
 |---|---|---|
 | F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
-| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（レビュー版） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
+| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（#140）・V3 GPIO入力/OFF専用接続（レビュー版） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
 | Pi | #130まで統合、peer ROS結合7/7、peer vcan・監視Launch・MCAP記録、MCP自動試験7群PASS | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
 | 全体ホスト | #127のCTest 96/96・通常/UBSan PASS | 実機の3機器結合 |
 
@@ -42,6 +42,7 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 - [F303 CAN周期統合](f303-can-cycle-host.md)（模擬HAL・適用/送信再確認、実CAN開始なし）
 - [F303 CAN TX終端・期限管理](f303-can-tx-host.md)（模擬HAL、期限値未確定）
 - [F303 IWDG起動・周期完了更新](f303-watchdog-host.md)（模擬HAL、既定無効）
+- [F303 V3回路照合・GPIO入力とOFF専用適用](f303-board-gpio-host.md)（回路/BOM/ネットリスト・模擬HAL、ON禁止）
 - [applicationの全論理モジュール統合](f303-application-host.md)（模擬基板）
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
 

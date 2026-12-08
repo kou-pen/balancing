@@ -324,7 +324,7 @@ sequenceDiagram
     end
 </pre>
 
-既定mainはフィルタ設定のみでCAN開始APIを呼ばず、出力適用・送信許可の両方にnullptrを渡す。実基板の即時遮断ISRは未接続。IWDG起動・周期更新は下記のレビュー版（既定無効）。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
+既定mainはフィルタ設定のみでCAN開始APIを呼ばず、送信許可はnullptr。V3 GPIOのOFF専用適用とfalling EXTIによる両EN Lowを接続したレビュー版であり、ONと実機の物理遮断は未検証。IWDG起動・周期更新は#140統合済み（既定無効）。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
 
 ## F303 IWDG起動・更新（レビュー版）
 
