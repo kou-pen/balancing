@@ -50,13 +50,13 @@ CycleResult Application::runCycle(const CycleInput& input, ApplyBoardOutput appl
         stop.command = PowerCommand::EmergencyStop;
         result.power = controller_.step(stop, input.nowUs);
         result.board = board_.evaluate(result.power, {}, input.nowUs);
-        can_.invalidateStatus();
+        retryNotifications(tx.emergency.has_value(), true);
         return result;
     }
     result.power = tx.power;
     if (!timingOk) {
         // 周期欠落そのものは正常完了ではない。次の正常周期でFAULTを報告する。
-        can_.invalidateStatus();
+        retryNotifications(tx.emergency.has_value(), true);
         return result;
     }
     result.tx = tx;

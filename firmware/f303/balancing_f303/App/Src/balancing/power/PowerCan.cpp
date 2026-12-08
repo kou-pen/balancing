@@ -78,8 +78,12 @@ PowerCanOutput PowerCan::step(PowerController& controller, PowerInputs in,
             out.replies[out.replyCount++] = *frame;
     }
     // 物理非常停止の立下りは自機から一度だけ通知。受信によるエコーは不要。
-    if (!in.estopOk && estopWasOk_) out.emergency = encodeEmergencyStop(NodeId::F303);
+    if (!in.estopOk && estopWasOk_) emergencyPending_ = true;
     estopWasOk_ = in.estopOk;
+    if (emergencyPending_) {
+        out.emergency = encodeEmergencyStop(NodeId::F303);
+        emergencyPending_ = false;
+    }
 
     // 起動時と100msごとに最新状態を生成する。状態変更も即時通知し、
     // 短いFAULTを周期報告の間に見落としにくくする。遅延分をまとめて送らない。

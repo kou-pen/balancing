@@ -22,7 +22,10 @@ bool F303CanPort::configure(CAN_HandleTypeDef& can) noexcept {
     events_ = {};
     deadlineMs_ = 0;
     txUnusable_ = false;
-    if (can.State != HAL_CAN_STATE_READY || can.Init.AutoRetransmission != DISABLE)
+    recovering_ = false;
+    recoveryAtMs_ = 0;
+    if (can.State != HAL_CAN_STATE_READY || can.Init.AutoRetransmission != ENABLE ||
+        can.Init.AutoBusOff != ENABLE)
         return false;
     for (std::uint32_t bank = 0; bank < 14; ++bank) {
         CAN_FilterTypeDef filter{};
@@ -79,10 +82,12 @@ void F303CanPort::capture() noexcept {
     // このビットだけ消費する。呼出側のIRQ排他下なのでHAL IRQと競合しない。
     // 過去の1回の欠落だけで以降の新規ONを永久拒否しない。
     const auto errors = HAL_CAN_GetError(can_);
-    if (errors & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF)) markRxLost();
+    if (errors & HAL_CAN_ERROR_RX_FOV0) markRxLost();
     if (errors & HAL_CAN_ERROR_RX_FOV0)
         can_->ErrorCode &= ~HAL_CAN_ERROR_RX_FOV0;
-    // BOFなど他の障害は消さない。Bus-Off復旧は送信取消・実状態確認と別途扱う。
+    // BOFはsticky履歴と現在のESRを区別し、送信回復境界を設ける。
+    observeBusOff();
+    if (recovering_) markRxLost();
     // bxCAN FIFO深さは3。受信が続いてもIRQを無制限に占有しない。
     for (unsigned i = 0; i < 3 && HAL_CAN_GetRxFifoFillLevel(can_, CAN_RX_FIFO0); ++i) {
         CAN_RxHeaderTypeDef header{};
@@ -137,6 +142,51 @@ constexpr std::array<std::uint32_t,3> terr{CAN_FLAG_TERR0, CAN_FLAG_TERR1, CAN_F
 constexpr std::uint32_t allMailboxes = CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2;
 }
 
+void F303CanPort::beginRecovery() noexcept {
+    if (recovering_) return;
+    recovering_ = true;
+    recoveryAtMs_ = HAL_GetTick();
+    std::uint32_t pendingMask{};
+    // 帰属不能になった旧TXを成功扱いせず、停止通知と最新状態だけ再生成可能にする。
+    for (unsigned i=0; i<tx_.size(); ++i) {
+        if (tx_[i].active) events_.failed |= 1u << i;
+        events_.emergencyLost |= tx_[i].emergency;
+        events_.statusLost |= tx_[i].status;
+        tx_[i] = {};
+        if (HAL_CAN_IsTxMessagePending(can_, 1u << i)) pendingMask |= 1u << i;
+    }
+    if (pendingMask && HAL_CAN_AbortTxRequest(can_, pendingMask) != HAL_OK)
+        txUnusable_ = true;
+}
+
+void F303CanPort::observeBusOff() noexcept {
+    if (!can_ || !deadlineMs_ || can_->State != HAL_CAN_STATE_LISTENING) return;
+    const bool live = __HAL_CAN_GET_FLAG(can_, CAN_FLAG_BOF);
+    const bool history = (HAL_CAN_GetError(can_) & HAL_CAN_ERROR_BOF) != 0u;
+    if (!live && !history) return;
+    markRxLost();
+    beginRecovery();
+    // 古いBOFは消費済み。ハードウェア復帰までは現在値で阻止する。
+    can_->ErrorCode &= ~HAL_CAN_ERROR_BOF;
+    if (live) recoveryAtMs_ = HAL_GetTick();
+}
+
+bool F303CanPort::finishRecovery() noexcept {
+    if (!recovering_) return true;
+    if (__HAL_CAN_GET_FLAG(can_, CAN_FLAG_BOF)) return false;
+    // 自動バス復帰とアプリケーションの旧TX排除は別。全TMEを確認するまで
+    // 新規要求を一切入れず、古いRQCPも成功扱いしない。
+    if (HAL_CAN_IsTxMessagePending(can_, allMailboxes)) {
+        if (static_cast<std::uint32_t>(HAL_GetTick() - recoveryAtMs_) >= deadlineMs_)
+            txUnusable_ = true;
+        return false;
+    }
+    for (const auto flag : rqcp)
+        if (__HAL_CAN_GET_FLAG(can_, flag)) __HAL_CAN_CLEAR_FLAG(can_, flag);
+    recovering_ = false;
+    return true;
+}
+
 void F303CanPort::requestCancel(std::uint32_t mask) noexcept {
     if (!mask) return;
     // ABRQは要求であって終端ではない。失敗時も再送せず、再初期化まで送信禁止。
@@ -155,6 +205,8 @@ void F303CanPort::inspectTx() noexcept {
         txUnusable_ = true;
         return;
     }
+    observeBusOff();
+    if (!finishRecovery()) return;
     const std::uint32_t now = HAL_GetTick();
     std::uint32_t abortMask{};
     for (unsigned i=0; i<tx_.size(); ++i) {
@@ -178,6 +230,10 @@ void F303CanPort::inspectTx() noexcept {
             if (ok && !late && !slot.cancelling && !txUnusable_) events_.completed |= bit;
             else if (!ok && !error && slot.cancelling) events_.cancelled |= bit;
             else events_.failed |= bit;
+            if (!(ok && !late && !slot.cancelling && !txUnusable_)) {
+                events_.emergencyLost |= slot.emergency;
+                events_.statusLost |= slot.status;
+            }
             slot = {};
         } else if (slot.cancelling &&
                    static_cast<std::uint32_t>(now - slot.cancelAtMs) >= deadlineMs_) {
@@ -189,7 +245,6 @@ void F303CanPort::inspectTx() noexcept {
             abortMask |= bit;
         }
     }
-    if (HAL_CAN_GetError(can_) & HAL_CAN_ERROR_BOF) txUnusable_ = true;
     if (txUnusable_) {
         for (unsigned i=0; i<tx_.size(); ++i)
             if (tx_[i].active && !tx_[i].cancelling) abortMask |= 1u << i;
@@ -201,6 +256,7 @@ F303TxEvents F303CanPort::serviceTx() noexcept {
     inspectTx();
     auto out = events_;
     out.unusable = txUnusable_;
+    out.recovering = recovering_;
     events_ = {};
     return out;
 }
@@ -214,15 +270,27 @@ void F303CanPort::cancelPending() noexcept {
     requestCancel(mask);
 }
 
+void F303CanPort::cancelForShutdown() noexcept {
+    if (!can_ || !deadlineMs_ || can_->State != HAL_CAN_STATE_LISTENING) return;
+    inspectTx();
+    std::uint32_t mask{};
+    // 持続ESTOPの各周期で既に受付済みの停止通知を取消してしまわない。
+    for (unsigned i=0; i<tx_.size(); ++i)
+        if (tx_[i].active && !tx_[i].cancelling && !tx_[i].emergency && !tx_[i].safeStatus)
+            mask |= 1u << i;
+    requestCancel(mask);
+}
+
 CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
     if (!can_ || !deadlineMs_ || can_->State != HAL_CAN_STATE_LISTENING)
         return CanTxSubmitResult::NotReady;
-    inspectTx();
-    if (txUnusable_) return CanTxSubmitResult::NotReady;
-    // 上位から誤ってF446/Piの指令や標準IDを渡しても発信しない。
+    // デコードを先に終え、旧終端回収からHAL受付までの競合窓を縮める。
+    const auto status = decodePowerStatus(frame);
+    const bool emergency = decodeEmergencyStop(frame) == NodeId::F303;
     if (!frame.validForTransmit() || !frame.extended ||
-        !(decodePowerStatus(frame) || decodePowerResult(frame) ||
-          decodeEmergencyStop(frame) == NodeId::F303)) return CanTxSubmitResult::Invalid;
+        !(status || decodePowerResult(frame) || emergency)) return CanTxSubmitResult::Invalid;
+    inspectTx();
+    if (txUnusable_ || recovering_) return CanTxSubmitResult::NotReady;
     // 取消は非同期。終端を観測するまでは他の空きにも新規送信しない。
     for (const auto& slot : tx_)
         if (slot.cancelling) return CanTxSubmitResult::Busy;
@@ -238,16 +306,17 @@ CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
     const auto acceptedMs = HAL_GetTick();
     if (HAL_CAN_AddTxMessage(can_, &header, frame.data.data(), &mailbox) != HAL_OK)
         return CanTxSubmitResult::NotReady;
-    // IRQ排他中でもハードウェアは送信を終える。HALが選んだ空きが
-    // 未回収の旧終端と衝突した場合、成功の誤帰属を避けて全TXを停止する。
+    // IRQ排他中にもハードウェアは送信を終える。HAL選択と旧終端の
+    // 衝突時は帰属を断念し、全旧TXを取消し、終端後に復帰する。
     unsigned index = 0;
     while (index < tx_.size() && mailbox != (1u << index)) ++index;
     if (index == tx_.size() || tx_[index].active) {
-        txUnusable_ = true;
-        requestCancel(allMailboxes);
+        beginRecovery();
         return CanTxSubmitResult::NotReady;
     }
-    tx_[index] = {true, false, acceptedMs, 0};
+    tx_[index] = {true, false, acceptedMs, 0, emergency,
+                  status.has_value(), status && (status->state == WirePowerState::Off ||
+                                                  status->state == WirePowerState::Fault)};
     return CanTxSubmitResult::Accepted;
 }
 } // namespace balancing::power

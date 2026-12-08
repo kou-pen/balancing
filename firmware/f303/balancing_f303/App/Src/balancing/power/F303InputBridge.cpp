@@ -146,8 +146,9 @@ extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
     if (can != canHandle) return;
     const auto primask = __get_PRIMASK();
     __disable_irq();
-    if (HAL_CAN_GetError(can) & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF))
-        canPort.markRxLost();
+    if (HAL_CAN_GetError(can) & HAL_CAN_ERROR_RX_FOV0) canPort.markRxLost();
+    // ABOM復帰前に旧送信を取消すためBOF通知でも直ちに処理する。
+    canPort.observeBusOff();
     __set_PRIMASK(primask);
 }
 
@@ -179,7 +180,8 @@ extern "C" void balancing_f303_poll(void) {
     if (!ticks) {
         const auto saved = __get_PRIMASK();
         __disable_irq();
-        (void)canPort.serviceTx();
+        const auto tx = canPort.serviceTx();
+        application->retryNotifications(tx.emergencyLost, tx.statusLost);
         __set_PRIMASK(saved);
         return;
     }

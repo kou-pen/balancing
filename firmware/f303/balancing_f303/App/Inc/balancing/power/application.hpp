@@ -72,6 +72,14 @@ public:
     CycleResult runCycle(const CycleInput& input, ApplyBoardOutput apply,
                          void* context) noexcept;
 
+    /** @brief HAL未受付/終端失敗の通知を次周期で再生成する。操作応答は再送しない。
+     * @spec{PROTO-PWR-001}
+     */
+    void retryNotifications(bool emergency, bool status) noexcept {
+        if (emergency) can_.rearmEmergency();
+        if (status) can_.invalidateStatus();
+    }
+
 private:
     PowerController controller_;
     PowerMonitor monitor_;

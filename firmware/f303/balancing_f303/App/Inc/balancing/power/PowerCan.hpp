@@ -49,12 +49,17 @@ public:
      * @spec{PROTO-PWR-001}
      */
     void invalidateStatus() noexcept;
+    /** @brief 未送信の物理停止通知を次周期に再生成する。受信ESTOPは反射しない。
+     * @spec{PROTO-PWR-001}
+     */
+    void rearmEmergency() noexcept { emergencyPending_ = true; }
 private:
     bool statusIssued_{false};
     std::uint64_t lastStatusUs_{0};
     PowerState lastStatusState_{PowerState::Off};
     std::uint16_t sequence_{0};
     bool estopWasOk_{true};
+    bool emergencyPending_{};
 };
 
 } // namespace balancing::power

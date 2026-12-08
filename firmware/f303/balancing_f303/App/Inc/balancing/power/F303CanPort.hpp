@@ -21,6 +21,9 @@ struct F303TxEvents {
     std::uint32_t failed{};
     std::uint32_t cancelled{};
     std::uint32_t expired{};
+    bool emergencyLost{}; ///< 受付済み停止通知の取消/失敗/期限超過
+    bool statusLost{}; ///< 状態報告を再生成する必要あり
+    bool recovering{}; ///< 旧メールボックスの取消終端待ち
     bool unusable{false}; ///< 終端の帰属が不明、取消失敗等。再初期化まで送信禁止
 };
 
@@ -58,6 +61,10 @@ public:
      * @spec{PROTO-PWR-001}
      */
     void markRxLost() noexcept { pending_.rx.lost = true; }
+    /** @brief BOFの現在値とHAL履歴を確認し、旧TXを直ちに取消す。IRQ排他で使用。
+     * @spec{PROTO-PWR-001}
+     */
+    void observeBusOff() noexcept;
 
     /** @brief 一度だけ消費する周期入力。新規受信と排他して呼ぶ。
      * @spec{PROTO-PWR-001}
@@ -78,6 +85,10 @@ public:
      * @spec{PROTO-PWR-001}
      */
     void cancelPending() noexcept;
+    /** @brief 停止時は能動状態を表す報告・旧操作応答のみ取消し、停止通知は保持。
+     * @spec{PROTO-PWR-001}
+     */
+    void cancelForShutdown() noexcept;
 
     /** @brief HAL tick基準でTX終端と期限を回収する。周期通知なしでも呼ぶ。
      * @return 前回回収以降の終端イベント。IRQ排他下で使用する。
@@ -101,11 +112,18 @@ private:
         bool cancelling{};
         std::uint32_t acceptedMs{};
         std::uint32_t cancelAtMs{};
+        bool emergency{};
+        bool status{};
+        bool safeStatus{};
     };
     std::array<TxSlot,3> tx_{};
     F303TxEvents events_{};
     std::uint32_t deadlineMs_{};
     bool txUnusable_{false};
+    bool recovering_{};
+    std::uint32_t recoveryAtMs_{};
+    void beginRecovery() noexcept;
+    bool finishRecovery() noexcept;
     void inspectTx() noexcept;
     void requestCancel(std::uint32_t mask) noexcept;
 };
