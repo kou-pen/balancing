@@ -32,4 +32,19 @@ bool startF303Peripherals(const F303RuntimeConfig& config, ADC_HandleTypeDef& ad
                           TIM_HandleTypeDef& timer, CAN_HandleTypeDef& can,
                           std::uint32_t* dmaBuffer, F303CanPort& port,
                           F303Watchdog& watchdog) noexcept;
+/** @brief Cブリッジとホスト試験が共用する一回限りの起動入口。
+ * @pre GPIO/HAL初期化済み、リセット原因捕捉済み、IRQ有効。
+ * @warning 実機の設定値はCブリッジ側で確定する。起動後の変更不可。
+ * @spec{BOARD-F303-001}
+ */
+bool startF303Runtime(const F303RuntimeConfig& config, ADC_HandleTypeDef* adc,
+                      TIM_HandleTypeDef* timer,CAN_HandleTypeDef* can) noexcept;
+
+/** @brief ADC/DMA停止・エラー状態解消・新規6半語転送の開始。
+ * @pre 両電源OFF、メイン文脈、SysTick等のIRQ有効。ADC1/DMA1 ch1専用。
+ * @warning ADC/DMA IRQは成功・失敗とも無効のまま返す。
+ * 呼出側は観測キャッシュを失効し、成功時のみIRQを再許可する。
+ * @spec{BOARD-F303-001}
+ */
+bool restartF303Adc(ADC_HandleTypeDef& adc,std::uint32_t* dmaBuffer) noexcept;
 } // namespace balancing::power

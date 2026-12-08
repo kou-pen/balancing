@@ -25,6 +25,12 @@ public:
     explicit F303BoardGpio(bool activeOutputsVerified = false) noexcept
         : activeOutputsVerified_(activeOutputsVerified) {}
 
+    /** @brief 起動時だけ出力設定を確定。起動前に捕捉した停止イベントは保持。
+     * @pre 周辺開始前、IRQ排他中、実行中に変更しない。
+     * @spec{BOARD-F303-001}
+     */
+    void configureOutputs(bool verified) noexcept { activeOutputsVerified_=verified; }
+
     /** @brief GPIO以外の周期・通信停止の最終確認。IRQ排他内で短時間に評価。
      * @spec{BOARD-F303-001}
      */
@@ -70,7 +76,7 @@ public:
 
 private:
     bool safetyClear() const noexcept;
-    const bool activeOutputsVerified_;
+    bool activeOutputsVerified_;
     volatile std::uint16_t falling_{};
 };
 } // namespace balancing::power
