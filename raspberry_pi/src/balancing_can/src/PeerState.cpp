@@ -33,8 +33,12 @@ bool PeerState::advance(std::uint64_t nowUs) noexcept {
 }
 
 bool PeerState::pendingFresh(const Endpoint& endpoint, std::uint64_t nowUs) const noexcept {
-    return endpoint.pending &&
-           recent(endpoint.pending->submittedAtUs, nowUs, timing_.responseMaxAgeUs);
+    // ローカルで登録した要求は受信観測とは異なり、失効と同一usでも
+    // 後から登録できる。invalidate()自身が既存の待ちを全て消去する。
+    return endpoint.pending && timing_.responseMaxAgeUs != 0 &&
+           (!lastNow_ || nowUs >= *lastNow_) &&
+           endpoint.pending->submittedAtUs <= nowUs &&
+           nowUs - endpoint.pending->submittedAtUs < timing_.responseMaxAgeUs;
 }
 
 bool PeerState::acceptStatus(const Incoming& incoming, std::uint64_t receivedAtUs,
@@ -68,7 +72,10 @@ bool PeerState::registerRequest(Endpoint& endpoint, std::uint16_t kind,
     // 引渡し済みの番号は登録できなかった場合も消費する。遅延応答との再照合を防ぐ。
     // 16bit番号の周回を暗黙許可しない。同一プロセス内では番号を単調増加とする。
     endpoint.lastId = id;
-    if (endpoint.pending || !recent(nowUs, nowUs, timing_.responseMaxAgeUs)) return false;
+    // 失効と同じusの新規引渡しは呼出順で識別できる。
+    // 受信応答には従来どおり失効時刻・引渡し時刻より後を要求する。
+    if (endpoint.pending || timing_.responseMaxAgeUs == 0 ||
+        (lastNow_ && nowUs < *lastNow_)) return false;
     endpoint.pending = Pending{kind, id, nowUs};
     return true;
 }
