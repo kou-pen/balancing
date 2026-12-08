@@ -1,0 +1,37 @@
+#pragma once
+#include "balancing/power/F303CanPort.hpp"
+#include "balancing/power/application.hpp"
+
+namespace balancing::power {
+
+/** @brief 出力適用後、送信直前に基板側の停止ラッチ・周期・入力を再確認する。
+ * @warning IRQ排他中に呼ばれるため非ブロッキングとし、実機では検証済みの基板接続が必要。
+ * @spec{BOARD-F303-001}
+ */
+using CanCommitAllowed = bool (*)(void* context) noexcept;
+
+/** @brief 1周期の制御結果とHAL受付件数。物理CAN送信完了とは別。
+ * @spec{PROTO-PWR-001}
+ */
+struct F303CanCycleResult {
+    CycleResult cycle{};
+    std::size_t submitted{};
+    bool suppressed{false}; ///< 適用失敗・送信直前のガードによる抑止（受付件数とは別）
+};
+
+/** @brief CAN受信バッチをApplicationに渡し、適用成功後だけ当該周期の候補を送信する。
+ * @param application 電源状態の唯一の所有者。
+ * @param port 設定済みのCANポート。既定起動では開始しない。
+ * @param input IRQと排他して採取した周期入力。rxはポートから採取したバッチで置換。
+ * @param apply GPIO適用先。失敗時は両出力OFF、IRQラッチとの競合対策は適用先の責務。
+ * @param commit 出力適用後の安全再確認。nullptrでは送信しない。
+ * @param context 両コールバックの共通コンテキスト。
+ * @return 論理周期結果とメールボックス受付件数。古い候補は保存しない。
+ * @warning 実機の即時物理遮断・TX終端/期限監視は未接続。実機起動を許可しない。
+ * @spec{BOARD-F303-001}
+ * @spec{PROTO-PWR-001}
+ */
+F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
+                                  CycleInput input, ApplyBoardOutput apply,
+                                  CanCommitAllowed commit, void* context) noexcept;
+} // namespace balancing::power

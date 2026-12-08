@@ -1,5 +1,5 @@
 #include "balancing_f303_bridge.h"
-#include "balancing/power/application.hpp"
+#include "balancing/power/F303CanCycle.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -9,6 +9,8 @@ using balancing::power::CycleInput;
 
 // 実回路の極性・定数・成立確認が未検証。既定設定を変更せず、論理FAULT保持のみ評価。
 Application application{};
+balancing::power::F303CanPort canPort{};
+CAN_HandleTypeDef* canHandle{};
 ADC_HandleTypeDef* adcHandle{};
 TIM_HandleTypeDef* timerHandle{};
 // 3チャネル×2組。半転送/全転送IRQで完成した組だけを取得する。
@@ -30,8 +32,13 @@ void capture(unsigned offset) noexcept {
 }
 }
 
-extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* timer) {
-    if (!adc || !timer || adc->Instance != ADC1 || timer->Instance != TIM2) return false;
+extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* timer,
+                                     CAN_HandleTypeDef* can) {
+    if (!adc || !timer || !can || adc->Instance != ADC1 || timer->Instance != TIM2 ||
+        can->Instance != CAN) return false;
+    // 既定起動はフィルタ設定のみ。物理CANの開始とGPIO適用は回路確認後。
+    if (!canPort.configure(*can)) return false;
+    canHandle = can;
     adcHandle = adc;
     timerHandle = timer;
     lastMs = HAL_GetTick();
@@ -64,6 +71,23 @@ extern "C" void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer) {
         ++pendingTicks; // 滞留周期を追いつき実行せずApplicationへ通知数を渡す。
 }
 
+extern "C" void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* can) {
+    if (can != canHandle) return;
+    // SCEとRX IRQは優先度が異なるため、受信バッチと欠落フラグの更新を排他。
+    const auto primask = __get_PRIMASK();
+    __disable_irq();
+    canPort.capture();
+    __set_PRIMASK(primask);
+}
+extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
+    if (can != canHandle) return;
+    const auto primask = __get_PRIMASK();
+    __disable_irq();
+    if (HAL_CAN_GetError(can) & (HAL_CAN_ERROR_RX_FOV0 | HAL_CAN_ERROR_BOF))
+        canPort.markRxLost();
+    __set_PRIMASK(primask);
+}
+
 extern "C" void balancing_f303_poll(void) {
     // Cortex-M4単一コアでIRQ更新とスナップショットを排他する。
     const auto primask = __get_PRIMASK();
@@ -86,6 +110,6 @@ extern "C" void balancing_f303_poll(void) {
     input.adc = {valid && age <= elapsedMs, vbat, drive, imon,
                  age <= elapsedMs ? (elapsedMs - age) * 1000ULL : 0ULL};
     // 極性未確認なのでestop/hardwareFault/mainConfirmedは既定の保守値。
-    // 出力適用関数はnullptrのまま。実GPIO/送信/IWDGへ接続しない。
-    (void)application.runCycle(input, nullptr, nullptr);
+    // 出力適用と送信許可はnullptrのまま。CAN開始・物理GPIO/IWDGは未接続。
+    (void)balancing::power::runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr);
 }

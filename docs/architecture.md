@@ -19,22 +19,29 @@ flowchart LR
 | 機器・フォルダ | 責務 | 実装状況・入口 |
 |---|---|---|
 | firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
-| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア統合済み。実GPIO/ADC/HALは未接続 |
+| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合はレビュー版、実出力未接続 |
 | raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #130まで統合。操作・速度入力は試験段階 |
 
 ## F303 — 電源基板の論理構成
 
 <pre class="mermaid">
 flowchart LR
-    IN["ADC生値・入力・CAN要求"] --> APP["application / 周期管理"]
+    ADC["ADC1 DMA / TIM2"] --> BR["F303InputBridge"]
+    RX["CAN FIFO0 / IRQ"] -. CAN開始未有効 .-> PORT["F303CanPort"]
+    PORT --> CYCLE["runF303CanCycle"]
+    BR --> CYCLE
+    CYCLE --> APP["application / 周期管理"]
     APP --> MON["PowerMonitor / 換算・保護"]
     MON --> CAN["PowerCan / 要求集約・報告候補"]
     CAN <-->|"状態評価"| PC["PowerController / 電源状態"]
     CAN --> IO["BoardIO / 論理出力"]
     IO -. 実GPIO未接続 .-> OUT["電源回路"]
+    IO --> GUARD["適用成功・送信直前再確認"]
+    GUARD --> PORT
+    PORT -. CAN開始未有効 .-> TX["CAN送信"]
 </pre>
 
-各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートをレビュー中（起動処理から未接続）。電源出力・実CAN送受信・IWDGは未接続。
+各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続はレビュー中（模擬HAL検証、既定起動ではフィルタ設定のみ）。電源出力・実CAN開始・IWDGは未接続。
 
 ## Raspberry Pi — ROS 2の構成
 

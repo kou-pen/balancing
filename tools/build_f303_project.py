@@ -52,9 +52,10 @@ def verify_metadata():
     # 初期ビルドは電源出力を物理GPIOへ適用せずCANを開始しない。
     main = (PROJECT / "Core/Src/main.c").read_text()
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
-    assert "balancing_f303_start(&hadc1, &htim2)" in main
+    assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "application.runCycle(input, nullptr, nullptr)" in bridge
+    assert "runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr)" in bridge
+    assert "canPort.configure(*can)" in bridge and "canPort.start(" not in bridge
     for name in ("HAL_CAN_Start(", "HAL_CAN_AddTxMessage(", "HAL_IWDG_Init("):
         assert name not in main and name not in bridge
     print("PASS generated .ioc / C++ metadata / input-only boundary", flush=True)
@@ -102,7 +103,9 @@ def build(mode, toolchain):
                  "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler",
                  "EXTI3_IRQHandler", "EXTI4_IRQHandler", "EXTI9_5_IRQHandler",
                  "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
-                 "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback"):
+                 "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback",
+                 "runF303CanCycle", "F303CanPort::configure", "F303CanPort::capture",
+                 "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback"):
         assert name in symbols, name
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",

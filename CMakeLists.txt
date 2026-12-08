@@ -475,7 +475,9 @@ add_test(NAME balancing_f303_can_tests COMMAND balancing_f303_can_tests)
 
 # Real F303 HAL port, isolated host HAL fixture.
 add_executable(balancing_f303_can_port_tests tests/test_f303_can_port.cpp
-    ${F303_APP}/Src/balancing/power/F303CanPort.cpp)
+    ${F303_APP}/Src/balancing/power/F303CanPort.cpp
+    ${F303_APP}/Src/balancing/power/F303CanCycle.cpp
+    ${F303_APP}/Src/balancing/power/application.cpp)
 target_include_directories(balancing_f303_can_port_tests PRIVATE tests/stubs_f303_can)
 target_link_libraries(balancing_f303_can_port_tests PRIVATE balancing_f303_can)
 target_compile_options(balancing_f303_can_port_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)

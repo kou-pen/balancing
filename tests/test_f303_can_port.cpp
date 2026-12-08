@@ -1,4 +1,4 @@
-#include "balancing/power/F303CanPort.hpp"
+#include "balancing/power/F303CanCycle.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <deque>
@@ -17,6 +17,15 @@ std::vector<CanFrame> sent;
 bool readFail{}, writeFail{};
 int failBank{-1};
 unsigned freeMailboxes{3};
+std::uint32_t primask{}, notificationMask{}, abortCount{};
+bool notificationFail{}, startFail{}, abortFail{};
+unsigned startCalls{}, stopCalls{}, deinitCalls{};
+void clearFixture() {
+    fifo.clear(); filters.clear(); sent.clear();
+    readFail=writeFail=notificationFail=startFail=abortFail=false;
+    failBank=-1; freeMailboxes=3;
+    primask=notificationMask=abortCount=startCalls=stopCalls=deinitCalls=0;
+}
 void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
     Rx rx{};
     rx.header.ExtId=f.id;
@@ -26,6 +35,40 @@ void inject(CanFrame f, std::uint32_t rtr=CAN_RTR_DATA, std::uint32_t dlc=255) {
     rx.bytes=f.data;
     fifo.push_back(rx);
 }
+}
+std::uint32_t __get_PRIMASK() { return primask; }
+void __disable_irq() { primask=1; }
+void __set_PRIMASK(std::uint32_t p) { primask=p; }
+HAL_StatusTypeDef HAL_CAN_ActivateNotification(CAN_HandleTypeDef*, std::uint32_t flags) {
+    if(notificationFail) return HAL_ERROR;
+    notificationMask=flags; return HAL_OK;
+}
+HAL_StatusTypeDef HAL_CAN_DeactivateNotification(CAN_HandleTypeDef* can, std::uint32_t flags) {
+    if(can->State==HAL_CAN_STATE_ERROR) return HAL_ERROR;
+    notificationMask &= ~flags; return HAL_OK;
+}
+HAL_StatusTypeDef HAL_CAN_Start(CAN_HandleTypeDef* can) {
+    ++startCalls;
+    // 実CubeF3 HALはタイムアウト時にERRORを設定する。
+    can->State=startFail?HAL_CAN_STATE_ERROR:HAL_CAN_STATE_LISTENING;
+    return startFail?HAL_ERROR:HAL_OK;
+}
+HAL_StatusTypeDef HAL_CAN_Stop(CAN_HandleTypeDef* can) {
+    ++stopCalls;
+    if(can->State!=HAL_CAN_STATE_LISTENING) return HAL_ERROR;
+    can->State=HAL_CAN_STATE_READY; return HAL_OK;
+}
+HAL_StatusTypeDef HAL_CAN_DeInit(CAN_HandleTypeDef* can) {
+    ++deinitCalls; (void)HAL_CAN_Stop(can);
+    notificationMask=0; can->State=HAL_CAN_STATE_RESET; return HAL_OK;
+}
+std::uint32_t HAL_CAN_IsTxMessagePending(const CAN_HandleTypeDef*, std::uint32_t mask) {
+    CHECK(mask==7); return freeMailboxes<3;
+}
+HAL_StatusTypeDef HAL_CAN_AbortTxRequest(CAN_HandleTypeDef*, std::uint32_t mask) {
+    CHECK(mask==7); ++abortCount;
+    // 取消要求と完了を分離する。freeMailboxesは試験側が完了を通知する。
+    return abortFail?HAL_ERROR:HAL_OK;
 }
 HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef*, const CAN_FilterTypeDef* f) {
     if (static_cast<int>(f->FilterBank)==failBank) return HAL_ERROR;
@@ -51,6 +94,131 @@ HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTyp
     CanFrame frame{}; frame.id=h->ExtId; frame.extended=true; frame.dlc=static_cast<std::uint8_t>(h->DLC);
     std::copy_n(d,8,frame.data.begin()); sent.push_back(frame);
     *mailbox=1; --freeMailboxes; return HAL_OK;
+}
+namespace {
+using State=balancing::power::PowerState;
+// 人工校正・電圧・時間であり、実機設定には使用しない。
+constexpr ApplicationConfig cycleConfig{
+    {true,1.0F,2000,10000,3000,3000},
+    {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
+     40,52,40,54,10,2000,3000},
+    ResetCause::AbnormalOrUnknown,true};
+struct MockBoard {
+    bool reject{}, lateStop{}, allow{true}, pre{}, main{};
+    unsigned calls{};
+};
+bool applyCycle(void* ctx,const BoardOutput& out) noexcept {
+    CHECK(primask==0); // 物理適用側の短い排他はこのスタブでは不要。
+    auto& board=*static_cast<MockBoard*>(ctx);
+    ++board.calls;
+    board.pre=!board.reject && out.prechargeOn;
+    board.main=!board.reject && out.mainOn;
+    if(board.lateStop) {
+        inject(*encodeEmergencyStop(NodeId::Pi));
+        // 実機では別の即時遮断ISRが必要。ここでは通信候補の競合だけ検証。
+        board.lateStop=false;
+    }
+    return !board.reject;
+}
+bool commitCycle(void* ctx) noexcept {
+    CHECK(primask==1);
+    return static_cast<MockBoard*>(ctx)->allow;
+}
+CycleInput input(std::uint64_t t,std::uint16_t bus=376) {
+    CycleInput i{};
+    i.pendingTicks=1; i.nowUs=t;
+    i.adc={true,384,bus,40,t};
+    i.estopOk=true; i.hardwareFault=false; i.shutdownPending=false;
+    return i;
+}
+void testCycle() {
+    clearFixture();
+    {
+        CAN_HandleTypeDef can{};
+        F303CanPort port;
+        CHECK(port.configure(can));
+        notificationFail=true;
+        CHECK(!port.start() && startCalls==0);
+        notificationFail=false;
+        CHECK(port.configure(can));
+        startFail=true;
+        CHECK(!port.start() && startCalls==1 && stopCalls==1 && deinitCalls==1 && notificationMask==0);
+        CHECK(can.State==HAL_CAN_STATE_RESET && !port.configure(can));
+    }
+    clearFixture();
+    {
+        CAN_HandleTypeDef can{};
+        F303CanPort port;
+        CHECK(port.configure(can) && port.start());
+        CHECK(notificationMask==(CAN_IT_RX_FIFO0_MSG_PENDING|CAN_IT_RX_FIFO0_OVERRUN|CAN_IT_BUSOFF|CAN_IT_ERROR));
+        Application app(cycleConfig);
+        MockBoard board;
+        auto run=[&](CycleInput i){return runF303CanCycle(app,port,i,applyCycle,commitCycle,&board);};
+        inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,123}));
+        port.capture(); // CAN IRQを模擬。
+        auto i=input(0,0); i.pendingTicks=0;
+        CHECK(!run(i).cycle.ran && sent.empty() && board.calls==0);
+        auto r=run(input(0,0));
+        CHECK(r.cycle.completed && r.cycle.power.state==State::Precharge && board.pre && !board.main);
+        CHECK(r.submitted==2 && sent.size()==2 && primask==0);
+        CHECK(decodePowerStatus(sent[0])->state==WirePowerState::Precharge);
+        auto reply=decodePowerResult(sent[1]);
+        CHECK(reply && reply->requestId==123 && reply->result==ResultCode::Accepted);
+        freeMailboxes=3;
+        for(std::uint64_t t=1000;t<=3000;t+=1000) {
+            r=run(input(t)); CHECK(r.cycle.completed && r.submitted==0);
+        }
+        CHECK(board.pre && board.main);
+        i=input(4000); i.mainConfirmed=true;
+        r=run(i);
+        CHECK(r.cycle.power.state==State::On && !board.pre && board.main && r.submitted==1);
+        CHECK(decodePowerStatus(sent.back())->state==WirePowerState::On);
+        // 旧ONメールボックスが残った状態でOFFを受信。取消要求後も
+        // 取消完了を観測するまで新しい候補を投入しない。
+        inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,124}));
+        r=run(input(5000));
+        CHECK(r.cycle.power.state==State::Off && !board.pre && !board.main);
+        CHECK(r.submitted==0 && abortCount==1);
+        freeMailboxes=3; // 模擬取消完了。
+        inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,125}));
+        r=run(input(6000,0));
+        CHECK(r.cycle.power.state==State::Precharge && r.submitted==2);
+        freeMailboxes=3;
+        // 適用中に新規停止が到着したら古い候補を外へ出さず、次周期で消費。
+        inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,126}));
+        board.lateStop=true;
+        const auto sentBefore=sent.size();
+        r=run(input(7000));
+        CHECK(r.suppressed && r.submitted==0 && sent.size()==sentBefore);
+        r=run(input(8000));
+        CHECK(r.cycle.power.state==State::Fault && !board.pre && !board.main);
+        CHECK(r.submitted==1 && decodePowerStatus(sent.back())->state==WirePowerState::Fault);
+        freeMailboxes=3;
+        // 明示許可なし、周期欠落、GPIO適用失敗では送信不可。
+        inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,127}));
+        board.allow=false;
+        r=run(input(9000,0)); CHECK(r.suppressed && r.submitted==0);
+        board.allow=true;
+        i=input(10000); i.pendingTicks=2;
+        r=run(i); CHECK(!r.cycle.completed && r.suppressed && r.submitted==0);
+        board.reject=true;
+        r=run(input(11000)); CHECK(!r.cycle.completed && r.suppressed && r.submitted==0);
+        CHECK(!board.pre && !board.main && primask==0);
+    }
+    clearFixture();
+    {
+        CAN_HandleTypeDef can{};
+        F303CanPort port;
+        CHECK(port.configure(can) && port.start());
+        Application app; MockBoard board;
+        inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7}));
+        auto r=runF303CanCycle(app,port,input(0),nullptr,nullptr,nullptr);
+        CHECK(r.suppressed && !r.cycle.completed && sent.empty());
+        r=runF303CanCycle(app,port,input(1000),applyCycle,nullptr,&board);
+        CHECK(r.suppressed && r.submitted==0 && sent.empty() && !board.pre && !board.main);
+    }
+    std::cout<<"PASS F303 HAL CAN to 1kHz application and guarded TX cycle\n";
+}
 }
 int main() {
     F303CanPort port;
@@ -101,6 +269,13 @@ int main() {
     snap=port.take();
     CHECK(snap.rx.count==8 && snap.rx.lost && snap.shutdown==PowerCommand::EmergencyStop);
     CHECK(port.take().rx.count==0 && !port.take().rx.lost);
+    // 周期境界に残留した受信は次周期に新規ON扱いしない。
+    for (unsigned i=0;i<4;++i) inject(on);
+    port.capture(); snap=port.take();
+    CHECK(snap.rx.count==3 && snap.rx.lost);
+    port.capture(); snap=port.take();
+    CHECK(snap.rx.count==1 && snap.rx.lost);
+    CHECK(!port.take().rx.lost);
     inject(on); readFail=true; port.capture(); CHECK(port.take().rx.lost);
     readFail=false; fifo.clear();
     can.ErrorCode=HAL_CAN_ERROR_RX_FOV0; port.capture(); CHECK(port.take().rx.lost);
@@ -120,4 +295,5 @@ int main() {
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
     CHECK(sent.size()==3);
     std::cout<<"PASS F303 CAN HAL boundary, filters, stop retention, loss and no queued retries\n";
+    testCycle();
 }

@@ -299,7 +299,31 @@ flowchart TD
     G -->|周期異常| F
 </pre>
 
-実GPIO/IRQは未接続。出力適用コールバックはホスト上の模擬基板に置き換える。
+ADC/TIM2とCAN IRQのソフトウェア入口を実装済み。出力適用コールバックはホスト上の模擬基板に置き換える。既定起動ではCANを開始せず、実GPIOへの適用は行わない。
+
+## F303 CANと1 kHz周期の接続（レビュー版）
+
+<pre class="mermaid">
+sequenceDiagram
+    participant I as CAN IRQ / F303CanPort
+    participant M as F303InputBridge / F303CanCycle
+    participant A as Application
+    participant B as 出力適用（模擬基板）
+    I->>I: FIFO0取得・停止イベント記録
+    M->>I: IRQ排他でcapture / take
+    M->>A: ADC・周期・CANバッチ
+    A->>B: BoardIO論理要求
+    B-->>A: 適用結果
+    A-->>M: 周期結果・送信候補
+    M->>I: 新規受信・停止再確認
+    alt 周期完了・外部送信許可・停止なし
+        M->>I: ESTOP、STATUS、応答の順で受付
+    else 適用失敗・停止・送信許可なし
+        M->>I: 既存メールボックス取消要求、候補破棄
+    end
+</pre>
+
+既定mainはフィルタ設定のみでCAN開始APIを呼ばず、出力適用・送信許可の両方にnullptrを渡す。実基板の即時遮断ISR、送信期限・終端監視、IWDGは未接続。取消要求は取消完了とは別。
 
 ## Raspberry PiのROS 2操作インターフェース（試験モード接続）
 

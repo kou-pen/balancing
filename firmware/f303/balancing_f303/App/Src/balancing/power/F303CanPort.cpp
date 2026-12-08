@@ -18,6 +18,7 @@ bool F303CanPort::configure(CAN_HandleTypeDef& can) noexcept {
     // 動作中のフィルタ変更はフレーム欠落を生む。失敗時も接続を無効化。
     can_ = nullptr;
     pending_ = {};
+    cancelOutstanding_ = false;
     if (can.State != HAL_CAN_STATE_READY || can.Init.AutoRetransmission != DISABLE)
         return false;
     for (std::uint32_t bank = 0; bank < 14; ++bank) {
@@ -39,6 +40,27 @@ bool F303CanPort::configure(CAN_HandleTypeDef& can) noexcept {
         if (HAL_CAN_ConfigFilter(&can, &filter) != HAL_OK) return false;
     }
     can_ = &can;
+    return true;
+}
+
+bool F303CanPort::start() noexcept {
+    if (!can_ || can_->State != HAL_CAN_STATE_READY) return false;
+    constexpr auto notifications = CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_RX_FIFO0_OVERRUN |
+                                   CAN_IT_BUSOFF | CAN_IT_ERROR;
+    // 通知の設定失敗時はCANを開始しない。開始失敗時も以後の送信を禁止。
+    if (HAL_CAN_ActivateNotification(can_, notifications) != HAL_OK) {
+        can_ = nullptr;
+        return false;
+    }
+    if (HAL_CAN_Start(can_) != HAL_OK) {
+        // CubeF3 HALは開始タイムアウトでState=ERRORになるため、
+        // Stop/Deactivateだけでは失敗する。DeInitでMSP/NVIC/ピンを解放し、
+        // 再初期化なしの再開を許可しない。
+        (void)HAL_CAN_DeactivateNotification(can_, notifications);
+        (void)HAL_CAN_DeInit(can_);
+        can_ = nullptr;
+        return false;
+    }
     return true;
 }
 
@@ -75,9 +97,29 @@ void F303CanPort::capture() noexcept {
 }
 
 F303CanSnapshot F303CanPort::take() noexcept {
-    const auto snapshot = pending_;
+    auto snapshot = pending_;
+    // 周期境界で取り残したFIFOを次周期の新規ONとして扱わない。
+    // 欠落と同じ保守的な扱いで両周期のONを抑止し、既知停止は保持する。
+    const bool unread = can_ && can_->State == HAL_CAN_STATE_LISTENING &&
+                        HAL_CAN_GetRxFifoFillLevel(can_, CAN_RX_FIFO0) != 0;
+    snapshot.rx.lost = snapshot.rx.lost || unread;
     pending_ = {};
+    pending_.rx.lost = unread;
     return snapshot;
+}
+
+bool F303CanPort::blocksCommit() const noexcept {
+    // IRQが保留中でも、読み切れないFIFOに停止がある可能性を無視しない。
+    return pending_.shutdown != PowerCommand::None ||
+           (can_ && can_->State == HAL_CAN_STATE_LISTENING &&
+            HAL_CAN_GetRxFifoFillLevel(can_, CAN_RX_FIFO0) != 0);
+}
+
+void F303CanPort::cancelPending() noexcept {
+    if (!can_ || can_->State != HAL_CAN_STATE_LISTENING) return;
+    constexpr auto all = CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2;
+    cancelOutstanding_ = HAL_CAN_IsTxMessagePending(can_, all) != 0;
+    if (cancelOutstanding_) (void)HAL_CAN_AbortTxRequest(can_, all);
 }
 
 CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
@@ -87,6 +129,12 @@ CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
     if (!frame.validForTransmit() || !frame.extended ||
         !(decodePowerStatus(frame) || decodePowerResult(frame) ||
           decodeEmergencyStop(frame) == NodeId::F303)) return CanTxSubmitResult::Invalid;
+    // 取消は非同期。旧メールボックスが残る間は新規送信を混在させない。
+    if (cancelOutstanding_) {
+        constexpr auto all = CAN_TX_MAILBOX0 | CAN_TX_MAILBOX1 | CAN_TX_MAILBOX2;
+        if (HAL_CAN_IsTxMessagePending(can_, all)) return CanTxSubmitResult::Busy;
+        cancelOutstanding_ = false;
+    }
     if (!HAL_CAN_GetTxMailboxesFreeLevel(can_)) return CanTxSubmitResult::Busy;
     CAN_TxHeaderTypeDef header{};
     header.ExtId = frame.id;

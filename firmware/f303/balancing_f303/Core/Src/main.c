@@ -103,7 +103,7 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
   /* 未検証電源設定では出力・CAN送信を有効にしない。ADC/TIMの入力接続だけを開始。 */
-  if (!balancing_f303_start(&hadc1, &htim2)) Error_Handler();
+  if (!balancing_f303_start(&hadc1, &htim2, &hcan)) Error_Handler();
 
   /* USER CODE END 2 */
 
