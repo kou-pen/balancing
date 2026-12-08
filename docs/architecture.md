@@ -19,7 +19,7 @@ flowchart LR
 | 機器・フォルダ | 責務 | 実装状況・入口 |
 |---|---|---|
 | firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
-| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIOのOFF専用接続はレビュー版 |
+| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIO入力/OFF専用は#141、BUS READYは#142統合済み。GPIO能動出力接続はレビュー版（既定禁止） |
 | raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #130まで統合。操作・速度入力は試験段階 |
 
 ## F303 — 電源基板の論理構成
@@ -35,7 +35,7 @@ flowchart LR
     MON --> CAN["PowerCan / 要求集約・報告候補"]
     CAN <-->|"状態評価"| PC["PowerController / 電源状態"]
     CAN --> IO["BoardIO / 論理出力"]
-    IO --> GPIO["F303BoardGpio / OFF専用・LED"]
+    IO --> GPIO["F303BoardGpio / ON/OFF適用・LED（既定ON禁止）"]
     GPIO -. 実機未検証 .-> OUT["電源回路"]
     OUT -. 入力・EXTI .-> GPIO
     GPIO --> BR
@@ -47,7 +47,7 @@ flowchart LR
     APP --> WDG["正常周期完了・再確認からIWDG更新（既定無効）"]
 </pre>
 
-各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続を#138で統合。TX終端・期限回収は#139で統合（既定起動ではフィルタ設定のみ）。IWDG起動・周期完了更新を#140で統合（既定無効）。V3回路照合に基づくGPIO入力・EXTI・OFF専用出力とLED接続はレビュー中。実機ON・CAN開始・IWDG有効化は未実施。
+各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続を#138で統合。TX終端・期限回収は#139で統合（既定起動ではフィルタ設定のみ）。IWDG起動・周期完了更新を#140で統合（既定無効）。V3回路照合・GPIO入力/EXTI/OFF専用を#141、BUS READYを#142で統合。GPIO能動出力の原子的適用と停止再確認をレビュー中（既定ON禁止）。実機ON・CAN開始・IWDG有効化は未実施。
 
 ## Raspberry Pi — ROS 2の構成
 
