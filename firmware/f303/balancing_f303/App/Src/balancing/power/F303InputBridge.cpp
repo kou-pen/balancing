@@ -1,5 +1,6 @@
 #include "balancing_f303_bridge.h"
 #include "balancing/power/F303CanCycle.hpp"
+#include "balancing/power/F303Watchdog.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -9,6 +10,8 @@ using balancing::power::CycleInput;
 
 // 実回路の極性・定数・成立確認が未検証。既定設定を変更せず、論理FAULT保持のみ評価。
 Application application{};
+balancing::power::F303Watchdog watchdog{};
+constexpr balancing::power::F303WatchdogConfig watchdogConfig{}; // 実機承認まで無効
 balancing::power::F303CanPort canPort{};
 CAN_HandleTypeDef* canHandle{};
 ADC_HandleTypeDef* adcHandle{};
@@ -32,6 +35,10 @@ void capture(unsigned offset) noexcept {
 }
 }
 
+extern "C" void balancing_f303_capture_reset_flags(void) {
+    watchdog.captureResetFlags();
+}
+
 extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* timer,
                                      CAN_HandleTypeDef* can) {
     if (!adc || !timer || !can || adc->Instance != ADC1 || timer->Instance != TIM2 ||
@@ -48,6 +55,13 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
             const_cast<std::uint16_t*>(dmaSamples)), 6) != HAL_OK) return false;
     __HAL_TIM_CLEAR_FLAG(timer, TIM_FLAG_UPDATE);
     if (HAL_TIM_Base_Start_IT(timer) != HAL_OK) {
+        HAL_ADC_Stop_DMA(adc);
+        return false;
+    }
+    // IWDG開始は周辺起動後に一度だけ判断。既定では無効。
+    // HW自動開始が設定されていた場合は無効と見なさず起動を失敗させる。
+    if (watchdog.start(watchdogConfig) == balancing::power::F303WatchdogState::Failed) {
+        HAL_TIM_Base_Stop_IT(timer);
         HAL_ADC_Stop_DMA(adc);
         return false;
     }
@@ -118,5 +132,7 @@ extern "C" void balancing_f303_poll(void) {
                  age <= elapsedMs ? (elapsedMs - age) * 1000ULL : 0ULL};
     // 極性未確認なのでestop/hardwareFault/mainConfirmedは既定の保守値。
     // 出力適用と送信許可はnullptrのまま。CAN開始・物理GPIO/IWDGは未接続。
-    (void)balancing::power::runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr);
+    const auto result = balancing::power::runF303CanCycle(application, canPort, input, nullptr, nullptr, nullptr);
+    // 実GPIOの適用・最終確認は未接続。許可関数もnullptrなので更新しない。
+    (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, nullptr, nullptr);
 }

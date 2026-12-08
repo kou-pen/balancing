@@ -76,6 +76,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  balancing_f303_capture_reset_flags();
 
   /* USER CODE END 1 */
 

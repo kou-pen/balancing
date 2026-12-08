@@ -6,6 +6,11 @@
 extern "C" {
 #endif
 
+/** @brief HAL初期化前にIWDGを含むRCCリセット原因を保存する。
+ * @spec{BOARD-F303-001}
+ */
+void balancing_f303_capture_reset_flags(void);
+
 /** @brief 未通電検証用のADC DMA・TIM2周期を開始する。
  * @param adc ADC1の生成済みHALハンドル。
  * @param timer TIM2の生成済みHALハンドル。
