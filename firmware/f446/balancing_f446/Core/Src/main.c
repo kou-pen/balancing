@@ -178,7 +178,8 @@ int main(void)
     if (do_control != 0u)
     {
 #ifdef BALANCING_BENCH_BUILD
-      balancing_f446_bench_service(event_sequence);
+      /* 物理操作元は未接続。検証済み設定・入力の結合は別工程。 */
+      (void)balancing_f446_bench_service(event_sequence, false, false, 0.0f);
 #else
       balancing_app_begin_control_tick(event_sequence);
       balancing_f446_can_service();

@@ -253,6 +253,11 @@ class CubeIdeModeSymbolTests(unittest.TestCase):
         self.assertEqual(verify_mode_symbols(bench,"BenchDebug"),[])
         self.assertTrue(verify_mode_symbols(normal+bench,"BenchDebug"))
         self.assertTrue(verify_mode_symbols(normal+bench,"Debug"))
+        # 単軸開始処理はBenchDebugだけに許容。通常FWへ混入させない。
+        pulse="08000000 T balancing::MotorBench::requestPulse(float, unsigned long long)\n"
+        self.assertTrue(verify_mode_symbols(normal+pulse,"Debug"))
+        self.assertTrue(verify_mode_symbols(normal+pulse,"Release"))
+        self.assertEqual(verify_mode_symbols(bench+pulse,"BenchDebug"),[])
         for x in FORBIDDEN_SYMBOLS:
             self.assertTrue(verify_mode_symbols(bench+"08000000 T "+x,"BenchDebug"))
         self.assertTrue(verify_mode_symbols("","BenchDebug"))

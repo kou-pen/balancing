@@ -112,9 +112,10 @@ void MotorBench::submitDrive(const CanFrame& raw,TxKind kind,
     } else if (result==CanTxSubmitResult::Invalid) stop(true);
 }
 
-void MotorBench::poll(std::uint64_t now,Operation operation) noexcept
+BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation) noexcept
 {
-    if (state_==BenchState::Disabled) return;
+    auto result=(operation.start || operation.stop)?BenchOperationResult::Rejected:BenchOperationResult::None;
+    if (state_==BenchState::Disabled) return result;
     const bool backwards=lastPoll_ && now<*lastPoll_;
     // 時刻逆行の基準を巻き戻さない。停止方向の処理は引き続き行う。
     if (backwards || (active() && (now<requestedAt_ ||
@@ -164,7 +165,13 @@ void MotorBench::poll(std::uint64_t now,Operation operation) noexcept
     // 旧ゼロや停止の終端、新規報告、故障を先に回収する。
     // 特にC620のIdle中は2msゼロ送信があるため、次のゼロを予約する
     // 前に一度だけ操作を受ける。拒否された開始を内部に保存しない。
-    if (operation && !backwards && state_!=BenchState::Fault) operation(*this,now);
+    if (operation.stop) {
+        // 停止はFAULTを解除しない。開始が同時でも開始を試さない。
+        cancel();
+        result=BenchOperationResult::StopRequested;
+    } else if (operation.start && !backwards && requestPulse(operation.output,now)) {
+        result=BenchOperationResult::Started;
+    }
 
     const auto period=bus()==CanBus::Can1?4000u:2000u;
     const bool due=!lastDue_ || elapsed(now,*lastDue_,period);
@@ -199,6 +206,7 @@ void MotorBench::poll(std::uint64_t now,Operation operation) noexcept
             if (pending_->rsToken) rs06_.onTxResult(*pending_->rsToken,Rs06TxResult::Accepted,now);
         }
     }
+    return result;
 }
 
 void MotorBench::onCanReceive(CanBus b,CanRxTarget,const CanFrame& frame,std::uint64_t at) noexcept

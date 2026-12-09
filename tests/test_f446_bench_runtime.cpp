@@ -47,23 +47,15 @@ void expectStop(unsigned bus) {
         else assert((box.TIR>>21u)==0x200u && !(box.TIR&CAN_TI0R_IDE));
     }
 }
-// 模擬操作元のみ。実機のボタンやCANコマンドへ接続しない。
-unsigned operationCalls{};
-bool requestStart{},requestStop{},operationAccepted{};
-float requestedOutput{};
-void consumeOperation(MotorBench& bench,std::uint64_t now) noexcept {
-    ++operationCalls;
-    // 同時押しは停止優先。一度消費した開始は次周期へ繰り越さない。
-    if(requestStop) bench.cancel();
-    else if(requestStart) operationAccepted=bench.requestPulse(requestedOutput,now);
-}
-void service(std::uint32_t seq,MotorBench::Operation op=nullptr) {
-    if(op) serviceCanBench(seq,op);
-    else balancing_f446_bench_service(seq);
+// 生成mainと同じC ABIへ人工操作を渡す。物理入力は接続しない。
+bool operationAccepted{};
+BF446_BenchResult service(std::uint32_t seq,bool start=false,bool stop=false,float output=0.0f) {
+    const auto result=balancing_f446_bench_service(seq,start,stop,output);
     // Simulate the mailbox ownership bit which hardware changes on TXRQ.
     for (unsigned bus:{1u,2u}) for (unsigned i=0;i<3;++i)
         if (regs(bus).sTxMailBox[i].TIR&CAN_TI0R_TXRQ)
             regs(bus).TSR.bits&=~(CAN_TSR_TME0<<i);
+    return result;
 }
 void finish(unsigned bus,bool sent=true) {
     auto& r=regs(bus);
@@ -73,10 +65,10 @@ void finish(unsigned bus,bool sent=true) {
     }
     assert(balancing_f446_bench_capture_irq(bus));
 }
-void operation(std::uint32_t seq,bool start,bool stop=false,float output=0.1f) {
-    requestStart=start;requestStop=stop;requestedOutput=output;operationAccepted=false;
-    service(seq,consumeOperation);
-    requestStart=requestStop=false;
+BF446_BenchResult operation(std::uint32_t seq,bool start,bool stop=false,float output=0.1f) {
+    const auto result=service(seq,start,stop,output);
+    operationAccepted=result==BF446_BENCH_STARTED;
+    return result;
 }
 void expectDrive(unsigned bus,unsigned type=1) {
     assert(pending(bus)==1 && !pending(3-bus));
@@ -130,11 +122,12 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     // 旧非ゼロ受付中に明示中止。または周期異常による停止。
     advance(2000);
     if(faultMode) {
-        const auto calls=operationCalls;
-        operation(seq,true);assert(operationCalls==calls); // 重複番号
+        assert(operation(seq,true)==BF446_BENCH_REJECTED); // 重複番号
         assert(canBenchSummary()->state==BenchState::Fault);
     } else {
-        operation(++seq,true,true);
+        // 一周期欠落でも開始は拒否し、同時の停止は処理する。
+        seq+=2;
+        assert(operation(seq,true,true)==BF446_BENCH_STOP_REQUESTED);
         assert(!operationAccepted && canBenchSummary()->state==BenchState::Stopping);
     }
     assert(regs(bus).TSR.aborts!=0);expectDrive(bus);
@@ -143,9 +136,8 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     if(faultMode) {
         assert(canBenchSummary()->state==BenchState::Fault);
         if(pending(bus))expectStop(bus);
-        const auto calls=operationCalls;
-        advance(2000);operation(++seq,true);
-        assert(!operationAccepted && operationCalls==calls);
+        advance(2000);assert(operation(++seq,true)==BF446_BENCH_REJECTED);
+        assert(!operationAccepted);
         if(pending(bus))expectStop(bus);
         return;
     }
@@ -156,9 +148,8 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     assert(canBenchSummary()->state==BenchState::Idle);
     if(pending(bus)){expectStop(bus);advance(100);finish(bus);advance(1900);}else advance(2000);
     // 1周期欠落では既存のFAULT閾値を変えないが操作を通さない。
-    const auto calls=operationCalls;
-    freshReport(bus);seq+=2;operation(seq,true);
-    assert(operationCalls==calls && canBenchSummary()->state==BenchState::Idle);
+    freshReport(bus);seq+=2;
+    assert(operation(seq,true)==BF446_BENCH_REJECTED && canBenchSummary()->state==BenchState::Idle);
     if(pending(bus)){expectStop(bus);advance(100);finish(bus);advance(1900);}else advance(2000);
     freshReport(bus);operation(++seq,true);
     assert(operationAccepted);
@@ -180,8 +171,8 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     if(pending(bus)){advance(100);finish(bus);advance(1900);}else advance(2000);
     regs(bus).RF0R.flags=CAN_RF0R_FOVR0;regs(bus).ESR=CAN_ESR_BOFF;
     assert(balancing_f446_bench_capture_irq(bus));
-    const auto before=operationCalls;operation(++seq,true);
-    assert(operationCalls==before && canBenchSummary()->state==BenchState::Fault);
+    assert(operation(++seq,true)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Fault);
     assert(!pending(3-bus));
 }
 bool accepts(unsigned bank,std::uint32_t word) {
@@ -254,8 +245,9 @@ int main(int argc,char** argv) {
     assert(!balancing_f446_bench_start(&h1,&h2));
     assert(!startCanBench(&h2,&h1,rsCfg));
     assert(!canBenchSummary() && !balancing_f446_bench_capture_irq(1));
-    operation(1,true);assert(operationCalls==0);
-    service(1);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    assert(operation(1,true)==BF446_BENCH_REJECTED);
+    assert(operation(1,false,true)==BF446_BENCH_REJECTED);
+    assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
     if(!std::strcmp(mode,"--operation-rs") || !std::strcmp(mode,"--operation-wheel") ||
        !std::strcmp(mode,"--operation-fault")) {
         testOperation(h1,h2,!std::strcmp(mode,"--operation-rs")?1u:2u,

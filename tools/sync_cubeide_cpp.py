@@ -407,7 +407,7 @@ def audit() -> None:
         "balancing_app_control_tick();",
         "balancing_app_poll();",
         "balancing_f446_bench_start(&hcan1, &hcan2)",
-        "balancing_f446_bench_service(event_sequence);",
+        "balancing_f446_bench_service(event_sequence, false, false, 0.0f);",
         "HAL_TIM_PeriodElapsedCallback(",
     ]
     missing += ["main.c: " + text for text in expected_main if text not in main]

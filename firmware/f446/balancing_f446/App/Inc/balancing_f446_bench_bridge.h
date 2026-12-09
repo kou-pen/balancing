@@ -9,10 +9,21 @@ extern "C" {
  * @spec{BOARD-F446-001}
  */
 bool balancing_f446_bench_start(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2);
-/** @brief TIM7の周期イベントに応じて停止確認だけを進める。
- * @spec{BOARD-F446-001}
+/** @brief 一周期の操作処理結果。送信完了・物理停止の証明ではない。
+ * @spec{BEHAV-001}
  */
-void balancing_f446_bench_service(uint32_t sequence);
+typedef enum {
+    BF446_BENCH_NO_OPERATION,
+    BF446_BENCH_REJECTED,
+    BF446_BENCH_STARTED,
+    BF446_BENCH_STOP_REQUESTED
+} BF446_BenchResult;
+/** @brief TIM7周期で明示操作を一度だけ処理する。停止優先。
+ * @note 主ループのみ。既定起動設定と物理操作元は未有効化。
+ * @spec{BOARD-F446-001}
+ * @spec{BEHAV-001}
+ */
+BF446_BenchResult balancing_f446_bench_service(uint32_t sequence,bool start,bool stop,float output);
 /** @brief 選択バスのIRQを一度だけ採取する。1=CAN1、2=CAN2。
  * @spec{BOARD-F446-001}
  */

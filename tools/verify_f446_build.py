@@ -105,13 +105,14 @@ NORMAL_SYMBOLS = ("balancing_app_init", "balancing_app_begin_control_tick",
 BENCH_SYMBOLS = ("balancing_f446_bench_start", "balancing_f446_bench_service",
                  "balancing_f446_bench_capture_irq", "balancing::startCanBench(",
                  "balancing::MotorBench::poll(")
-FORBIDDEN_SYMBOLS = ("balancing::MotorBench::requestPulse(", "DriveCycle::", "balancing::MotorFramePlan::compose(",
+FORBIDDEN_SYMBOLS = ("DriveCycle::", "balancing::MotorFramePlan::compose(",
                      "driveSilObservation", "initializeDriveSil")
 
 
 def verify_mode_symbols(symbols: str, configuration: str) -> list[str]:
     required = BENCH_SYMBOLS if configuration == "BenchDebug" else NORMAL_SYMBOLS
-    forbidden = (NORMAL_SYMBOLS if configuration == "BenchDebug" else BENCH_SYMBOLS) + FORBIDDEN_SYMBOLS
+    forbidden = (NORMAL_SYMBOLS if configuration == "BenchDebug" else
+                 BENCH_SYMBOLS + ("balancing::MotorBench::requestPulse(",)) + FORBIDDEN_SYMBOLS
     # Only definitions (addresses and symbol types) count, not an incidental
     # mention in a global constructor name or an undefined reference.
     definitions = []

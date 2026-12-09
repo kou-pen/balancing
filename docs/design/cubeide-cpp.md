@@ -10,7 +10,7 @@ CubeMX生成のCore/・Drivers/はCのまま保持する。自作App/Src/balanci
 |---|---|---|
 | Debug | Debug/balancing_f446.elf | 通常Application（現行非駆動観測） |
 | Release | Release/balancing_f446.elf | 通常Application（現行非駆動観測） |
-| BenchDebug | BenchDebug/balancing_f446_bench.elf | 停止確認用の独立試運転ランタイム |
+| BenchDebug | BenchDebug/balancing_f446_bench.elf | 開始・停止操作入口を持つ独立試運転ランタイム（既定無効） |
 
 BenchDebugだけC/C++両コンパイラにBALANCING_BENCH_BUILDを定義する。実行中のモード切替なし。既定の試運転設定は未検証のため起動拒否する。実機のパルス要求は未接続。別名のELFを生成するが、書込み権限を意味しない。
 
