@@ -383,7 +383,7 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
 
-  /* V3回路照合済みのOFF専用出力。ON経路は実装しない。 */
+  /* V3のEN出力。起動時はLow、能動出力はApplicationの検証済み設定と安全条件でのみ許可。 */
   GPIO_InitStruct.Pin = MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;

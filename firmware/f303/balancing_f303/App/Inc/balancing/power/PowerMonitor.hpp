@@ -65,7 +65,7 @@ public:
     /** @brief 起動固定設定をコピーする。未検証設定での正常判定は禁止。
      * @spec{BOARD-F303-001}
      */
-    explicit PowerMonitor(PowerMonitorConfig config = {}) noexcept : config_(config) {}
+    explicit PowerMonitor(PowerMonitorConfig config = {}) noexcept : config_(config), configValid_(validConfig(config)) {}
 
     /** @brief 現在のController状態と同じ時計のADC観測を評価する。
      * @param sample DMA完了時に固定した生値。重複は同一内容のみ許可。
@@ -76,9 +76,13 @@ public:
      */
     PowerObservation evaluate(const PowerAdcSample& sample, PowerState state,
                               std::uint64_t nowUs) noexcept;
+    /** @brief 固定校正・保護閾値の成立を起動時に検査。
+     * @spec{BOARD-F303-001}
+     */
+    static bool validConfig(const PowerMonitorConfig& config) noexcept;
 private:
-    bool validConfig() const noexcept;
     const PowerMonitorConfig config_;
+    const bool configValid_;
     bool seenClock_{false};
     std::uint64_t lastNowUs_{0};
     bool seenSample_{false};

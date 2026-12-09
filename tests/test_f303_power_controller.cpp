@@ -153,6 +153,13 @@ int main() {
         expect(c.step(sample(13000, 47.0F, PowerCommand::On), 13000),
                PowerState::Precharge, true, false);
     }
+    {
+        auto cfg=config; cfg.maxOnVoltageDifferenceV=2.0f;
+        PowerController c(cfg,ResetCause::BatteryConnection); on(c);
+        expect(c.step(sample(8000,46),8000),PowerState::On,false,true);
+        expect(c.step(sample(9000,45.9f),9000),PowerState::Fault,false,false);
+        expect(c.step(sample(10000,47),10000),PowerState::Fault,false,false);
+    }
     // 各能動段階でCAN ESTOP、ハード異常、ソフト異常、観測失効、通常OFFを検証。
     for (int stage = 0; stage < 4; ++stage) {
         for (int fault = 0; fault < 7; ++fault) {

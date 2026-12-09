@@ -37,6 +37,7 @@ struct PowerConfig {
     std::uint64_t observationMaxAgeUs{0}; ///< 観測有効期限 [us]、等号は失効
     std::uint64_t overlapSettleUs{0}; ///< 主電源要求後の切替待機 [us]
     std::uint64_t busCheckTimeoutUs{0}; ///< プリチャージ解除後の確認期限 [us]
+    float maxOnVoltageDifferenceV{}; ///< ON中の許容電圧差。0は未設定（既存電圧範囲保護のみ）
 };
 
 /** @brief 一周期の論理観測。ADC換算・状態別保護判定はPowerMonitorの責務。
@@ -91,10 +92,13 @@ public:
      * @spec{BOARD-F303-001}
      */
     PowerOutput output() const noexcept;
+    /** @brief 起動時に固定設定の成立を検査する。実測承認とは別。
+     * @spec{BOARD-F303-001}
+     */
+    static bool validConfig(const PowerConfig& config) noexcept;
 
 private:
     enum class Stage { Off, Charging, Overlap, BusCheck, On, Fault };
-    bool validConfig() const noexcept;
     bool validObservation(const PowerInputs& input, std::uint64_t nowUs) const noexcept;
     void enterFault() noexcept;
     void enterOff() noexcept;
@@ -102,6 +106,7 @@ private:
     PowerOutput result(PowerCommandResult commandResult) const noexcept;
 
     const PowerConfig config_;
+    const bool configValid_;
     Stage stage_;
     bool runRequested_; ///< 通常起動/物理停止解除の復帰意図。CAN OFF/FAULTで消去。
     bool stepped_{false};

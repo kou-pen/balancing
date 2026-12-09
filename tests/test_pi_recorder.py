@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -101,6 +102,58 @@ class TestRecorder(unittest.TestCase):
         result2 = self.until_error()
         self.assertNotEqual(result["path"], result2["path"])
         self.assertEqual(self.calls[1][0][-1], "--all-topics")
+        self.assertEqual(list(self.root.glob("*.log")), [])
+
+    def test_stop_during_spawn(self):
+        self.recorder.close()
+        entered, release = threading.Event(), threading.Event()
+        children = []
+        def spawn(args, **kwargs):
+            entered.set()
+            if not release.wait(3):
+                raise OSError("test timeout")
+            child=subprocess.Popen([sys.executable,"-c","import time; time.sleep(60)"],**kwargs)
+            children.append(child)
+            return child
+        self.recorder=Recorder(self.root, free=lambda:self.free,spawn=spawn)
+        self.addCleanup(self.recorder.close)
+        self.addCleanup(release.set)
+        self.graph()
+        self.recorder.start("selected",["/valid"])
+        self.assertTrue(entered.wait(1))
+        self.recorder.stop()
+        self.assertEqual(self.recorder.snapshot()["phase"],"stopping")
+        with self.assertRaises(ValueError):
+            self.recorder.start("selected",["/valid"])
+        release.set()
+        self.recorder.close()
+        self.assertEqual(len(children),1)
+        self.assertIsNotNone(children[0].poll())
+
+    def test_stop_during_blocked_capacity_check(self):
+        self.recorder.close()
+        entered, release = threading.Event(), threading.Event()
+        def slow_free():
+            entered.set()
+            if not release.wait(3):
+                raise OSError("test timeout")
+            return MIN_FREE_BYTES*2
+        self.recorder=Recorder(self.root, free=slow_free,
+                               spawn=lambda *a, **kw: self.fail("cancelled launch spawned"))
+        self.addCleanup(self.recorder.close)
+        self.addCleanup(release.set)
+        self.graph()
+        self.recorder.start("selected", ["/valid"])
+        self.assertTrue(entered.wait(1))
+        start=time.monotonic()
+        self.assertEqual(self.recorder.snapshot()["phase"], "starting")
+        self.recorder.stop()
+        self.assertLess(time.monotonic()-start,.5)
+        release.set()
+        deadline=time.monotonic()+2
+        while self.recorder.snapshot()["phase"]!="idle":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
 
 
 if __name__ == "__main__":

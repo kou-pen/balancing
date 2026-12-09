@@ -28,7 +28,7 @@ bool sameCounts(const PowerAdcSample& a, const PowerAdcSample& b) noexcept {
 
 } // namespace
 
-bool PowerMonitor::validConfig() const noexcept {
+bool PowerMonitor::validConfig(const PowerMonitorConfig& config_) noexcept {
     return config_.verified && validCalibration(config_.battery, true) &&
            validCalibration(config_.driveBus, true) && validCalibration(config_.current, false) &&
            std::isfinite(config_.minBatteryV) && std::isfinite(config_.maxBatteryV) &&
@@ -59,7 +59,7 @@ PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState stat
     // 観測が途切れた場合や同一時刻の内容が変わった場合に、保持時間を捏造しない。
     // 期限切れ・時刻逆行・換算失敗は値を一部だけ公開せず、Controllerへ無効を返す。
     PowerObservation out{};
-    if (!validConfig() || !stateValid || !clockOk || !s.valid ||
+    if (!configValid_ || !stateValid || !clockOk || !s.valid ||
         s.observedAtUs > nowUs || nowUs - s.observedAtUs >= config_.observationMaxAgeUs ||
         (!newSample && !duplicate) ||
         !convert(config_.battery, s.batteryCount, out.batteryVoltageV) ||

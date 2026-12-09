@@ -51,7 +51,7 @@ bool F303CanPort::configure(CAN_HandleTypeDef& can) noexcept {
 
 bool F303CanPort::start(std::uint32_t txDeadlineMs) noexcept {
     if (!can_ || can_->State != HAL_CAN_STATE_READY ||
-        txDeadlineMs == 0 || txDeadlineMs >= 0x80000000u) return false;
+        txDeadlineMs < 2u || txDeadlineMs >= 0x80000000u) return false;
     // TX終端はこのポートだけが回収する。HAL IRQがRQCPを先に消さないよう
     // TME通知を明示的に無効化。受信/エラーIRQは従来どおり使用する。
     if (HAL_CAN_DeactivateNotification(can_, CAN_IT_TX_MAILBOX_EMPTY) != HAL_OK)

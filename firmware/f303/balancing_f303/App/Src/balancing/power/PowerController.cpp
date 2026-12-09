@@ -5,19 +5,20 @@
 namespace balancing::power {
 
 PowerController::PowerController(PowerConfig config, ResetCause resetCause) noexcept
-    : config_(config),
+    : config_(config), configValid_(validConfig(config)),
       stage_(resetCause == ResetCause::BatteryConnection ? Stage::Off : Stage::Fault),
       runRequested_(resetCause == ResetCause::BatteryConnection) {
     // 電源再接続による自動起動も、初期出力はOFF。観測・設定が揃うまで投入しない。
 }
 
-bool PowerController::validConfig() const noexcept {
+bool PowerController::validConfig(const PowerConfig& config_) noexcept {
     // 実機閾値を仮定しない。期限が成立時間以下なら正常完了もできないため拒否。
     return config_.verified && std::isfinite(config_.maxVoltageDifferenceV) &&
            config_.maxVoltageDifferenceV > 0.0F && config_.stableUs > 0 &&
            config_.prechargeTimeoutUs > config_.stableUs &&
            config_.overlapSettleUs > 0 && config_.overlapTimeoutUs > config_.overlapSettleUs &&
-           config_.busCheckTimeoutUs > config_.stableUs && config_.observationMaxAgeUs > 0;
+           config_.busCheckTimeoutUs > config_.stableUs && config_.observationMaxAgeUs > 0 &&
+           std::isfinite(config_.maxOnVoltageDifferenceV) && config_.maxOnVoltageDifferenceV>=0.0F;
 }
 
 bool PowerController::validObservation(const PowerInputs& in, std::uint64_t nowUs) const noexcept {
@@ -75,7 +76,7 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
     stepped_ = true;
     lastStepUs_ = nowUs;
 
-    const bool configOk = validConfig();
+    const bool configOk = configValid_;
     const bool observed = configOk && validObservation(in, nowUs);
     const bool newObservation = observed &&
         (!seenObservation_ || in.observedAtUs > lastObservationUs_);
@@ -94,7 +95,11 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
         return result(rejected);
     }
     const bool active = stage_ == Stage::Charging || stage_ == Stage::Overlap || stage_ == Stage::BusCheck || stage_ == Stage::On;
-    if (active && (!observed || observationGap)) {
+    // ONの電圧差上限はプリチャージと独立。負荷時の正常電圧降下を推測しない。
+    const bool onDifferenceFault=stage_==Stage::On && observed &&
+        config_.maxOnVoltageDifferenceV>0 &&
+        std::fabs(in.batteryVoltageV-in.driveBusVoltageV)>config_.maxOnVoltageDifferenceV;
+    if (active && (!observed || observationGap || onDifferenceFault)) {
         enterFault();
         return result(rejected);
     }
