@@ -84,15 +84,17 @@ public:
 
     /** @brief CAN1のバスオフ状態を更新する。
      *  @param[in] busOff CANポートが報告した現在の状態。
+     *  @param[in] boundaryUs 旧RXの失効境界となる配送時刻 [us]。
      *  @note 受付済み送信の解放は各トークンの終端イベントで反映する。
      *  @spec{BOARD-F446-001}
      */
-    void setCan1BusOff(bool busOff) noexcept;
+    void setCan1BusOff(bool busOff,std::uint64_t boundaryUs) noexcept;
 
     /** @brief CAN1の受信欠落を次回のtakeObservedFaults()まで保持する。
+     *  @param[in] boundaryUs 旧RXの失効境界となる配送時刻 [us]。
      *  @spec{BOARD-F446-001}
      */
-    void reportCan1RxLost() noexcept;
+    void reportCan1RxLost(std::uint64_t boundaryUs) noexcept;
 
     /** @brief CAN2のbus-off/復旧を通知する。復旧だけでは位置を復元しない。
      *  @param[in] busOff 現在のバス状態。
@@ -160,6 +162,7 @@ private:
     std::array<C620Motor, 2> c620_;
     bool configured_;
     bool can1BusOff_{false};
+    std::optional<std::uint64_t> can1InvalidatedAt_{};
     bool can2BusOff_{false};
     FaultFlags pendingFaults_{FaultFlags::None};
     bool armActive_{false};

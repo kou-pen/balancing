@@ -236,6 +236,8 @@ int main(int argc,char** argv){
     }
     CAN_HandleTypeDef h1{CAN1,HAL_CAN_STATE_READY},h2{CAN2,HAL_CAN_STATE_READY};
     MotorObservationConfig cfg{{{11,12,13,14},0x5a},true,{}, {true,true}};
+    const bool reportMode=!std::strcmp(mode,"--report");
+    if (reportMode) cfg.periodicReport={{0xa1,0xb2,0xc3,0xd4,0xe5,0xf6,1,0x77},20000,true};
     if(!std::strcmp(mode,"--default")){
         assert(!resetApplicationWheelReference());
         assert(balancing_app_init());
@@ -243,6 +245,8 @@ int main(int argc,char** argv){
         for(unsigned i=1;i<10;++i){tick(i);balancing_app_poll();own();}
         assert(!summary().enabled && !pending(1) && !pending(2,false));
         assert(!resetApplicationWheelReference());
+        assert(!requestRs06PeriodicReports());
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Idle);
         assert(!startCanObservation(&h1,&h2,cfg,true));
         return 0;
     }
@@ -268,7 +272,14 @@ int main(int argc,char** argv){
     assert(!startCanObservation(&h2,&h1,cfg,true));
     assert(!startCanObservation(&h1,&h2,cfg,false));
     assert(!starts&&!filterCalls);
+    if (reportMode) {
+        bad=cfg;bad.periodicReport.enablePayload[6]=0;
+        assert(!startCanObservation(&h1,&h2,bad,true));
+        bad=cfg;bad.stopOutput.enabled=false;
+        assert(!startCanObservation(&h1,&h2,bad,true));
+    }
     assert(startCanObservation(&h1,&h2,cfg,true));
+    assert(!requestRs06PeriodicReports()); // 停止確認前
     const auto configIssues=applicationObservation()->armReadiness.configuration;
     assert((static_cast<std::uint32_t>(configIssues)&static_cast<std::uint32_t>(ArmReadinessIssue::Rs06Mapping))==0);
     assert((static_cast<std::uint32_t>(configIssues)&static_cast<std::uint32_t>(ArmReadinessIssue::DrivePathUnavailable))!=0);
@@ -333,6 +344,67 @@ int main(int argc,char** argv){
     tick(3);
     assert(!pending(1)&&pending(2)==1 && summary().zeroSent==2);
     for(const auto& status:summary().rs06) assert(!status.stopPending && !status.disableConfirmed);
+    if (reportMode) {
+        advance(100);
+        for (unsigned id=11;id<=14;++id) resetReport(id);
+        balancing_f446_can_poll();
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Idle);
+        assert(!pending(1)); // verifiedでも自動送信しない
+        assert(requestRs06PeriodicReports() && !requestRs06PeriodicReports());
+        for(unsigned id=11;id<=14;++id) {
+            balancing_f446_can_poll();
+            unsigned count=0;
+            for(unsigned i=0;i<3;++i) {
+                auto& m=can1.sTxMailBox[i];
+                if(!(m.TIR&CAN_TI0R_TXRQ)) continue;
+                ++count;
+                assert((m.TIR>>3u)==(0x18005a00u|id) && m.TDTR==8u);
+                assert(m.TDLR==0xd4c3b2a1u && m.TDHR==0x7701f6e5u);
+                can1.TSR.bits&=~(CAN_TSR_TME0<<i);
+            }
+            assert(count==1 && rs06PeriodicReportSetupState()==Rs06ReportSetupState::Pending);
+            advance(100);finish(1);
+        }
+        balancing_f446_can_poll();
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Sent && !pending(1));
+        // 送信完了だけで新しい定期報告を捏造しない。
+        balancing_f446_can_service();
+        for (const auto& axis:motorObservation()->motors.rs06)
+            assert(axis.latest && axis.latest->report.report==Rs06Report::Status);
+        assert(requestRs06PeriodicReports());
+        balancing_f446_can_poll();
+        for(unsigned i=0;i<3;++i)
+            if(can1.sTxMailBox[i].TIR&CAN_TI0R_TXRQ) can1.TSR.bits&=~(CAN_TSR_TME0<<i);
+        // 期限到達で中止要求。遅れてTXOKが届いてもSentにしない。
+        advance(20000);balancing_f446_can_poll();
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Failed);
+        assert(!requestRs06PeriodicReports());
+        finish(1);balancing_f446_can_poll();
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Failed && !pending(1));
+        // 新しい明示要求は可能。CAN1 RX欠落で取消して自動再開しない。
+        advance(100);
+        for(unsigned id=11;id<=14;++id) resetReport(id);
+        balancing_f446_can_poll();
+        assert(requestRs06PeriodicReports());
+        balancing_f446_can_poll();
+        for(unsigned i=0;i<3;++i)
+            if(can1.sTxMailBox[i].TIR&CAN_TI0R_TXRQ) can1.TSR.bits&=~(CAN_TSR_TME0<<i);
+        can1.RF0R.flags=CAN_RF0R_FOVR0;assert(irq(1));
+        balancing_f446_can_poll();
+        assert(rs06PeriodicReportSetupState()==Rs06ReportSetupState::Failed);
+        finish(1);balancing_f446_can_poll();
+        assert(!pending(1) && rs06PeriodicReportSetupState()==Rs06ReportSetupState::Failed);
+        // 欠落と同一時刻の旧Resetでは要求を受理しない。
+        for(unsigned id=11;id<=14;++id) resetReport(id);
+        balancing_f446_can_poll();
+        assert(!requestRs06PeriodicReports());
+        advance(1);
+        for(unsigned id=11;id<=14;++id) resetReport(id);
+        balancing_f446_can_poll();
+        assert(requestRs06PeriodicReports());
+        std::puts("PASS: explicit Type24 configuration and cancellation in stop-only runtime");
+        return 0;
+    }
     // User operation requests do not enable any motor; diagnostic may share one mailbox.
     rx2(0x0880c405u,3,0x00010100u);rx2(0x0880c402u,2,0x0200u);
     advance(100);finish(2);

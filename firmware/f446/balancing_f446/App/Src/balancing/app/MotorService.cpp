@@ -70,6 +70,8 @@ void MotorService::onRs06TxResult(
 
 void MotorService::onRs06Frame(const CanFrame& frame, std::uint64_t receivedAtUs) noexcept
 {
+    // 優先配送された欠落/BOFより前のキューから停止確認を復活させない。
+    if (can1BusOff_ || (can1InvalidatedAt_ && receivedAtUs<=*can1InvalidatedAt_)) return;
     if (const auto report = Rs06Codec::decodeFeedback(frame)) {
         if (auto* motor = findMotor(report->motorId)) {
             if (motor->onFeedback(*report, receivedAtUs) && report->faultBits != 0) {
@@ -103,19 +105,21 @@ MotorFeedbackSnapshot MotorService::feedback(std::uint64_t nowUs) const noexcept
             {c620_[0].feedback(nowUs), c620_[1].feedback(nowUs)}};
 }
 
-void MotorService::setCan1BusOff(bool busOff) noexcept
+void MotorService::setCan1BusOff(bool busOff,std::uint64_t boundaryUs) noexcept
 {
     // バスオフ中は候補の投入を止める。ハードウェアが占有中のトークンは、
     // ポートの完了・失敗通知を待って解放する。
-    can1BusOff_ = busOff;
-    if (busOff) {
-        pendingFaults_ = pendingFaults_ | FaultFlags::BusOff;
+    if (busOff || can1BusOff_) {
+        can1InvalidatedAt_=std::max(boundaryUs,can1InvalidatedAt_.value_or(0));
         for (auto& motor : rs06_) motor.invalidateConfirmation();
     }
+    can1BusOff_ = busOff;
+    if (busOff) pendingFaults_ = pendingFaults_ | FaultFlags::BusOff;
 }
 
-void MotorService::reportCan1RxLost() noexcept
+void MotorService::reportCan1RxLost(std::uint64_t boundaryUs) noexcept
 {
+    can1InvalidatedAt_=std::max(boundaryUs,can1InvalidatedAt_.value_or(0));
     // 次の受信が正常でも、欠落した報告の内容は分からない。制御周期まで異常を保持する。
     for (auto& motor : rs06_) motor.invalidateConfirmation();
     pendingFaults_ = pendingFaults_ | FaultFlags::ExternalFault;
