@@ -99,7 +99,8 @@ def verify_configuration(project: Path, configuration: str) -> list[str]:
 NORMAL_SYMBOLS = ("balancing_app_init", "balancing_app_begin_control_tick",
                   "balancing_app_control_tick", "balancing_app_poll",
                   "balancing_f446_can_start", "balancing_f446_can1_capture_irq",
-                  "balancing_f446_can2_capture_irq", "balancing::RobotSequence::update(",
+                  "balancing_f446_can2_capture_irq", "balancing_f446_usb_start",
+                  "balancing::RobotSequence::update(",
                   "balancing::startCanObservation(")
 BENCH_SYMBOLS = ("balancing_f446_bench_start", "balancing_f446_bench_service",
                  "balancing_f446_bench_capture_irq", "balancing::startCanBench(",
