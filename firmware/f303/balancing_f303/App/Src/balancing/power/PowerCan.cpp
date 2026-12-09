@@ -27,6 +27,27 @@ ResultCode wireResult(PowerCommandResult r) noexcept {
 }
 } // namespace
 
+std::optional<PowerTxCandidate> PowerTxCandidate::status(protocol::PowerStatusPayload value) noexcept {
+    // 状態フレームと停止時の保持条件は同じ値から生成し、矛盾を作らない。
+    const auto frame=protocol::encodePowerStatus(value);
+    if (!frame) return std::nullopt;
+    const bool safe=value.state==protocol::WirePowerState::Off ||
+                    value.state==protocol::WirePowerState::Fault;
+    return PowerTxCandidate{*frame,false,true,safe};
+}
+
+std::optional<PowerTxCandidate> PowerTxCandidate::reply(protocol::PowerResult value) noexcept {
+    const auto frame=protocol::encodePowerResult(value);
+    if (!frame) return std::nullopt;
+    return PowerTxCandidate{*frame,false,false,false};
+}
+
+std::optional<PowerTxCandidate> PowerTxCandidate::emergency() noexcept {
+    const auto frame=protocol::encodeEmergencyStop(protocol::NodeId::F303);
+    if (!frame) return std::nullopt;
+    return PowerTxCandidate{*frame,true,false,false};
+}
+
 PowerCanOutput PowerCan::step(PowerController& controller, PowerInputs in,
                               const PowerCanRx& rx, std::uint64_t nowUs) noexcept {
     using namespace protocol;
@@ -74,14 +95,14 @@ PowerCanOutput PowerCan::step(PowerController& controller, PowerInputs in,
         if (i == selected) result = wireResult(out.power.commandResult);
         else if (emergency || (req.kind == PowerRequestKind::On && (off || lost)))
             result = ResultCode::SafetyRejected;
-        if (auto frame = encodePowerResult({req.source, req.kind, req.requestId, result, state}))
+        if (auto frame = PowerTxCandidate::reply({req.source, req.kind, req.requestId, result, state}))
             out.replies[out.replyCount++] = *frame;
     }
     // 物理非常停止の立下りは自機から一度だけ通知。受信によるエコーは不要。
     if (!in.estopOk && estopWasOk_) emergencyPending_ = true;
     estopWasOk_ = in.estopOk;
     if (emergencyPending_) {
-        out.emergency = encodeEmergencyStop(NodeId::F303);
+        out.emergency = PowerTxCandidate::emergency();
         emergencyPending_ = false;
     }
 
@@ -89,7 +110,7 @@ PowerCanOutput PowerCan::step(PowerController& controller, PowerInputs in,
     // 短いFAULTを周期報告の間に見落としにくくする。遅延分をまとめて送らない。
     if (!statusIssued_ || out.power.state != lastStatusState_ ||
         nowUs < lastStatusUs_ || nowUs - lastStatusUs_ >= 100000u) {
-        out.status = encodePowerStatus({state, 0, 0, sequence_});
+        out.status = PowerTxCandidate::status({state, 0, 0, sequence_});
         if (out.status) {
             ++sequence_; // uint16の周回。生成連番でありTX完了の保証ではない。
             statusIssued_ = true;
