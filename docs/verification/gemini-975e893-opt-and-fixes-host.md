@@ -13,7 +13,7 @@
 ### 1.1 STM32F303（電源基板：`firmware/f303`）
 
 - **不具合修正**
-  - `F303CanPort::submitValidated()`: TX 送信競合時に誤ってリカバリ／緊急停止へ遷移する問題を修正し、メールボックス状態と照合するよう変更。
+  - `F303CanPort::submitValidated()`: TX 送信競合時に誤ってリカバリ／緊急停止へ遷移する問題を修正。全 3 スロット未回収時は `Busy` を返し、`inspectTx()`〜`HAL_CAN_AddTxMessage()` 間の極小窓で再利用された場合も新規 TX の `RQCP` を壊さず旧スロットのみ保守的に未確認失敗扱いとするよう変更。
   - `F303Clock::start()`: DWT 初期化で `TRCENA` 有効化と `__DSB()` の順序を修正。
   - `F303CanCycle.cpp`: `completionStillValid()` の 1-tick 許容整合、停止時の `cancelForShutdown()` 使用。
   - `stm32f3xx_it.c`: `HAL_CAN_ErrorCallback` での sticky `HAL_CAN_ERROR_RX_FOV0` 解除、例外遮断 `exception_power_off()` での `LED_STATUS_Pin` 消灯。
@@ -31,7 +31,7 @@
 ### 1.2 STM32F446（主制御基板：`firmware/f446`）
 
 - **不具合修正**
-  - `BalanceControl::advancePositionReference()`: 目標速度 0 時に `exp()` で目標位置がドリフトする問題を修正し、目標位置を固定保持（上限クランプ付き）へ変更。
+  - `BalanceControl::advancePositionReference()`: 目標速度 0 時に `exp()` で目標位置がドリフトする問題を修正し、目標位置を固定保持（上限クランプ付き）へ変更。あわせて `tools/linear_sim.py`・`tests/test_linear_sim.py`・`docs/specs/control/balance_vmc.md` を同一更新則へ整合。
   - `StateEstimator.cpp`: RS06 角度が `NaN` / `±Inf` の場合に未解エラー（`LeftLegUnsolved` / `RightLegUnsolved`）を返し、同一脚の相方が `!fresh` の場合は `LegFeedbackUnavailable` を優先。
   - `DriveExecution::poll()`: stop-only の `zeroAge` を `6000u` に整合し、正しい `RobotState` を渡すよう修正。
   - `CanPort.cpp`: `RFOM0` 解放の有界スピン待ちを追加。
@@ -47,7 +47,7 @@
   - `_Min_Stack_Size` を `0x400` から `0x1000`（4,096 B）へ引き上げ、CubeIDE の `.cproject` と `tools/sync_cubeide_cpp.py` に `-fno-math-errno -Wdouble-promotion -fsingle-precision-constant` と Debug/BenchDebug `-Og` / Release `-O2 -DNDEBUG` を設定。
 - **過剰制約・冗長コード削減**
   - `F446Watchdog` の `DBG_IWDG_STOP` 拒否を Release ビルド（`NDEBUG` 定義時）限定へ緩和し、有効な IWDG プリスケーラ／リロード範囲を許容。
-  - `f446_imu_runtime.cpp`: `stationaryThroughout` 未指定時は `Disarmed` 状態の自動校正を許可し、明示キャンセル（`balancing_f446_cancel_imu_calibration()`）で自動再開を抑止。
+  - `f446_imu_runtime.cpp`: `stationaryThroughout` 未指定時は `Disarmed` 状態の自動校正を許可し、明示キャンセル（`balancing_f446_cancel_imu_calibration()`）で自動再開を抑止。`docs/specs/control/state_estimation.md` および `docs/specs/protocols/bno055_i2c.md` にも両方式の契約を明記。
   - `DualSenseProtocol` のパケット間隔・サイズ制約と、到達しない `uint64_t` 枯渇ラッチを整理。
 
 ### 1.3 Raspberry Pi（監視・Web・ROS 2：`raspberry_pi/src`）
@@ -63,7 +63,7 @@
   - `tests/test_pi_web_operation.py`: 構文エラーを修正。
 - **冗長構成・過剰制約削減**
   - 重複していた `ManualCommandGuard.cpp` を削除し、`twist_mux` から `CanReceiveNode`（`cmd_vel`）へ直接接続。
-  - `correlation_id`、`PeerState` の `uint16_t` 周回、`TwistStamped` の `frame_id` / epsilon、mDNS (.local) の LAN 接続制約を緩和。
+  - `PeerState` の要求番号を 16bit モジュラ前進窓（`1 <= (uint16_t)(id - lastId) < 0x8000`）へ更新し、65535→0 周回を許容しつつ直近番号の再利用による遅延応答誤照合を防止。あわせて `correlation_id`、`TwistStamped` の `frame_id` / epsilon、mDNS (.local) の LAN 接続制約を緩和。
 
 ---
 
@@ -108,4 +108,5 @@ F446 Release 制御ティック `.su` 内訳:
   - `tests/test_pi_monitor_launch.py`（`isolated_vcan=True`）
   - 理由: `/usr/local/bin/balancing-vcan-test` が別ワークツリーを参照する前提と権限分離のため、本ワークツリーでは未実行。
 - **実機ハードウェア検証全般（NOT VERIFIED）**:
-  - STM32 実機書込み、実 IWDG リセット、Release 構成での `DBG_IWDG_STOP` 動作、物理 CAN 通信、電源プリチャージ／遮断、BNO055 実機応答（特に `0x0311` および 400 kHz 配線）、モータ駆動・倒立制御は未検証。
+  - STM32 実機書込み、実 IWDG リセット、Release 構成での `DBG_IWDG_STOP` 動作、物理 CAN 通信、電源プリチャージ／遮断、BNO055 実機応答（特に `0x0311` および 400 kHz 配線）、`I2cPort::recover()` の PB6/PB7 オープンドレイン 9-clock GPIO 回復波形、モータ駆動・倒立制御は未検証。
+  - **Debug ビルドの運用注意**: `DBG_IWDG_STOP` の拒否は Release（`NDEBUG` 定義）ビルド限定としたため、モータ電源を投入する実機ベンチ／駆動試験は原則 Release ビルドで行い、Debug ビルドでブレークポイント停止する際は物理非常停止または電源遮断を併用すること。
