@@ -51,11 +51,6 @@ ControlTickResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControl
     result=runtime.step(cycle,sequence,remote,observation,input);
     return result->control;
 }
-void finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-                 ApplicationObservation& observation,std::uint64_t nowUs) noexcept
-{
-    runtime.finishCycle(sequence,remote,observation,nowUs);
-}
 bool validateStopOutput(const MotorObservationConfig& c,bool,std::uint32_t) noexcept { return !c.stopOutput.enabled; }
 void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLink& link,
           CanTxScheduler& tx1,CanTxScheduler& tx2,StopOutputConfig) noexcept
