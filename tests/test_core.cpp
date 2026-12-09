@@ -111,11 +111,59 @@ static void test_lqr_named_state_mapping(void)
     NEAR(result.hip_total_nm, -3.5f);
 }
 
+static void test_position_reference_dc_hold(void)
+{
+    BalanceControlConfig cfg{};
+    cfg.lqr.verified = true;
+    cfg.lqr.max_position_error_m = 0.2f;
+    cfg.legPd.verified = true;
+    cfg.yawPi.verified = true;
+    cfg.wheelTorqueLimitNm = {5.0f, 5.0f};
+    BalanceControl control{cfg};
+
+    /* 非ゼロ速度時は speed * dt で基準が進み、±max_position_error_m で制限される。 */
+    float ref = 0.0f;
+    for (int i = 0; i < 1000; ++i) {
+        const auto next = control.advancePositionReference(ref, 0.0f, 1.0f, 0.002f);
+        assert(next.has_value());
+        ref = *next;
+        assert(ref <= 0.200001f);
+    }
+    NEAR(ref, 0.2f);
+
+    /* 停止時(speed==0)は基準を固定保持し、時定数で0へ減衰させない(F446-NEW-1回帰)。 */
+    float held = 0.0f;
+    const float pushed = 0.05f;
+    for (int i = 0; i < 1000; ++i) {
+        const auto next = control.advancePositionReference(held, pushed, 0.0f, 0.002f);
+        assert(next.has_value());
+        held = *next;
+    }
+    NEAR(held, 0.0f);
+
+    /* 外乱で許容誤差を超えた場合のみ [measured - limit, measured + limit] へ制限。 */
+    const auto clamped = control.advancePositionReference(0.0f, 0.5f, 0.0f, 0.002f);
+    assert(clamped.has_value());
+    NEAR(*clamped, 0.3f);
+    /* 制限後に範囲内へ戻っても、その停止位置を固定保持する。 */
+    const auto heldAfterClamp = control.advancePositionReference(*clamped, 0.35f, 0.0f, 0.002f);
+    assert(heldAfterClamp.has_value());
+    NEAR(*heldAfterClamp, 0.3f);
+
+    /* 非有限入力・dt<=0・不正設定を拒否する。 */
+    assert(!control.advancePositionReference(NAN, 0.0f, 0.0f, 0.002f));
+    assert(!control.advancePositionReference(0.0f, 0.0f, 0.0f, 0.0f));
+    BalanceControlConfig invalid = cfg;
+    invalid.lqr.max_position_error_m = 0.0f;
+    assert(!BalanceControl{invalid}.advancePositionReference(0.0f, 0.0f, 0.0f, 0.002f));
+}
+
 int main()
 {
     test_wheel_allocation();
     test_lqr_no_unverified_gains();
     test_lqr_named_state_mapping();
+    test_position_reference_dc_hold();
     LqrConfig c{};
     c.verified=true;c.max_position_error_m=1;
     LqrState x{},r{};

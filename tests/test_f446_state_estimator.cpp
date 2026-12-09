@@ -271,6 +271,28 @@ void testInvalidInputDoesNotProducePartialSnapshot()
     StateEstimator invalidLeft{config};
     assert(isError(invalidLeft.update(input, 2000us),
                    StateEstimateError::LeftLegUnsolved));
+
+    // RS06の角度がNaN/Infのとき脚未解を返し、片側!freshのLegFeedbackUnavailable優先順を保つ。
+    MotorService validMotors{{{1, 2, 3, 4}, 0xa6}, {{{4000, true}, {4000, true}}}};
+    validMotors.onC620Frame(kLeft, 7000);
+    validMotors.onC620Frame(kRight, 7001);
+    StateEstimator validEst{fixtureConfig()};
+    StateEstimatorInput validInput{input};
+    validInput.imu = {7000, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, true};
+    validInput.motors = validMotors.feedback(8000);
+    fillLegs(validInput.motors, 7000);
+    assert(std::holds_alternative<ControlSnapshot>(validEst.update(validInput, 2000us)));
+    validInput.motors.rs06[0].latest->report.angleRad = std::numeric_limits<float>::quiet_NaN();
+    assert(isError(validEst.update(validInput, 2000us),
+                   StateEstimateError::LeftLegUnsolved));
+    validInput.motors.rs06[1].fresh = false;
+    assert(isError(validEst.update(validInput, 2000us),
+                   StateEstimateError::LegFeedbackUnavailable));
+    fillLegs(validInput.motors, 7000);
+    assert(std::holds_alternative<ControlSnapshot>(validEst.update(validInput, 2000us)));
+    validInput.motors.rs06[2].latest->report.angleRad = std::numeric_limits<float>::infinity();
+    assert(isError(validEst.update(validInput, 2000us),
+                   StateEstimateError::RightLegUnsolved));
 }
 
 void testStaleWheelBoundaryAndImuRecovery()

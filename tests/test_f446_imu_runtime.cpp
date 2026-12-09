@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 using namespace balancing;
@@ -230,12 +231,16 @@ void testBno()
     for(unsigned i=0;i<500 && sensor.state()!=Bno055State::Observing;++i) advance();
     assert(sensor.state()==Bno055State::Observing);
     assert(regs[1][0x10]==0x11 && regs[0][0x3d]==5);
-    // Flushで既存DRDYを捨て、片側だけではバーストを開始しない。
+    // Flushで既存DRDYを捨て、片側だけではバーストを開始しない。またStatusは1000us間隔で間引く。
     regs[0][0x37]=0x11;
     for(unsigned i=0;i<4;++i) advance();
     assert(!sensor.takeSample());
+    const unsigned callsAfterFirstStatus=calls;
     regs[0][0x37]=1;
-    for(unsigned i=0;i<4;++i) advance();
+    for(unsigned i=0;i<8;++i) advance(); // 800us < 1000us: 追加のI2C読み出しを出さない
+    assert(calls==callsAfterFirstStatus);
+    for(unsigned i=0;i<4;++i) advance(); // >=1000us経過でStatusを1回再読出し
+    assert(calls==callsAfterFirstStatus+1u);
     assert(!sensor.takeSample());
     word(0x08,-100);word(0x0a,0);word(0x0c,980);
     word(0x14,-900);word(0x16,450);word(0x18,0);
@@ -265,19 +270,32 @@ void testBno()
     assert(!source.attitude(next.earliestUs+50000).fresh);
     assert(!source.accept(next,false,clockUs+2000));
     source.invalidate();assert(!source.attitude(clockUs+2000).valid);
-    // 旧版は軸マップを復元し、診断用生値を出すが新規性未証明。
+    // 旧版(0x0311)も軸マップを復元し、100Hz(>=10ms)時間駆動読み出しを新規測定として受理する。
     setup();regs[0][4]=0x11;regs[0][0x41]=0x21;regs[0][0x42]=3;
     I2cPort oldPort{h,{5000,true}};
     Bno055 old{oldPort,{20000,5000,true}};
     old.poll(clockUs);
     clockUs+=650000;
+    std::optional<TimedImuSample> legacy;
     for(unsigned i=0;i<600;++i) {
         clockUs+=100;old.poll(clockUs);if(pending.handle) complete(&oldPort);
+        legacy=old.takeSample();
+        if(legacy) break;
     }
     assert(old.state()==Bno055State::Observing);
     assert(regs[0][0x41]==0x24 && regs[0][0x42]==0);
-    const auto legacy=old.takeSample();
-    assert(legacy && !legacy->newMeasurementProven);
+    assert(legacy && legacy->newMeasurementProven);
+    // 0x0311は10ms未満の間は新規読出しを行わず、10ms経過後にのみ新規測定を確立する。
+    for(unsigned i=0;i<90;++i) {
+        clockUs+=100;old.poll(clockUs);
+        assert(!pending.handle && !old.takeSample());
+    }
+    clockUs+=1000;old.poll(clockUs);assert(!pending.handle); // LegacyWait -> Data
+    clockUs+=100;old.poll(clockUs);assert(pending.handle);
+    complete(&oldPort);
+    clockUs+=100;old.poll(clockUs);
+    const auto legacy2=old.takeSample();
+    assert(legacy2 && legacy2->newMeasurementProven);
 
     // 通信故障後は非駆動許可なしに再初期化しない。
     setup();
@@ -325,8 +343,45 @@ HAL_StatusTypeDef HAL_I2C_DeInit(I2C_HandleTypeDef*){pending={};return HAL_OK;}
 HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef* h){++reinits;h->State=HAL_I2C_STATE_READY;return failInit?HAL_ERROR:HAL_OK;}
 extern "C" bool balancing_app_imu_recovery_allowed(){return stopped;}
 std::optional<std::uint64_t> balancing::observationClockUs() noexcept {return clockUs;}
-int main()
+int main(int argc, char** argv)
 {
+    if (argc==2 && std::strcmp(argv[1],"--auto-cal")==0) {
+        setup();
+        I2C_HandleTypeDef h{I2C1,HAL_I2C_STATE_READY};
+        ImuRuntimeConfig autoConfig{{5000,true},{20000,5000,true},filterConfig()};
+        autoConfig.calibration={nullptr,nullptr,20000,true};
+        assert(startImuObservation(&h,autoConfig));
+        stopped=true;
+        word(0x0c,980);word(0x16,90);
+        balancing_f446_imu_poll();
+        clockUs+=650000;
+        for (unsigned i=0;i<500;++i) {
+            clockUs+=100;
+            balancing_f446_imu_poll();
+            if (pending.handle) complete(nullptr);
+            if (regs[0][0x3d]==5) regs[0][0x37]=0x11;
+        }
+        auto pump=[&](unsigned count,bool fresh=true) {
+            for(unsigned i=0;i<count;++i) {
+                clockUs+=100;
+                if(fresh) regs[0][0x37]=0x11;
+                balancing_f446_imu_poll();
+                if(pending.handle) complete(nullptr);
+            }
+        };
+        pump(100);
+        assert(imuAttitude(clockUs).valid && imuAttitude(clockUs).fresh);
+        assert(balancing_f446_request_imu_calibration());
+        balancing_f446_cancel_imu_calibration();
+        assert(!imuAttitude(clockUs).valid);
+        pump(100);
+        assert(!imuAttitude(clockUs).valid); // 明示キャンセル後は自動再開しない
+        assert(balancing_f446_request_imu_calibration());
+        pump(100);
+        assert(imuAttitude(clockUs).valid);
+        std::puts("PASS: F446 IMU stationaryThroughout=nullptr auto-calibration and cancellation");
+        return 0;
+    }
     testTransport();
     testAttitudeSourceFreshness();
     testBno();
@@ -380,6 +435,9 @@ int main()
     stationary=true;stationarySince=clockUs;
     pump(100);assert(!imuAttitude(clockUs).valid); // 自動再開なし
     assert(requestImuCalibration());cancelImuCalibration();
+    pump(100);assert(!imuAttitude(clockUs).valid);
+    assert(balancing_f446_request_imu_calibration());
+    balancing_f446_cancel_imu_calibration();
     pump(100);assert(!imuAttitude(clockUs).valid);
     assert(requestImuCalibration());
     stopped=false;pump(1,false);stopped=true;

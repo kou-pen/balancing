@@ -210,6 +210,39 @@ class CubeIdeMetadataTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cxx_metadata(self.project,self.cproject.replace(normal,bad))
 
+    def assert_optimization_ndebug_and_cpp_fpu_flags(self, cproject: str) -> None:
+        root = ET.fromstring(cproject)
+        expected_flags = {"-fno-math-errno", "-Wdouble-promotion", "-fsingle-precision-constant"}
+        for block in root.findall(".//cconfiguration"):
+            name = block.find(".//configuration").get("name")
+            target_opt = "o2" if name == "Release" else "og"
+            for language in ("c", "cpp"):
+                compiler = f"com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.{language}.compiler"
+                tool = block.find(f'.//tool[@superClass="{compiler}"]')
+                self.assertIsNotNone(tool)
+                opt = tool.find(f'./option[@superClass="{compiler}.option.optimization.level"]')
+                self.assertIsNotNone(opt)
+                self.assertEqual(opt.get("value"), f"{compiler}.option.optimization.level.value.{target_opt}")
+                syms = tool.find(f'./option[@superClass="{compiler}.option.definedsymbols"]')
+                values = {v.get("value") for v in syms}
+                if name == "Release":
+                    self.assertIn("NDEBUG", values)
+                else:
+                    self.assertNotIn("NDEBUG", values)
+                if language == "cpp":
+                    other = tool.find(f'./option[@superClass="{compiler}.option.otherflags"]')
+                    self.assertIsNotNone(other)
+                    self.assertLessEqual(expected_flags, {v.get("value") for v in other})
+
+    def test_optimization_ndebug_and_cpp_fpu_flags(self) -> None:
+        self.assert_optimization_ndebug_and_cpp_fpu_flags(self.cproject)
+        stale = self.cproject.replace('<listOptionValue builtIn="false" value="NDEBUG"/>', "")
+        stale = stale.replace("value.o2", "value.os").replace("value.og", "value.o0")
+        stale = stale.replace('<listOptionValue builtIn="false" value="-Wdouble-promotion"/>', "")
+        repaired = cxx_metadata(self.project, stale)[1]
+        self.assert_optimization_ndebug_and_cpp_fpu_flags(repaired)
+        self.assertEqual(cxx_metadata(self.project, repaired)[1], repaired)
+
 
 class CubeIdeModeSymbolTests(unittest.TestCase):
     def test_symbol_isolation(self) -> None:

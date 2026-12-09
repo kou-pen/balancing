@@ -38,7 +38,7 @@ assert "runtime.bind(sequence,motors,link,can1,can2);" in normal
 assert "composeFixture" not in normal
 assert "runtime.bind(sequence,motors,link,tx1,tx2,profile->tx,composeFixture);" in sil
 for adapter in (normal, sil):
-    assert "runtime.step(cycle,sequence,remote,observation,input)" in adapter
+    assert "runtime.step(cycle,sequence,remote,observation,input," in adapter
     assert "finishCycle(" not in adapter  # 共通stepが操作目標まで確定する
     assert "runtime.poll();" in adapter and "runtime.onTxTerminal(" in adapter
 common = (APP / "Inc/balancing/app/DriveExecution.hpp").read_text()

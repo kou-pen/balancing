@@ -62,6 +62,12 @@ int main()
     assert(f.state==RobotState::Fault && f.red && f.buzzer && !f.blue);
     f=status.update(RobotState::Fault,fault,3000);
     assert(!f.red && f.buzzer);
+    f=status.update(RobotState::Fault,fault,3500);
+    assert(!f.red && f.buzzer);
+    f=status.update(RobotState::Fault,fault,4000);
+    assert(f.red && f.buzzer);
+    f=status.update(RobotState::Fault,fault,5000);
+    assert(!f.red && f.buzzer);
     f=status.update(RobotState::Fault,fault,6000);
     assert(f.red && !f.buzzer); // 同状態で単発鳴動を再起動しない
     assert(!status.update(RobotState::Fault,fault,5999).configured);

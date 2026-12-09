@@ -128,6 +128,12 @@ int main(int argc,char** argv){
         board.imu.port={5000,true};
         assert(!validRuntimeConnections(board));
         board.imu.sensor={30000,10000,true};
+        board.imu.filter.verified=true;
+        board.imu.calibration={nullptr,nullptr,20000,true};
+        assert(validRuntimeConnections(board));
+        board.imu.calibration.sessionTimeoutUs=0;
+        assert(!validRuntimeConnections(board));
+        board.imu.calibration={};
         assert(validRuntimeConnections(board));
         board.usbBoard.verified=true;
         assert(!validRuntimeConnections(board));
@@ -189,6 +195,15 @@ int main(int argc,char** argv){
         bad=cfg;bad.converter.c620[1].currentDirection=-1;check(bad,I::RightWheelConversion);
         bad=cfg;bad.controller.wheelTorqueLimitNm[0]=2;check(bad,I::WheelTorqueLimits);
         bad=cfg;bad.controller.gasCylinder.installed=true;check(bad,I::GasCylinder);
+        bad=cfg;bad.estimator.jointRanges=std::array<JointRange,4>{{{-1.0f,1.0f,true},{-1.0f,1.0f,true},{-1.0f,1.0f,true},{-1.0f,1.0f,true}}};
+        assert(inspectArmConfiguration(bad)==I::DrivePathUnavailable);
+        (*bad.estimator.jointRanges)[1].verified=false;check(bad,I::LeftLegCalibration);
+        (*bad.estimator.jointRanges)[1]={-1.0f,1.0f,true};
+        (*bad.estimator.jointRanges)[2].lowerRad=1.0f;check(bad,I::RightLegCalibration);
+        bad=cfg;bad.converter.rs06[0].motorRevsPerJointRev=1.5f*(1.0f+5e-6f);
+        assert(inspectArmConfiguration(bad)==I::DrivePathUnavailable);
+        bad=cfg;bad.controller.wheelTorqueLimitNm[0]=1.0f*(1.0f+5e-6f);
+        assert(inspectArmConfiguration(bad)==I::DrivePathUnavailable);
         MotorObservationConfig motors{{{11,12,13,14},0x5a},true,{{{1000,true},{1000,true}}},{}};
         assert(inspectArmMotorConfiguration(motors,true)==I::None);
         assert(inspectArmMotorConfiguration(motors,false)==I::Can2NotConfigured);
@@ -353,7 +368,7 @@ int main(int argc,char** argv){
         tick(8,true,1700);
         assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
         advance(100);finish(1);finish(2);
-        advance(100);
+        advance(3500); // < 6000us(3周期)以内のゼロ送達証跡で解除を許可する
         rx2(0x0880c404u,2,0x0300u);
         tick(9,true,1700);
         const auto cleared=applicationObservation();

@@ -23,10 +23,10 @@ bool gpioWrite(void* ctx,bool high) noexcept {
 }
 
 }
-std::optional<balancing::MotorObservationSnapshot> balancing::motorObservation() noexcept
+const balancing::MotorObservationSnapshot* balancing::motorObservation() noexcept
 {
-    if (!available || !sampled) return std::nullopt;
-    return observed;
+    if (!available || !sampled) return nullptr;
+    return &observed;
 }
 bool balancing::acknowledgeMotorObservation(std::uint64_t generation) noexcept
 {
