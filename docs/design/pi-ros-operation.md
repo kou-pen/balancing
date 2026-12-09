@@ -41,7 +41,7 @@ sequenceDiagram
     N-->>C: power/status・robot/status
 </pre>
 
-- SUBMITTEDは試験候補のローカルpublish後の受付で、バス送信やMCU受理ではない。ESTOP・番号枯渇等の照合不能な停止はSUBMITTED_UNTRACKED。番号はプロセス内で1から単調増加し、周回しない。65535使用後に非停止操作を拒否し、停止は65535の候補を照合なしで渡す。再起動前の応答との識別は未解決。
+- SUBMITTEDは試験候補のローカルpublish後の受付で、バス送信やMCU受理ではない。ESTOP・番号枯渇等の照合不能な停止はSUBMITTED_UNTRACKED。番号はプロセス内で1から単調増加し、周回しない。65535使用後に非停止操作を拒否し、停止は65535の候補を照合なしで渡す。CAN v1の再起動前応答との識別は未解決。ROS内ではOperateのcorrelation_idをOperationResultへ引き継ぐ。Webは操作ごとの32桁hex UUIDで照合し、空はCLI互換。全ROSクライアントの型再生成・再ビルドが必要。
 - MATCHEDは既存CodecとPeerStateによる照合済み応答（拒否応答も含む）。応答でONやBALANCINGを作らない。TIMEOUT、CANCELLED（停止・エラー通知・他基板ESTOP・時計不連続）、TRANSPORT_ERROR（試験consumer消失等）は終端。終端は一度だけ発行し、終端後の古い状態を次の非停止操作の許可に使わない。新規状態報告が必要。自動再送なし。
 - response_max_age_msは試験モードでのみ宣言し、既定500 ms、1〜60000 msの読取専用。試験は800 ms。結果トピックはreliable/volatile/depth16、候補はreliable/volatile/depth1。実機用期限・送信滞留・優先順・送信完了確認・認証は未確定。ROS publish例外は失効と拒否、既に引渡した非停止候補の照合登録に失敗した場合はSUBMITTEDとTRANSPORT_ERRORを通知する。プロセス停止や通信断で終端を受信できない場合はクライアント側で不明扱い。停止候補送信を物理非常停止と同一視しない。
 
