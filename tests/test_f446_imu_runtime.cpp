@@ -24,7 +24,8 @@ struct Transfer {
     bool write{};
 } pending;
 unsigned calls{}, irqs{};
-bool failStart{}, stopped=true;
+bool failStart{}, stopped=true, stationary=false;
+std::uint64_t stationarySince{};
 unsigned aborts{}, reinits{}, resets{};
 bool stuckBus{}, failInit{};
 std::array<std::array<std::uint8_t,128>,2> regs{};
@@ -335,7 +336,14 @@ int main()
     balancing_f446_imu_poll();
     assert(calls==0 && irqs==0 && !imuAttitude(clockUs).valid);
     // 実行時ブリッジも構築し、実HAL callbackと同じ入口から完了させる。
-    assert(startImuObservation(&h,{{5000,true},{20000,5000,true},filterConfig()}));
+    ImuRuntimeConfig config{{5000,true},{20000,5000,true},filterConfig()};
+    config.calibration.verified=true;
+    assert(!startImuObservation(&h,config) && irqs==0);
+    config.calibration={nullptr,[](void*,std::uint64_t from,std::uint64_t to) noexcept {
+        return stationary && stationarySince<=from && from<=to && to<=clockUs;
+    },20000,true};
+    assert(startImuObservation(&h,config));
+    assert(!requestImuCalibration()); // センサ初期化中
     assert(irqs==2);
     balancing_f446_imu_poll();
     clockUs+=650000;
@@ -347,5 +355,44 @@ int main()
     }
     assert(calls>20);
     assert(!imuAttitude(clockUs).valid); // 実機の独立静止証明なし
-    std::puts("PASS: asynchronous I2C, BNO055 DRDY and attitude source");
+    word(0x0c,980);word(0x16,90);
+    auto pump=[&](unsigned count,bool fresh=true) {
+        for(unsigned i=0;i<count;++i) {
+            clockUs+=100;
+            if(fresh) regs[0][0x37]=0x11;
+            balancing_f446_imu_poll();
+            if(pending.handle) complete(nullptr);
+        }
+    };
+    assert(!requestImuCalibration());
+    stationary=true;stationarySince=clockUs;
+    stopped=false;assert(!requestImuCalibration());
+    stopped=true;
+    pump(100);assert(!imuAttitude(clockUs).valid); // 証明だけでは開始しない
+    assert(requestImuCalibration() && !requestImuCalibration());
+    pump(100);
+    assert(imuAttitude(clockUs).valid && imuAttitude(clockUs).fresh);
+    near(imuAttitude(clockUs).pitchRateRadS,0);
+    // 再校正を受理した瞬間から旧姿勢は無効。
+    assert(requestImuCalibration());
+    assert(!imuAttitude(clockUs).valid);
+    stationary=false;pump(1,false);
+    stationary=true;stationarySince=clockUs;
+    pump(100);assert(!imuAttitude(clockUs).valid); // 自動再開なし
+    assert(requestImuCalibration());cancelImuCalibration();
+    pump(100);assert(!imuAttitude(clockUs).valid);
+    assert(requestImuCalibration());
+    stopped=false;pump(1,false);stopped=true;
+    pump(100);assert(!imuAttitude(clockUs).valid);
+    // 証拠窓が成立する新規データなしで期限を超えた場合も再開しない。
+    pump(10,false);regs[0][0x37]=0;
+    assert(requestImuCalibration());
+    pump(201,false);
+    pump(100);assert(!imuAttitude(clockUs).valid);
+    // 再要求でバイアスを新規取得し、次の測定で推定を確立する。
+    word(0x16,180);
+    assert(requestImuCalibration());pump(100);
+    assert(imuAttitude(clockUs).valid);
+    near(imuAttitude(clockUs).pitchRateRadS,0);
+    std::puts("PASS: asynchronous I2C, BNO055 DRDY, explicit stationary calibration and cancellation");
 }
