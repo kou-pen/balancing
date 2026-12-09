@@ -393,8 +393,6 @@ public:
             control_->remote,observation_,input);
         control_->can2.completeCycle(observation_.cycle->sequence,nowUs);
         observation_.fault = control_->sequence.currentFault();
-        // 現在状態で操作目標を評価するが、位置基準やARMは未接続。
-        drive_runtime::finishCycle(control_->sequence,control_->remote,observation_,nowUs);
         control_->diagnostics.updateStatus({nowUs,control_->sequence.state(),observation_.fault});
         observation_.diagnostics = control_->diagnostics.summary();
         observation_.can2 = control_->can2.summary();

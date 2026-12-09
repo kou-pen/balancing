@@ -213,14 +213,17 @@ bool DriveRuntimeExecution::bind(RobotSequence& sequence,MotorService& motors,Mo
 DriveExecutionResult DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
     RemoteControlService& remote,ApplicationObservation& observation,ControlTickInput input) noexcept
 {
+    const auto now=input.observations.motors.sampledAtUs;
     if (!execution_) {
-        // 受信専用では停止送達を証明できない。
+        // 受信専用では停止送達を証明できない。状態更新後の操作目標まで
+        // 同じ周期の責務とし、呼出側の別処理に依存しない。
         input.operations.clearFaultAuthorized=false;
-        return {cycle.step(input)};
+        DriveExecutionResult evaluated{cycle.step(input)};
+        observation.operatorTarget=remote.update(sequence.state(),now);
+        return evaluated;
     }
     if (execution_->hasDrivePath()) {
         // 運動目標は現在の観測時刻・状態を用いる。安全条件を新たにtrueにしない。
-        const auto now=input.observations.motors.sampledAtUs;
         observation.operatorTarget=remote.update(sequence.state(),now);
         input.movingTarget=observation.operatorTarget.value_or(OperatorTarget{});
         const auto evaluated=execution_->step(cycle,observation,input);
@@ -233,12 +236,8 @@ DriveExecutionResult DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequen
     const auto evaluated=execution_->step(cycle,observation,input);
     poll();
     observation.stopOutput=execution_->stopSummary();
+    observation.operatorTarget=remote.update(sequence.state(),now);
     return evaluated;
-}
-void DriveRuntimeExecution::finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-    ApplicationObservation& observation,std::uint64_t nowUs) noexcept
-{
-    if (!handlesInvalidTiming()) observation.operatorTarget=remote.update(sequence.state(),nowUs);
 }
 void DriveRuntimeExecution::poll() noexcept
 {

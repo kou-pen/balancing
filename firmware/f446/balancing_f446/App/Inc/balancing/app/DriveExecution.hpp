@@ -115,15 +115,6 @@ public:
      */
     DriveExecutionResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
                            ApplicationObservation& observation,ControlTickInput input) noexcept;
-    /** @brief 周期後に操作量を確定。駆動周期で更新済みなら二重更新しない。
-     * @param sequence 現在の運転状態。
-     * @param remote 操作量の所有者。
-     * @param observation 当該周期の観測。
-     * @param nowUs 単調時計時刻 [us]。
-     * @spec{BOARD-F446-001}
-     */
-    void finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-                     ApplicationObservation& observation,std::uint64_t nowUs) noexcept;
     /** @brief 背景処理。新しい周期を生成しない。
      * @spec{BOARD-F446-001}
      */
