@@ -29,6 +29,7 @@ bool dmaRunning{},timerRunning{},skipDmaStart{},activeFixture{};
 bool lateTick{},liveBusOff{};
 std::optional<balancing::CanFrame> lateRx;
 std::deque<balancing::CanFrame> fifo;
+std::vector<balancing::CanFrame> sent;
 TIM_HandleTypeDef* activeTimer{};
 std::uint32_t pendingTx{},terminalTx{};
 std::uint16_t* dma{};
@@ -46,7 +47,7 @@ void resetFixture() {
     e.PR=0; flash.OBR=FLASH_OBR_IWDG_SW; dbg.APB1FZ=0;
     primask=tick=0; fakeDwt={}; fakeCoreDebug={}; SystemCoreClock=72000000u;
     calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=liveBusOff=false; dma=nullptr;
-    lateRx.reset(); fifo.clear(); activeTimer=nullptr; pendingTx=terminalTx=0;
+    lateRx.reset(); fifo.clear(); sent.clear(); activeTimer=nullptr; pendingTx=terminalTx=0;
     for(unsigned i=0;i<2;++i){fakeIrqEnabled[i]=true;fakeIrqPending[i]=false;}
 }
 }
@@ -116,9 +117,12 @@ HAL_StatusTypeDef HAL_CAN_GetRxMessage(CAN_HandleTypeDef*,std::uint32_t,CAN_RxHe
     auto f=fifo.front();fifo.pop_front();h->ExtId=f.id;h->IDE=CAN_ID_EXT;h->RTR=CAN_RTR_DATA;h->DLC=f.dlc;
     std::copy(f.data.begin(),f.data.end(),bytes);return HAL_OK;
 }
-HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderTypeDef*,const std::uint8_t*,std::uint32_t* mailbox){
+HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderTypeDef* header,const std::uint8_t* data,std::uint32_t* mailbox){
     CHECK(activeFixture && primask==1);
     for(unsigned i=0;i<3;++i) if(!(pendingTx&(1u<<i))){
+        balancing::CanFrame frame{};
+        frame.id=header->ExtId;frame.extended=header->IDE==CAN_ID_EXT;frame.dlc=header->DLC;
+        std::copy_n(data,frame.dlc,frame.data.begin());sent.push_back(frame);
         *mailbox=1u<<i;pendingTx|=*mailbox;return HAL_OK;
     }
     return HAL_ERROR;
@@ -135,6 +139,50 @@ HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
 }
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
 int main(int argc,char** argv){
+    if(argc==2 && std::string(argv[1])=="logic"){
+        using namespace balancing::protocol;
+        resetFixture();activeFixture=true;
+        constexpr auto cfg=logicBenchConfig(5); // 人工試験期限。実機定数ではない。
+        static_assert(cfg.canEnabled && !cfg.application.powerPinsVerified &&
+                      !cfg.watchdog.enabled && !cfg.batteryResetFlags);
+        ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
+        activeTimer=&timer;
+        balancing_f303_capture_reset_flags();
+        CHECK(startF303Runtime(cfg,&adc,&timer,&can));
+        CHECK(dmaRunning && timerRunning && called("can") && !called("watchdog"));
+        auto step=[&]{
+            ++tick;DWT->CYCCNT+=72000;
+            for(unsigned i=0;i<3;++i) if(pendingTx&(1u<<i)) terminalTx|=3u<<(i*8);
+            pendingTx=0;
+            dma[0]=40;dma[1]=384;dma[2]=376;
+            HAL_ADC_ConvHalfCpltCallback(&adc);HAL_TIM_PeriodElapsedCallback(&timer);
+            balancing_f303_poll();
+            CHECK((b.ODR&enables)==0 && !called("refresh"));
+        };
+        step();
+        fifo.push_back(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,42}));step();
+        for(unsigned i=0;i<110;++i) step();
+        unsigned statuses=0,replies=0;
+        for(const auto& f:sent){
+            if(const auto s=decodePowerStatus(f)){
+                CHECK(s->state==WirePowerState::Fault || s->state==WirePowerState::Off);
+                ++statuses;
+            }
+            if(const auto r=decodePowerResult(f)){
+                CHECK(r->result==ResultCode::SafetyRejected);
+                ++replies;
+            }
+        }
+        CHECK(statuses>=2 && replies==1);
+        fifo.push_back(*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,43}));step();
+        fifo.push_back(*encodeEmergencyStop(NodeId::Pi));step();
+        b.IDR &= ~GPIO_PIN_7;step();
+        b.IDR |= GPIO_PIN_7;step();
+        HAL_ADC_ErrorCallback(&adc);step();
+        CHECK((b.ODR&enables)==0 && !called("watchdog"));
+        std::cout<<"PASS F303 logic-only CAN status, ON rejection, stop and ADC error\n";
+        return 0;
+    }
     if(argc==2 && std::string(argv[1])=="active"){
         using namespace balancing::protocol;
         // 全値は既存SILの人工fixture。製品設定は空のまま。

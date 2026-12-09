@@ -679,6 +679,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
     subprocess.run([str(executable), "active"], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable), "logic"], check=True, cwd=ROOT, timeout=30)
 
 # 独立周期のF303/F446電源連携SIL。物理モータやCANポートは未接続。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
