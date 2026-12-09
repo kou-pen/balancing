@@ -117,6 +117,8 @@ HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTyp
     unsigned index=0;
     while(pendingMask & (1u<<index)) ++index;
     CHECK(index<3);
+    // 実機STM32 bxCANではTXRQ=1書込み時に当該メールボックスのRQCP/TXOK/ALST/TERRがクリアされる。
+    tsr &= ~(0xffu << (index * 8));
     *mailbox=1u<<index; pendingMask|=*mailbox; --freeMailboxes; return HAL_OK;
 }
 namespace {
@@ -182,7 +184,7 @@ void testCycle() {
         CHECK(notificationMask==(CAN_IT_RX_FIFO0_MSG_PENDING|CAN_IT_RX_FIFO0_OVERRUN|CAN_IT_BUSOFF|CAN_IT_ERROR));
         Application app(cycleConfig);
         MockBoard board;
-        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,forceOffCycle,&board);};
+        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); F303CanCycleResult r{}; runF303CanCycle(app,port,i,r,applyCycle,commitCycle,forceOffCycle,&board); return r;};
         inject(*encodePowerRequest({NodeId::F446,PowerRequestKind::On,123}));
         port.capture(); // CAN IRQを模擬。
         auto i=input(0,0); i.pendingTicks=0;
@@ -250,9 +252,11 @@ void testCycle() {
         CHECK(port.configure(can) && port.start(5));
         Application app; MockBoard board;
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7}));
-        auto r=runF303CanCycle(app,port,input(0),nullptr,nullptr,nullptr,nullptr);
+        auto i0=input(0); F303CanCycleResult r{};
+        runF303CanCycle(app,port,i0,r,nullptr,nullptr,nullptr,nullptr);
         CHECK(r.suppressed && !r.cycle.completed && sent.empty());
-        r=runF303CanCycle(app,port,input(1000),applyCycle,nullptr,forceOffCycle,&board);
+        auto i1=input(1000);
+        runF303CanCycle(app,port,i1,r,applyCycle,nullptr,forceOffCycle,&board);
         CHECK(r.suppressed && r.submitted==0 && sent.empty() && !board.pre && !board.main);
     }
     clearFixture();
@@ -261,7 +265,7 @@ void testCycle() {
         F303CanPort port;
         CHECK(port.configure(can) && port.start(5));
         Application app(cycleConfig); MockBoard board;
-        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); return runF303CanCycle(app,port,i,applyCycle,commitCycle,forceOffCycle,&board);};
+        auto run=[&](CycleInput i){nowMs=static_cast<std::uint32_t>(i.nowUs/1000); F303CanCycleResult r{}; runF303CanCycle(app,port,i,r,applyCycle,commitCycle,forceOffCycle,&board); return r;};
         inject(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,10}));
         auto r=run(input(0,0));
         CHECK(r.submitted==2);
@@ -283,6 +287,27 @@ void testCycle() {
         stopInput=input(5000); stopInput.estopOk=false; stopInput.shutdownPending=true;
         r=run(stopInput); CHECK(r.submitted==0);
     }
+    clearFixture();
+    {
+        // F303-NEW-4: EMERGENCY_STOP受付後にstatus送信でcommit拒否されてもESTOPメールボックスは取消さない。
+        CAN_HandleTypeDef can{};
+        F303CanPort port;
+        CHECK(port.configure(can) && port.start(5));
+        Application app(cycleConfig); MockBoard board;
+        auto stopInput=input(0); stopInput.estopOk=false; stopInput.shutdownPending=true;
+        static unsigned commitChecks=0; commitChecks=0;
+        auto splitCommit=[](void* ctx) noexcept {
+            CHECK(primask==1);
+            ++commitChecks;
+            // 1回目(F303CanCycle内事前確認), 2回目(emergency送信直前)は許可し、
+            // 3回目(status送信直前)で拒否する。
+            return commitChecks < 3 && static_cast<MockBoard*>(ctx)->allow;
+        };
+        F303CanCycleResult r{};
+        runF303CanCycle(app,port,stopInput,r,applyCycle,splitCommit,forceOffCycle,&board);
+        CHECK(r.suppressed && r.submitted==1 && abortCount==0);
+        CHECK(decodeEmergencyStop(sent.back())==NodeId::F303);
+    }
     std::cout<<"PASS F303 HAL CAN to 1kHz application and guarded TX cycle\n";
 }
 }
@@ -292,7 +317,7 @@ int main() {
     auto on=*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,7});
     auto off=*encodePowerRequest({NodeId::F446,PowerRequestKind::Off,8});
     auto stop=*encodeEmergencyStop(NodeId::Pi);
-    auto status=*encodePowerStatus({WirePowerState::Fault,0,0,42});
+    auto status=*PowerTxCandidate::status({WirePowerState::Fault,0,0,42});
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady);
     can.Init.AutoRetransmission=DISABLE;
     CHECK(!port.configure(can) && filters.empty());
@@ -329,15 +354,15 @@ int main() {
     auto standard=on; standard.extended=false;
     inject(standard); inject(on,CAN_RTR_REMOTE); inject(on,CAN_RTR_DATA,9);
     port.capture(); CHECK(port.take().rx.count==0);
-    inject(*encodeEmergencyStop(NodeId::F303)); inject(on,CAN_RTR_DATA,1); inject(status);
+    inject(*encodeEmergencyStop(NodeId::F303)); inject(on,CAN_RTR_DATA,1); inject(status.frame());
     port.capture(); CHECK(port.take().rx.count==0);
     // 容量を超えた既知停止もラッチに残し、次周期へ古いONを持ち越さない。
-    for (unsigned i=0;i<8;++i) inject(on);
+    for (unsigned i=0;i<PowerCanRx::capacity;++i) inject(on);
     inject(off); inject(stop); inject(off);
-    port.capture(); CHECK(fifo.size()==8);
+    port.capture(); CHECK(fifo.size()==PowerCanRx::capacity);
     port.capture(); port.capture(); port.capture();
     snap=port.take();
-    CHECK(snap.rx.count==8 && snap.rx.lost && snap.shutdown==PowerCommand::EmergencyStop);
+    CHECK(snap.rx.count==PowerCanRx::capacity && snap.rx.lost && snap.shutdown==PowerCommand::EmergencyStop);
     CHECK(port.take().rx.count==0 && !port.take().rx.lost);
     // 周期境界に残留した受信は次周期に新規ON扱いしない。
     for (unsigned i=0;i<4;++i) inject(on);
@@ -352,6 +377,10 @@ int main() {
     can.ErrorCode=HAL_CAN_ERROR_RX_FOV0; port.capture(); CHECK(port.take().rx.lost);
     CHECK(!(can.ErrorCode & HAL_CAN_ERROR_RX_FOV0));
     port.capture(); CHECK(!port.take().rx.lost);
+    // onError()もsticky RX_FOV0を消費し、次周期への二重計上を防ぐ。
+    can.ErrorCode=HAL_CAN_ERROR_RX_FOV0; port.onError(); CHECK(!(can.ErrorCode & HAL_CAN_ERROR_RX_FOV0));
+    CHECK(port.take().rx.lost);
+    port.capture(); CHECK(!port.take().rx.lost);
     inject(on); port.capture(); snap=port.take();
     CHECK(!snap.rx.lost && snap.rx.count==1);
     // sticky BOFを消費しても現在のESR.BOFが立つ限り通信回復扱いしない。
@@ -364,19 +393,16 @@ int main() {
     // 復帰前に記録した欠落は次周期に一度通知してから解除する。
     port.capture(); CHECK(port.take().rx.lost);
     port.capture(); CHECK(!port.take().rx.lost);
-    // 出力は受付結果のみ。未許可ID・満杯・HAL失敗を再送しない。
-    CHECK(port.submit(on)==CanTxSubmitResult::Invalid);
-    CHECK(port.submit(stop)==CanTxSubmitResult::Invalid);
-    // 内部候補は生フレームを再デコードせず、同じワイヤ値を送信する。
+    // 出力は型付きPowerTxCandidateのみ。不正値・空候補・満杯・HAL失敗を再送しない。
     CHECK(port.submit(PowerTxCandidate{})==CanTxSubmitResult::Invalid);
     CHECK(!PowerTxCandidate::status({static_cast<WirePowerState>(4),0,0,42}));
     const auto typed=PowerTxCandidate::status({WirePowerState::Off,0,0,42});
     CHECK(typed && typed->isStatus() && typed->isSafeStatus() && !typed->isEmergency());
     CHECK(port.submit(*typed)==CanTxSubmitResult::Accepted);
     CHECK(sent.size()==1 && decodePowerStatus(sent[0])->sequence==42);
-    auto result=*encodePowerResult({NodeId::F446,PowerRequestKind::Off,8,ResultCode::Accepted,WirePowerState::Off});
+    auto result=*PowerTxCandidate::reply({NodeId::F446,PowerRequestKind::Off,8,ResultCode::Accepted,WirePowerState::Off});
     CHECK(port.submit(result)==CanTxSubmitResult::Accepted);
-    CHECK(port.submit(*encodeEmergencyStop(NodeId::F303))==CanTxSubmitResult::Accepted);
+    CHECK(port.submit(*PowerTxCandidate::emergency())==CanTxSubmitResult::Accepted);
     CHECK(port.submit(status)==CanTxSubmitResult::Busy && sent.size()==3);
     finishAll(); writeFail=true;
     CHECK(port.submit(status)==CanTxSubmitResult::NotReady && sent.size()==3);
@@ -458,15 +484,15 @@ int main() {
         F303CanPort tx;
         CHECK(tx.configure(handle) && tx.start(5));
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
-        // HAL選択と前回終端の競合を人工的に再現。成功へ誤帰属しない。
+        // F303-NEW-1: inspectTx()とHAL_CAN_AddTxMessage()間の極小窓で前回TXが完了しても、
+        // EmergencyStop/Bus-Off回復を起こさず、かつ新規TXのRQCPを破壊しない。
+        // 旧スロットは未確認失敗扱い(failed/statusLost)として再送判断を安全側に倒す。
         completeDuringSubmit=true;
-        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
-        auto e=tx.serviceTx(); CHECK(e.recovering && !e.unusable && !e.completed && e.statusLost);
-        CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
-        finishAll(0);
-        e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && !e.completed);
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
-        finishAll(); CHECK(tx.serviceTx().completed==1);
+        CHECK(!tx.shutdownPending());
+        auto e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && e.failed==1 && e.statusLost);
+        finishAll();
+        e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && e.completed==1);
     }
     clearFixture();
     {
@@ -476,7 +502,8 @@ int main() {
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
         nowMs=5;
         auto i=input(5000); i.pendingTicks=0;
-        auto r=runF303CanCycle(app,tx,i,nullptr,nullptr,nullptr,nullptr);
+        F303CanCycleResult r{};
+        runF303CanCycle(app,tx,i,r,nullptr,nullptr,nullptr,nullptr);
         CHECK(!r.cycle.ran && r.terminals.expired==1 && abortCount==1);
         handle.State=HAL_CAN_STATE_ERROR;
         CHECK(tx.serviceTx().unusable);
@@ -486,7 +513,7 @@ int main() {
         CAN_HandleTypeDef handle{}; F303CanPort tx;
         CHECK(tx.configure(handle) && tx.start(5));
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
-        CHECK(tx.submit(*encodeEmergencyStop(NodeId::F303))==CanTxSubmitResult::Accepted);
+        CHECK(tx.submit(*PowerTxCandidate::emergency())==CanTxSubmitResult::Accepted);
         liveBusOff=true; handle.ErrorCode=HAL_CAN_ERROR_BOF;
         tx.observeBusOff(); // IRQからの処理を模擬。旧メールボックスを即時取消。
         auto e=tx.serviceTx();

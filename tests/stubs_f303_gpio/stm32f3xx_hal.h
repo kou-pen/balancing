@@ -4,9 +4,14 @@ struct FakeBsrr {
     std::uint32_t* odr;
     void operator=(std::uint32_t value);
 };
+struct FakeBrr {
+    std::uint32_t* odr;
+    void operator=(std::uint32_t value);
+};
 struct GPIO_TypeDef {
     std::uint32_t IDR{}, ODR{}, MODER{};
     FakeBsrr BSRR{&ODR};
+    FakeBrr BRR{&ODR};
 };
 struct EXTI_TypeDef { std::uint32_t PR{}; };
 extern GPIO_TypeDef* GPIOA;

@@ -205,6 +205,10 @@ def run(directory):
             send_power(45)
             send_robot()
             until(lambda: fresh_both() and latest["power/status"].sequence == 45, "new reports")
+            # 他のエラービットを伴わないCAN_ERR_CRTL_ACTIVE復帰フレームは無視する。
+            send(0x04, b"\x00\x40\x00\x00\x00\x00\x00\x00", error=True)
+            drain()
+            assert fresh_both()
             send(0x40, error=True)
             until(lambda: all(not latest[t].fresh for t in status_topics), "error invalidation")
             send_power(46)

@@ -15,6 +15,33 @@ F446WatchdogSummary status{};
 IWDG_HandleTypeDef handle{};
 bool decided=false;
 
+std::optional<std::uint32_t> iwdgPrescaler(std::uint16_t prescaler) noexcept
+{
+#ifdef IWDG_PRESCALER_4
+    switch (prescaler) {
+    case 4u: return IWDG_PRESCALER_4;
+    case 8u: return IWDG_PRESCALER_8;
+    case 16u: return IWDG_PRESCALER_16;
+    case 32u: return IWDG_PRESCALER_32;
+    case 64u: return IWDG_PRESCALER_64;
+    case 128u: return IWDG_PRESCALER_128;
+    case 256u: return IWDG_PRESCALER_256;
+    default: return std::nullopt;
+    }
+#else
+    switch (prescaler) {
+    case 4u: return 0u;
+    case 8u: return 1u;
+    case 16u: return 2u;
+    case 32u: return IWDG_PRESCALER_32;
+    case 64u: return 4u;
+    case 128u: return 5u;
+    case 256u: return 6u;
+    default: return std::nullopt;
+    }
+#endif
+}
+
 bool refresh(void*) noexcept
 {
     // IWDGは開始後に停止できない。HAL異常を一度検出したら以後は更新せず、
@@ -41,8 +68,14 @@ BF446WatchdogStartResult startF446Watchdog(const F446WatchdogConfig& cfg) noexce
         return status.state=BF446_WATCHDOG_FAILED;
     }
     if (!cfg.enabled) return status.state=BF446_WATCHDOG_DISABLED;
-    if (!cfg.verified || status.debugFrozen || cfg.prescaler!=32u || cfg.reload!=499u)
+    const auto prescaler=iwdgPrescaler(cfg.prescaler);
+#if defined(NDEBUG)
+    if (!cfg.verified || status.debugFrozen || !prescaler || !cfg.reload || cfg.reload>0x0fffu)
         return status.state=BF446_WATCHDOG_FAILED;
+#else
+    if (!cfg.verified || !prescaler || !cfg.reload || cfg.reload>0x0fffu)
+        return status.state=BF446_WATCHDOG_FAILED;
+#endif
 
     // IWDG起動前に更新先を一意に確定。起動失敗時も結合を戻さない。
     const WatchdogConfig refreshConfig{nullptr,refresh,true};
@@ -55,7 +88,7 @@ BF446WatchdogStartResult startF446Watchdog(const F446WatchdogConfig& cfg) noexce
     // 無効時・設定拒否時にはRCC CSRを変更しない。
     __HAL_RCC_CLEAR_RESET_FLAGS();
     handle.Instance=IWDG;
-    handle.Init.Prescaler=IWDG_PRESCALER_32;
+    handle.Init.Prescaler=*prescaler;
     handle.Init.Reload=cfg.reload;
     status.attempted=true;
     const auto result=HAL_IWDG_Init(&handle);

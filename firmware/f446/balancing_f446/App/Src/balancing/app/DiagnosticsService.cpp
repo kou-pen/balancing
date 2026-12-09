@@ -18,7 +18,7 @@ DiagnosticsService::DiagnosticsService(DiagnosticSlot* important,std::size_t imp
 bool DiagnosticsService::push(Queue& q,DiagnosticEvent event) noexcept
 {
     // 満杯なら未完了イベントを上書きしない。欠落数は周回させない。
-    if (q.count==q.capacity || eventSequence_==std::numeric_limits<std::uint64_t>::max()) {
+    if (q.count==q.capacity) {
         if (q.lost!=std::numeric_limits<std::uint32_t>::max()) ++q.lost;
         return false;
     }

@@ -240,20 +240,11 @@ void Can2ServiceLink::handleDiagnostic(const CanFrame& frame,std::uint64_t nowUs
 }
 void Can2ServiceLink::publishTelemetry(const Can2Telemetry& frames,std::uint64_t nowUs) noexcept
 {
-    using namespace protocol;
     if (!enabled_ || (telemetryAtUs_ && nowUs<*telemetryAtUs_)) return;
     telemetryAtUs_=nowUs;
-    // 内部観測は型からIDを固定し、codecで値を検査して一度だけ符号化する。
-    // 生フレームを受け付けないため、送信直前の自己再デコードは不要。
-    // 空欄・非有限値も含め毎回置換し、前周期の有効値を残さない。
-    const auto encode=[](const auto& value)->std::optional<CanFrame> {
-        return value ? encodeDiagnostic(*value) : std::nullopt;
-    };
-    telemetry_={encode(frames.robot),encode(frames.attitude),
-        encode(frames.attitudeRate),encode(frames.yawRate),
-        encode(frames.chassis),encode(frames.wheels),
-        encode(frames.leftLeg),encode(frames.rightLeg),
-        encode(frames.target),encode(frames.timing)};
+    // 生フレームを受け付けず、実送信時にのみcodecで符号化・検査する。
+    // 空欄も含め毎回置換し、前周期の有効値を残さない。
+    telemetry_=frames;
 }
 bool Can2ServiceLink::requestMockPower(protocol::PowerRequestKind kind,std::uint16_t id,
                                        std::uint64_t nowUs) noexcept
@@ -283,6 +274,43 @@ void Can2ServiceLink::onTxTerminal(CanBus bus,TxToken token,CanTxOutcome outcome
 }
 
 namespace {
+constexpr std::size_t kTelemetrySlots=10u;
+
+bool hasTelemetrySlot(const Can2Telemetry& t,std::size_t index) noexcept
+{
+    switch(index) {
+    case 0: return t.robot.has_value();
+    case 1: return t.attitude.has_value();
+    case 2: return t.attitudeRate.has_value();
+    case 3: return t.yawRate.has_value();
+    case 4: return t.chassis.has_value();
+    case 5: return t.wheels.has_value();
+    case 6: return t.leftLeg.has_value();
+    case 7: return t.rightLeg.has_value();
+    case 8: return t.target.has_value();
+    case 9: return t.timing.has_value();
+    default: return false;
+    }
+}
+
+std::optional<CanFrame> encodeTelemetrySlot(const Can2Telemetry& t,std::size_t index) noexcept
+{
+    using namespace protocol;
+    switch(index) {
+    case 0: return t.robot ? encodeDiagnostic(*t.robot) : std::nullopt;
+    case 1: return t.attitude ? encodeDiagnostic(*t.attitude) : std::nullopt;
+    case 2: return t.attitudeRate ? encodeDiagnostic(*t.attitudeRate) : std::nullopt;
+    case 3: return t.yawRate ? encodeDiagnostic(*t.yawRate) : std::nullopt;
+    case 4: return t.chassis ? encodeDiagnostic(*t.chassis) : std::nullopt;
+    case 5: return t.wheels ? encodeDiagnostic(*t.wheels) : std::nullopt;
+    case 6: return t.leftLeg ? encodeDiagnostic(*t.leftLeg) : std::nullopt;
+    case 7: return t.rightLeg ? encodeDiagnostic(*t.rightLeg) : std::nullopt;
+    case 8: return t.target ? encodeDiagnostic(*t.target) : std::nullopt;
+    case 9: return t.timing ? encodeDiagnostic(*t.timing) : std::nullopt;
+    default: return std::nullopt;
+    }
+}
+
 std::optional<CanFrame> faultFrame(const DiagnosticPart& part) noexcept
 {
     using namespace protocol;
@@ -303,7 +331,7 @@ std::optional<CanFrame> faultFrame(const DiagnosticPart& part) noexcept
 void Can2ServiceLink::submitPending(CanTxScheduler& tx,std::uint64_t nowUs) noexcept
 {
     using namespace protocol;
-    if (!enabled_ || busOff_ || serial_==std::numeric_limits<std::uint64_t>::max()) return;
+    if (!enabled_ || busOff_) return;
     // 期限切れは未受付の応答だけを捨てる。操作や電源要求は再実行しない。
     while(responseCount_ && !recent(responses_[0].atUs,nowUs)) {
         removeResponse();
@@ -344,16 +372,18 @@ void Can2ServiceLink::submitPending(CanTxScheduler& tx,std::uint64_t nowUs) noex
     // 最新の有効観測だけを周期配信。購読期限を過ぎたら基本周期へ戻る。
     if (!telemetryAtUs_ || nowUs<*telemetryAtUs_ ||
         nowUs-*telemetryAtUs_>=config_.telemetryLifetimeUs) return;
-    for (std::size_t n=0;n<telemetry_.size();++n) {
-        const auto i=(nextTelemetry_+n)%telemetry_.size();
-        if (!telemetry_[i]) continue;
+    for (std::size_t n=0;n<kTelemetrySlots;++n) {
+        const auto i=(nextTelemetry_+n)%kTelemetrySlots;
+        if (!hasTelemetrySlot(telemetry_,i)) continue;
         const auto& lease=leases_[i];
         const auto period=nowUs<lease.untilUs?std::uint64_t{lease.periodMs}*1000u:config_.basePeriodUs;
         if (lastTelemetryTx_[i] && (nowUs<*lastTelemetryTx_[i] ||
             nowUs-*lastTelemetryTx_[i]<period)) continue;
-        if (send(*telemetry_[i],deadline(*telemetryAtUs_,config_.telemetryLifetimeUs))) {
+        const auto frame=encodeTelemetrySlot(telemetry_,i);
+        if (!frame) continue;
+        if (send(*frame,deadline(*telemetryAtUs_,config_.telemetryLifetimeUs))) {
             lastTelemetryTx_[i]=nowUs;
-            nextTelemetry_=(i+1)%telemetry_.size();
+            nextTelemetry_=(i+1)%kTelemetrySlots;
         }
         return;
     }

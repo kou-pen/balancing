@@ -229,5 +229,14 @@ int main() {
         expect(c.step(sample(7000),7000),PowerState::Precharge,false,true);
         expect(c.step(sample(8000),9000),PowerState::Fault,false,false);
     }
+    {
+        // Stage::Offでも観測が鮮度内かつ保護正常なら同一時刻の再評価で投入受理できる。
+        PowerController c(config, ResetCause::BatteryConnection);
+        auto offOut = c.step(sample(1000, 47.0F, PowerCommand::Off), 1000);
+        expect(offOut, PowerState::Off, false, false);
+        auto sameStampOn = c.step(sample(1000, 47.0F, PowerCommand::On), 2000);
+        expect(sameStampOn, PowerState::Precharge, true, false);
+        CHECK(sameStampOn.commandResult == PowerCommandResult::Accepted);
+    }
     std::cout << "F303 PowerController logical boundary tests PASS\n";
 }

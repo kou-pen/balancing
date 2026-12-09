@@ -27,6 +27,33 @@ ResultCode wireResult(PowerCommandResult r) noexcept {
 }
 } // namespace
 
+DecodedPowerRx decodeF303Rx(const CanFrame& frame) noexcept {
+    if (!frame.extended || !frame.validForTransmit()) return {};
+    const auto requestId = [&]() noexcept {
+        return static_cast<std::uint16_t>((std::uint16_t{frame.data[0]} << 8u) | frame.data[1]);
+    };
+    switch (frame.id) {
+    case kF303RxCanIds[0]:
+    case kF303RxCanIds[1]:
+        if (frame.dlc == 0u) return {PowerRxKind::EmergencyStop, {}};
+        return {};
+    case kF303RxCanIds[2]:
+        if (frame.dlc == 2u) return {PowerRxKind::Request, {NodeId::F446, PowerRequestKind::Off, requestId()}};
+        return {};
+    case kF303RxCanIds[3]:
+        if (frame.dlc == 2u) return {PowerRxKind::Request, {NodeId::Pi, PowerRequestKind::Off, requestId()}};
+        return {};
+    case kF303RxCanIds[4]:
+        if (frame.dlc == 2u) return {PowerRxKind::Request, {NodeId::F446, PowerRequestKind::On, requestId()}};
+        return {};
+    case kF303RxCanIds[5]:
+        if (frame.dlc == 2u) return {PowerRxKind::Request, {NodeId::Pi, PowerRequestKind::On, requestId()}};
+        return {};
+    default:
+        return {};
+    }
+}
+
 std::optional<PowerTxCandidate> PowerTxCandidate::status(protocol::PowerStatusPayload value) noexcept {
     // 状態フレームと停止時の保持条件は同じ値から生成し、矛盾を作らない。
     const auto frame=protocol::encodePowerStatus(value);
@@ -57,15 +84,15 @@ PowerCanOutput PowerCan::step(PowerController& controller, PowerInputs in,
     bool emergency = in.command == PowerCommand::EmergencyStop;
     bool off = in.command == PowerCommand::Off;
     const bool lost = rx.lost || rx.count > rx.frames.size();
-    // 既存CodecでID、IDE、DLC、送信元、操作種別を照合する。
+    // 許可6 IDをswitchで直接判定し、IDE・DLC・送信元・操作種別を照合する。
     // 自機ESTOPの受信反射は無視し、受信ESTOPを再送しない。
     for (std::size_t i=0; i<std::min(rx.count, rx.frames.size()); ++i) {
-        const auto& frame = rx.frames[i];
-        const auto stop = decodeEmergencyStop(frame);
-        if (stop && *stop != NodeId::F303) emergency = true;
-        if (auto req = decodePowerRequest(frame)) {
-            requests[count++] = *req;
-            if (req->kind == PowerRequestKind::Off) off = true;
+        const auto decoded = decodeF303Rx(rx.frames[i]);
+        if (decoded.kind == PowerRxKind::EmergencyStop) {
+            emergency = true;
+        } else if (decoded.kind == PowerRxKind::Request) {
+            requests[count++] = decoded.request;
+            if (decoded.request.kind == PowerRequestKind::Off) off = true;
         }
     }
     // 受信順に依存せず、ESTOP > OFF > ON。失われた停止要求を

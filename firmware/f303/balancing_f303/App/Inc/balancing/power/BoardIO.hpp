@@ -42,8 +42,9 @@ public:
                          std::uint64_t nowUs) noexcept;
 private:
     bool ledStarted_{false};
+    bool ledOn_{false};
     PowerState ledState_{PowerState::Off}; ///< 表示位相用。電源状態そのものではない。
-    std::uint64_t ledSinceUs_{0};
+    std::uint64_t ledNextToggleUs_{0};
     std::uint64_t lastUs_{0};
 };
 

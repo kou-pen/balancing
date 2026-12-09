@@ -10,11 +10,44 @@ bool finiteAttitude(const ImuAttitude& imu) noexcept
            std::isfinite(imu.pitchRateRadS) && std::isfinite(imu.rollRateRadS) &&
            std::isfinite(imu.yawRateRadS);
 }
+
+float convertJointAngle(const LegMotorTransform& motor, unsigned joint,
+                        float scale, float motorAngleRad) noexcept
+{
+    return scale * (motorAngleRad - motor.motorZeroRad[joint]) +
+           motor.jointOffsetRad[joint];
+}
 } // namespace
 
 StateEstimator::StateEstimator(const StateEstimatorConfig& config) noexcept
     : config_{config}, odometry_{config.wheels}
 {
+    for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
+        const auto& motor = config_.legs[leg].motor;
+        legCalibValid_[leg] = LegKinematics::validCalibration(motor);
+        legGeomValid_[leg] = LegKinematics::validFixtureGeometry(config_.legs[leg].fixture);
+        if (legCalibValid_[leg]) {
+            const float ratio = motor.drivingTeeth / motor.drivenTeeth;
+            for (unsigned joint = 0; joint < 2; ++joint) {
+                const float scale = ratio * motor.direction[joint];
+                if (!std::isfinite(scale)) {
+                    legCalibValid_[leg] = false;
+                    legScale_[leg] = {};
+                    break;
+                }
+                legScale_[leg][joint] = scale;
+            }
+        }
+    }
+    if (config_.jointRanges) {
+        for (std::size_t axis = 0; axis < jointRangeValid_.size(); ++axis) {
+            const auto& range = (*config_.jointRanges)[axis];
+            jointRangeValid_[axis] = range.verified &&
+                                     std::isfinite(range.lowerRad) &&
+                                     std::isfinite(range.upperRad) &&
+                                     range.lowerRad < range.upperRad;
+        }
+    }
 }
 
 std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
@@ -44,30 +77,56 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
     std::array<LegState, 2> legs{};
     std::array<std::uint64_t, 4> rsStamps{};
     for (std::size_t leg = 0; leg < legs.size(); ++leg) {
-        std::array<float, 2> angles{};
-        std::array<float, 2> rates{};
-        for (std::size_t joint = 0; joint < 2; ++joint) {
+        LegJointState jointState{};
+        bool anglesValid = legCalibValid_[leg];
+        for (unsigned joint = 0; joint < 2; ++joint) {
             const std::size_t axis = leg * 2 + joint;
             const auto& feedback = input.motors.rs06[axis];
             if (!feedback.fresh || !feedback.latest ||
                 feedback.latest->receivedAtUs > nowUs) {
                 return StateEstimateError::LegFeedbackUnavailable;
             }
-            angles[joint] = feedback.latest->report.angleRad;
-            rates[joint] = feedback.latest->report.velocityRadPerSec;
+            const float motorAngle = feedback.latest->report.angleRad;
+            const float motorRate = feedback.latest->report.velocityRadPerSec;
             rsStamps[axis] = feedback.latest->receivedAtUs;
+
+            if (legCalibValid_[leg] && std::isfinite(motorAngle)) {
+                const float q = convertJointAngle(config_.legs[leg].motor, joint,
+                                                  legScale_[leg][joint], motorAngle);
+                if (std::isfinite(q)) {
+                    // checkJointRanges()で再計算を省くため、単軸ごとにキャッシュする。
+                    lastJointCache_[axis] = {
+                        nowUs, feedback.latest->receivedAtUs, motorAngle, q, true
+                    };
+                    jointState.angleRad[joint] = q;
+                } else {
+                    lastJointCache_[axis].valid = false;
+                    anglesValid = false;
+                }
+            } else {
+                lastJointCache_[axis].valid = false;
+                anglesValid = false;
+            }
+            jointState.velocityRadS[joint] = legScale_[leg][joint] * motorRate;
         }
 
-        const auto solved = LegKinematics::solve(config_.legs[leg], angles, rates);
-        if (!solved.state) {
-            return leg == 0 ? StateEstimateError::LeftLegUnsolved :
-                              StateEstimateError::RightLegUnsolved;
+        if (!anglesValid || !legGeomValid_[leg] ||
+            !std::isfinite(jointState.velocityRadS[0]) ||
+            !std::isfinite(jointState.velocityRadS[1])) {
+            return leg == 0 ? StateEstimateError::LeftLegUnsolved
+                            : StateEstimateError::RightLegUnsolved;
+        }
+        LegEstimate estimate{};
+        if (LegKinematics::forwardPrevalidated(config_.legs[leg].fixture, jointState, estimate) !=
+            LegSolveError::None) {
+            return leg == 0 ? StateEstimateError::LeftLegUnsolved
+                            : StateEstimateError::RightLegUnsolved;
         }
         // X前・Z上、正Pitchは前傾。世界鉛直脚は機体座標でθ=Pitch。
         // 角度と角速度を同じ場所で世界鉛直基準へ変換する。
-        legs[leg] = {*solved.state,
-                     solved.state->thetaBodyRad - imu.pitchRad,
-                     solved.state->thetaRateRadS - imu.pitchRateRadS};
+        legs[leg] = {estimate,
+                     estimate.thetaBodyRad - imu.pitchRad,
+                     estimate.thetaRateRadS - imu.pitchRateRadS};
     }
 
     std::array<WheelState, 2> wheels{};
@@ -104,29 +163,37 @@ JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& m
     bool complete = true;
     for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
         for (unsigned joint = 0; joint < 2; ++joint) {
+            const std::size_t axis = leg * 2 + joint;
             // 角度範囲だけは単軸で評価可能。相方の欠測や速度の不良で
             // 既知の範囲外を未確認に隠さない。全状態推定は従来の2軸変換を使う。
-            const auto& feedback = motors.rs06[leg*2+joint];
+            const auto& feedback = motors.rs06[axis];
             if (!feedback.fresh || !feedback.latest ||
-                feedback.latest->receivedAtUs > motors.sampledAtUs) {
+                feedback.latest->receivedAtUs > motors.sampledAtUs ||
+                !legCalibValid_[leg] || !jointRangeValid_[axis]) {
                 complete = false;
                 continue;
             }
-            const auto angle = LegKinematics::motorAngleToJoint(
-                config_.legs[leg].motor, joint, feedback.latest->report.angleRad);
-            if (!angle) {
+            const float motorAngle = feedback.latest->report.angleRad;
+            if (!std::isfinite(motorAngle)) {
                 complete = false;
                 continue;
             }
-            const auto& range = (*config_.jointRanges)[leg*2+joint];
-            // 未承認・非有限・逆転/幅ゼロは範囲を推測せず未確認扱い。
-            if (!range.verified || !std::isfinite(range.lowerRad) ||
-                !std::isfinite(range.upperRad) || range.lowerRad >= range.upperRad) {
+            const auto& cached = lastJointCache_[axis];
+            const float angle = (cached.valid &&
+                                 cached.sampledAtUs == motors.sampledAtUs &&
+                                 cached.receivedAtUs == feedback.latest->receivedAtUs &&
+                                 cached.motorAngleRad == motorAngle)
+                                    ? cached.jointAngleRad
+                                    : convertJointAngle(config_.legs[leg].motor, joint,
+                                                        legScale_[leg][joint], motorAngle);
+            if (!std::isfinite(angle)) {
                 complete = false;
                 continue;
             }
-            if (*angle < range.lowerRad || *angle > range.upperRad)
+            const auto& range = (*config_.jointRanges)[axis];
+            if (angle < range.lowerRad || angle > range.upperRad) {
                 return JointRangeResult::Outside;
+            }
         }
     }
     // 他の軸の観測が欠けていても、成立済みの範囲外は隠さない。
@@ -139,6 +206,7 @@ void StateEstimator::reset() noexcept
     // MotorServiceが原点世代を更新した明示操作と同期する。
     // 旧世代のコピーだけで新しい原点を作らない。
     odometry_.reset();
+    lastJointCache_ = {};
 }
 
 } // namespace balancing

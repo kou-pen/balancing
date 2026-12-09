@@ -62,6 +62,7 @@ class OperationTest:
             if operation in STOP:
                 for key in self._queue:
                     if self._rows[key]["operation"] == operation:
+                        self._rows[key]["at"] = time.monotonic()
                         return key
             capacity = 8 if operation == q.EMERGENCY_STOP else 7
             if len(self._futures) + len(self._queue) >= capacity:
@@ -155,7 +156,7 @@ class OperationTest:
             while self._queue:
                 key = self._queue.popleft()
                 row = self._rows[key]
-                if now-row["at"] >= .25 or not self._ready:
+                if row["operation"] not in STOP and (now - row["at"] >= .25 or not self._ready):
                     row.update(phase="cancelled_local",detail="expired before service dispatch")
                     continue
                 try:

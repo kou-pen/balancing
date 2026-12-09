@@ -105,3 +105,17 @@ Pi一括検証: `db9b4a97bd9457d3507ad51cd2197702d2120e4c` を固定runner check
 | BNO055 INT_STA | `Bno055.cpp` の `poll()` は非同期の転送終端を1段ずつ進める。DRDY対応版の `Step::Status` は明示間隔なし、旧版は10ms待機。 | 実バスの転送時間、ACC/GYR更新間隔、取りこぼし、観測鮮度を測定してからDRDY側の間隔を設定する。旧版の10msを無条件に転用しない。 |
 
 この監査は静的なソース・仕様照合のみであり、上記を修正済みまたは実機検証済みとはしない。
+
+## 975e893 再レビュー対応（feat/gemini-975e893-opt-and-fixes, 2026-12-09）
+
+基準 `975e893` の再レビューを受け、上記で「部分」「保留」だった実機非依存項目と MCU 計算／スタック最適化を一括反映した。詳細と実測値は [975e893 再レビュー対応・MCU 最適化 検証記録](../verification/gemini-975e893-opt-and-fixes-host.md) を参照。
+
+| 項目 | 更新内容 |
+|---|---|
+| ID 1 / R6（I2C 固着回復） | I2cPort::recover() に 9-clock SCL / STOP GPIO バス回復とエラー解放時の割り込み禁止保護を追加（実機物理検証は未実施） |
+| ID 12（BNO055 0x0311） | Step::LegacyWait（100 Hz / 10 ms 以上経過）による時間駆動読出しを新規測定として受理。stationaryThroughout 未指定時の Disarmed 自動校正とキャンセル抑止も追加 |
+| ID 13（DBG_IWDG_STOP） | F303・F446 ともに Release ビルド（NDEBUG 定義時）でのみ拒否し、Debug ビルドのデバッガ接続を許容（実機通電・駆動試験は Release 使用またはブレーク時の電源遮断を必須とする）。reload == 0 は全ビルドで拒否 |
+| ID 15 / 16（Pi 周回・mDNS） | PeerState に 16bit モジュラ前進窓を導入し 65535→0 周回を許容しつつ直近再利用の遅延応答誤照合を防止。.local mDNS LAN 接続許可、correlation_id と TwistStamped の制約緩和 |
+| ID 22（ManualCommandGuard） | CanReceiveNode 側と重複していた ManualCommandGuard.cpp を廃止し、twist_mux から cmd_vel へ直接接続 |
+| R8（RFOM0 / BNO055 間隔） | CanPort::captureRx() に RFOM0 有界スピン待ち、Bno055 Step::Status に 1 ms ポーリング間引きを追加 |
+| MCU 最適化・新規不具合修正 | F446 停止時位置固定保持（exp 廃止、linear_sim.py 整合）、F303/F446 純 float FPU 化・64bit 除算撤廃・BASEPRI 導入・F446 制御ティックスタック 6,832 B → 2,688 B 削減（最小スタック 0x1000）、F303 TX 競合修正、Pi SocketCAN エラーマスク限定・Web/Recorder 修正。CTest 106/106・通常/UBSan・linear_sim 19/19・ARM ビルド・Pi 非 vcan 10 本・隔離 vcan 結合試験（VCAN integration PASS）・仕様/Doxygen PASS（実機は未検証） |

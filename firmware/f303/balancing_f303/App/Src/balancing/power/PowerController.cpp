@@ -129,7 +129,7 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
     }
 
     if (stage_ == Stage::Off) {
-        const bool canStart = newObservation && in.protectionOk;
+        const bool canStart = observed && in.protectionOk;
         if (onRequest && !canStart) return result(rejected);
         if (onRequest) runRequested_ = true;
         if (runRequested_ && canStart) startPrecharge(nowUs);

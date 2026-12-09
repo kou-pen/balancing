@@ -288,7 +288,7 @@ public:
      *  @spec{CTRL-LQR-001}
      */
     void reset() noexcept;
-    /** @brief 移動基準を現在位置の有限範囲に制限し、停止時は連続的に収束。
+    /** @brief 移動基準を現在位置の有限範囲に制限し、停止時は目標位置を保持。
      * @spec{CTRL-LQR-001}
      */
     std::optional<float> advancePositionReference(float previous,float measured,float speed,float dt) const noexcept;
@@ -297,6 +297,8 @@ private:
     BalanceControlConfig config_;
     LegPdReference legReference_{};
     YawPiState yawState_{};
+    bool positionRefConfigValid_{false};
+    bool configValid_{false};
 };
 
 } // namespace balancing

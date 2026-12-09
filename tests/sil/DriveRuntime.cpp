@@ -37,19 +37,24 @@ DriveControlConfig configuration() noexcept
 void beginCycle() noexcept { result.reset(); }
 bool handlesInvalidTiming() noexcept { return runtime.handlesInvalidTiming(); }
 
-ControlTickResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
-                       ApplicationObservation& observation,ControlTickInput input) noexcept
+void step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
+          ApplicationObservation& observation,ControlTickInput& input,ControlTickResult& out) noexcept
 {
     // SIL設定が存在しても模擬CAN所有者と結合するまでは非駆動。
-    if (!runtime.bound()) return runtime.step(cycle,sequence,remote,observation,input).control;
+    if (!runtime.bound()) {
+        DriveExecutionResult evaluated{};
+        runtime.step(cycle,sequence,remote,observation,input,evaluated);
+        out=evaluated.control;
+        return;
+    }
     input.interlocks=profile->interlocks;
     input.interlocks.powerReady &= observation.power.ready;
     input.interlocks.motorsReady &= observation.motors->rs06MappingVerified;
     const auto& cfg=profile->controller;
     // 一括readyでは未検証の個別ゲインを許可しない。
     input.interlocks.modelVerified &= cfg.lqr.verified && cfg.legPd.verified && cfg.yawPi.verified;
-    result=runtime.step(cycle,sequence,remote,observation,input);
-    return result->control;
+    runtime.step(cycle,sequence,remote,observation,input,result.emplace());
+    out=result->control;
 }
 bool validateStopOutput(const MotorObservationConfig& c,bool,std::uint32_t) noexcept { return !c.stopOutput.enabled; }
 void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLink& link,

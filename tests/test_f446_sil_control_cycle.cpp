@@ -141,9 +141,18 @@ void testControllerMathAndReset()
     }
     const float before=ref;
     ref=*eq.advancePositionReference(ref,0,0,0.002f);
-    assert(ref<before && ref>before-0.002f);
+    assert(std::fabs(ref-before)<1e-6f);
     for (int i=0;i<1000;++i) ref=*eq.advancePositionReference(ref,0,0,0.002f);
-    assert(std::fabs(ref)<0.0001f);
+    assert(std::fabs(ref-before)<1e-6f);
+    // 停止中に外乱で押されても(limit内)目標位置を固定保持し、LQR復元力を保つ。
+    float holdRef = 0.0f;
+    for (int i=0;i<1000;++i) {
+        holdRef=*eq.advancePositionReference(holdRef,0.05f,0.0f,0.002f);
+    }
+    assert(std::fabs(holdRef)<1e-6f);
+    // limit超過時のみ [measured - limit, measured + limit] にクランプする。
+    holdRef=*eq.advancePositionReference(0.0f,0.50f,0.0f,0.002f);
+    assert(std::fabs(holdRef-0.30f)<1e-5f);
     // Yawは倒立を確保した左右残余の中だけで割り当てる。
     assert(computed->wheelTorqueNm[0] >= -5.0f);
     assert(computed->wheelTorqueNm[1] <= 5.0f);
@@ -775,11 +784,76 @@ void testWheelContinuityLossStopsSil()
     assert(!tick.observations.motors.c620[0].position);
 }
 
+void testStationaryPositionHoldWhenPushed()
+{
+    ObservationFixture pushedSamples;
+    StateEstimator pushedEst{estimatorFixture()};
+    auto cfg = controlFixture();
+    cfg.lqr.gain[LqrWheelTotal][LqrPosition] = 2.0f;
+    cfg.lqr.gain[LqrWheelTotal][LqrPitch] = 0.0f;
+    cfg.lqr.gain[LqrHipTotal][LqrPitch] = 0.0f;
+    BalanceControl pushedCtrl{cfg};
+    RobotSequence pushedSeq{{2000000, true}};
+    MotorCommand converter{motorFixture()};
+    ControlCycle pushedCycle{pushedEst, pushedSeq, pushedCtrl, converter};
+    ControlTickInput pTick{};
+    pTick.firstElapsed = 2000us;
+    pTick.interlocks = simulatedInterlocks().interlocks;
+    pTick.operations.arm = true;
+    pTick.observations = pushedSamples.observation(2000);
+    auto pRes = pushedCycle.step(pTick);
+    assert(pRes.sequence.state == RobotState::Arming);
+    pTick.operations.arm = false;
+    pTick.armFeedback.session = pRes.sequence.armSession;
+    pTick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+    pTick.observations = pushedSamples.observation(4000);
+    assert(pushedCycle.step(pTick).sequence.state == RobotState::Balancing);
+    pTick.movingTarget.emplace();
+    pTick.movingTarget->speed_m_s = 0.0f;
+    pTick.movingTarget->yaw_rate_rad_s = 0.0f;
+    pTick.observations = pushedSamples.observation(6000);
+    pRes = pushedCycle.step(pTick);
+    assert(pRes.appliedReference && std::fabs(pRes.appliedReference->positionM) < 1e-6f);
+
+    // 左右輪をそれぞれ正方向(left +800, right -800 counts)へ押し、外乱変位を2秒間維持する。
+    // speed==0なら目標位置は0mのまま固定され、復元トルクが消滅しない(F446-NEW-1回帰テスト)。
+    const std::uint16_t leftRaw = 1800;
+    const std::uint16_t rightRaw = 200;
+    for (int i = 0; i < 1000; ++i) {
+        const std::uint64_t nowUs = 8000ull + static_cast<std::uint64_t>(i) * 2000ull;
+        for (int sub = 1; sub <= 2; ++sub) {
+            const std::uint64_t stamp = nowUs - 2000ull + static_cast<std::uint64_t>(sub) * 1000ull;
+            pushedSamples.wheels[0].onFeedback(C620Feedback{1, leftRaw, 0, 0, 30}, stamp);
+            pushedSamples.wheels[1].onFeedback(C620Feedback{2, rightRaw, 0, 0, 30}, stamp);
+        }
+        pTick.observations = {};
+        pTick.observations.imu = {nowUs, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, true, true};
+        pTick.observations.motors.sampledAtUs = nowUs;
+        for (std::size_t j = 0; j < 4; ++j) {
+            pTick.observations.motors.rs06[j].latest = Rs06FeedbackSample{
+                Rs06StateReport{static_cast<std::uint8_t>(j + 1), 0xa6,
+                                Rs06Report::Status, Rs06Mode::Running, 0,
+                                -kPi / 2.0f, 0.0f, 0.0f, 30.0f},
+                nowUs};
+            pTick.observations.motors.rs06[j].fresh = true;
+        }
+        pTick.observations.motors.c620[0] = pushedSamples.wheels[0].feedback(nowUs);
+        pTick.observations.motors.c620[1] = pushedSamples.wheels[1].feedback(nowUs);
+        pRes = pushedCycle.step(pTick);
+        assert(pRes.sequence.state == RobotState::Balancing);
+        assert(pRes.appliedReference && pRes.mathematicalTorques);
+        // 目標位置は初期位置0mのまま固定され、外乱位置へ追従しない。
+        assert(std::fabs(pRes.appliedReference->positionM) < 1e-6f);
+        assert(pRes.mathematicalTorques->wheelBalanceTotalNm < -0.01f);
+    }
+}
+
 } // namespace
 
 int main()
 {
     testControllerMathAndReset();
+    testStationaryPositionHoldWhenPushed();
     testGasCylinderCompensation();
     testGasCylinderFailureStopsCurrentCycle();
     testHostOnly500HzPipeline();

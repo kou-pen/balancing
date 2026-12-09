@@ -298,6 +298,9 @@ int main(int argc, char** argv)
             7,5,0x81,3,64,0,1};
         auto parsed=findDualSenseInterface(hostConfig,0x1234,0x5678,true,descriptor.data(),descriptor.size());
         assert(parsed && matchesDualSenseInterface(hostConfig,*parsed));
+        auto relaxed=descriptor; relaxed[31]=48; relaxed[33]=4; // packetBytes>=reportLength, intervalMs>0
+        auto relaxedParsed=findDualSenseInterface(hostConfig,0x1234,0x5678,true,relaxed.data(),relaxed.size());
+        assert(relaxedParsed && matchesDualSenseInterface(hostConfig,*relaxedParsed));
         auto bad=descriptor; bad[18]=0;
         assert(!findDualSenseInterface(hostConfig,0x1234,0x5678,true,bad.data(),bad.size()));
         bad=descriptor; bad[24]=1; // Boot subclass
@@ -1288,9 +1291,14 @@ int main(int argc, char** argv)
         auto config=enabled;
         if (!std::strcmp(mode,"unverified")) config.verified=false;
         if (!std::strcmp(mode,"invalid")) config.reload=4096;
+        if (!std::strcmp(mode,"invalidzero")) config.reload=0;
         const bool disabled=!std::strcmp(mode,"disabled");
         const auto result=disabled?balancing_f446_watchdog_start():startF446Watchdog(config);
-        const bool success=!std::strcmp(mode,"success");
+        const bool success=!std::strcmp(mode,"success")
+#if !defined(NDEBUG)
+            || !std::strcmp(mode,"frozen")
+#endif
+            ;
         const bool attempted=success || !std::strcmp(mode,"initfail");
         assert(result==(disabled?BF446_WATCHDOG_DISABLED:success?BF446_WATCHDOG_STARTED:BF446_WATCHDOG_FAILED));
         assert(iwdgInitCalls==unsigned(attempted) && resetClearCalls==unsigned(attempted));
@@ -1570,10 +1578,10 @@ int main(int argc, char** argv)
         can2.ESR = CAN_ESR_BOFF;
         assert(balancing_f446_can2_capture_irq());
         balancing_f446_can_service();
-        const auto failed = motorObservation();
-        assert(failed->can2BusOff && failed->observedFaults == FaultFlags::BusOff);
-        assert(failed->motors.rs06[0].latest->receivedAtUs == 0);
-        assert(!failed->motors.c620[0].position && !failed->motors.c620[1].position);
+        const auto failed = *motorObservation();
+        assert(failed.can2BusOff && failed.observedFaults == FaultFlags::BusOff);
+        assert(failed.motors.rs06[0].latest->receivedAtUs == 0);
+        assert(!failed.motors.c620[0].position && !failed.motors.c620[1].position);
         assert(motorObservation()->observedFaults == FaultFlags::BusOff);
         DWT->CYCCNT += 168;
         can2.ESR = 0;
@@ -1581,7 +1589,7 @@ int main(int argc, char** argv)
         balancing_f446_can_service();
         snap = motorObservation();
         assert(!snap->can2BusOff && snap->observedFaults == FaultFlags::BusOff);
-        assert(!acknowledgeMotorObservation(failed->generation));
+        assert(!acknowledgeMotorObservation(failed.generation));
         assert(acknowledgeMotorObservation(snap->generation));
         DWT->CYCCNT += 168u*30000u;
         balancing_f446_can_service();

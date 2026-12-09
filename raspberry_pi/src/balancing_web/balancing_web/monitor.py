@@ -1,8 +1,10 @@
 """ROS購読・HTTP・記録受付。操作は人工フレーム試験限定。"""
 import argparse
 import ipaddress
+import re
 import threading
 import secrets
+import sys
 from pathlib import Path
 
 import rclpy
@@ -59,6 +61,9 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
     token = secrets.token_urlsafe(32)
+    mdns_local = re.compile(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.local"
+    )
 
     @app.before_request
     def local_only():
@@ -72,11 +77,12 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
             if request.remote_addr != "127.0.0.1":
                 abort(403)
         else:
-            # IPアドレスでの接続に絞り、任意の外部DNS名は受け付けない。
+            # IPv4アドレスまたは同一LAN内の.local mDNSホスト名に絞り、外部DNS名は拒否する。
             try:
                 ipaddress.IPv4Address(host)
             except ValueError:
-                abort(403)
+                if len(host) > 253 or not mdns_local.fullmatch(host.lower()):
+                    abort(403)
         if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/", "/api/input-test/")):
             origin = request.headers.get("Origin")
             if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
@@ -246,7 +252,13 @@ def main():
         finally:
             try:
                 if recorder is not None:
-                    recorder.close()
+                    try:
+                        recorder.close(timeout=8)
+                    except Exception as exc:
+                        if node is not None:
+                            node.get_logger().error(f"recorder close failed: {exc}")
+                        else:
+                            print(f"recorder close failed: {exc}", file=sys.stderr)
             finally:
                 if server is not None:
                     server.server_close()

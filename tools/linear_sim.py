@@ -190,9 +190,9 @@ def parse_motion_reference(data: object, ticks: int) -> MotionReference | None:
 def advance_position_reference(previous: float, measured: float, speed: float,
                                dt: float, config: MotionReference) -> float:
     """BalanceControl::advancePositionReferenceと同じ実数更新則。"""
-    error = previous-measured
-    next_error = (error*math.exp(-dt/config.return_time_s) if speed==0 else error+speed*dt)
-    result = measured+max(-config.max_position_error_m,min(config.max_position_error_m,next_error))
+    error = previous - measured
+    next_error = error if speed == 0 else error + speed * dt
+    result = measured + max(-config.max_position_error_m, min(config.max_position_error_m, next_error))
     if not math.isfinite(next_error) or not math.isfinite(result):
         raise ArithmeticError("位置基準が非有限値")
     return result

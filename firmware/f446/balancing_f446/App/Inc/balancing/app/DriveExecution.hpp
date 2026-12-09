@@ -42,7 +42,7 @@ public:
     /** @brief 周期を一度だけ評価し、現在の要求と送信を接続。
      * @spec{BEHAV-001}
      */
-    DriveExecutionResult step(ControlCycle&,const ApplicationObservation&,ControlTickInput) noexcept;
+    void step(ControlCycle&,const ApplicationObservation&,ControlTickInput&,DriveExecutionResult&) noexcept;
     /** @brief 新周期指令を増やさず保留送信を進める。
      * @spec{BOARD-F446-001}
      */
@@ -109,12 +109,13 @@ public:
      * @param remote 操作量の所有者。
      * @param observation 当該周期の観測。
      * @param input 呼出側で評価した周期入力と安全条件。
-     * @return 当該周期の実行結果。呼出側が必要な値だけを保持する。
+     * @param out 当該周期の実行結果。呼出側が必要な値だけを保持する。
      * @warning 機構安全や校正の判定は呼出側の責務。未結合時は非駆動。
      * @spec{BEHAV-001}
      */
-    DriveExecutionResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
-                           ApplicationObservation& observation,ControlTickInput input) noexcept;
+    void step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
+              ApplicationObservation& observation,ControlTickInput& input,
+              DriveExecutionResult& out) noexcept;
     /** @brief 背景処理。新しい周期を生成しない。
      * @spec{BOARD-F446-001}
      */

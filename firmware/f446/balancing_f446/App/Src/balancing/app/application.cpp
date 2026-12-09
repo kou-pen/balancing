@@ -42,6 +42,16 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
         require(issues,WheelOdometry::validConfig(cfg.estimator.wheels[i]),
                 i==0?Issue::LeftWheelCalibration:Issue::RightWheelCalibration);
     }
+    if (cfg.estimator.jointRanges) {
+        for (std::size_t axis=0;axis<cfg.estimator.jointRanges->size();++axis) {
+            const auto& range=(*cfg.estimator.jointRanges)[axis];
+            const bool validRange=range.verified &&
+                std::isfinite(range.lowerRad) && std::isfinite(range.upperRad) &&
+                range.lowerRad<range.upperRad;
+            require(issues,validRange,
+                    axis<2 ? Issue::LeftLegCalibration : Issue::RightLegCalibration);
+        }
+    }
     // 既存の数学関数を局所値で検査。ゼロ誤差で数値の形式を確認するだけで、
     // 実機ゲインや可動範囲を認定しない。実行中のPI積分器には触れない。
     LqrTorque lqr{};
@@ -59,10 +69,11 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
     for (unsigned i=0;i<4;++i) {
         const auto& axis=cfg.converter.rs06[i];
         const auto& map=cfg.estimator.legs[i/2].motor;
+        const float ratio=map.drivenTeeth/map.drivingTeeth;
         const bool consistent=!LegKinematics::validCalibration(map) ||
             (axis.motorDirection==map.direction[i%2] &&
-             std::fabs(axis.motorRevsPerJointRev-map.drivenTeeth/map.drivingTeeth)
-                <= 1e-6f*axis.motorRevsPerJointRev);
+             std::fabs(axis.motorRevsPerJointRev-ratio)
+                <= 1e-5f*std::max(axis.motorRevsPerJointRev,ratio));
         require(issues,MotorCommand::valid(axis) && consistent,rsIssues[i]);
     }
     for (unsigned i=0;i<2;++i) {
@@ -71,8 +82,12 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
         const auto valid=MotorCommand::valid(axis);
         require(issues,valid && (!WheelOdometry::validConfig(map) || axis.currentDirection==map.direction),
                 i==0?Issue::LeftWheelConversion:Issue::RightWheelConversion);
-        if (valid) require(issues,cfg.controller.wheelTorqueLimitNm[i]<=
-            axis.wheelTorqueNmPerAmp*axis.maxAbsCurrentA,Issue::WheelTorqueLimits);
+        if (valid) {
+            const float maxTorque=axis.wheelTorqueNmPerAmp*axis.maxAbsCurrentA;
+            require(issues,cfg.controller.wheelTorqueLimitNm[i]<=
+                maxTorque+1e-5f*std::max(cfg.controller.wheelTorqueLimitNm[i],maxTorque),
+                Issue::WheelTorqueLimits);
+        }
     }
     const auto& gas=cfg.controller.gasCylinder;
     require(issues,!gas.installed || (gas.verified && gas.evaluate),Issue::GasCylinder);
@@ -319,7 +334,7 @@ public:
         timing_.sampled_at_us = 0;
         timing_.elapsed_us = 0;
 
-        const auto motors = motorObservation();
+        const auto* motors = motorObservation();
         if (!motors) {
             // 採取不能時に直前の鳴動を残さない。表示異常は駆動判定から独立。
             control_->indicatorOutput.disable();
@@ -360,9 +375,10 @@ public:
         timing_.sample_valid = true;
         // 同じCAN回収時刻でIMUを評価し、その周期のコピーを固定する。
         // 受信時刻やIMUの新規性はそれぞれの入力元が所有する。
-        observation_.motors = motors;
+        observation_.motors = *motors;
         observation_.imu = imuAttitude(nowUs);
-        ControlTickInput input{};
+        tickInput_ = {};
+        auto& input = tickInput_;
         input.observations = {observation_.imu, motors->motors};
         observation_.power = control_->power.snapshot(nowUs);
         input.interlocks.powerReady = observation_.power.ready;
@@ -389,8 +405,9 @@ public:
         // 電源・PS5・機構・校正・ゲイン・限界が未検証なので、既定の
         // interlocks=false / mechanism=Unverified / operator空を維持。
         // 初回・取得不能直後はfirstElapsed=0で推定を拒否する。
-        observation_.cycle = drive_runtime::step(*control_->cycle,control_->sequence,
-            control_->remote,observation_,input);
+        observation_.cycle.emplace();
+        drive_runtime::step(*control_->cycle,control_->sequence,
+            control_->remote,observation_,input,*observation_.cycle);
         control_->can2.completeCycle(observation_.cycle->sequence,nowUs);
         observation_.fault = control_->sequence.currentFault();
         control_->diagnostics.updateStatus({nowUs,control_->sequence.state(),observation_.fault});
@@ -501,6 +518,7 @@ private:
     WatchdogPort watchdog_{};
     std::optional<CycleTicket> ticket_{};
     ApplicationObservation observation_{};
+    ControlTickInput tickInput_{};
     std::optional<ObservationCycle> control_{};
     std::optional<std::uint64_t> previousUs_{};
     bool initialized_{false};

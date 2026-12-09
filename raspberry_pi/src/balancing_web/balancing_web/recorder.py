@@ -28,9 +28,10 @@ class Recorder:
         self._graph = {}
         self._graph_at = None
         self._process = None
-        self._log = None
         self._stop_at = None
         self._term_sent = False
+        self._kill_sent = False
+        self._last_free_at = None
         self._failure = None
         self._phase = "idle"
         self._path = None
@@ -85,6 +86,8 @@ class Recorder:
             self._phase, self._detail = "starting", "start accepted; recorder not yet verified"
             self._exit_code, self._failure, self._stop_at = None, None, None
             self._term_sent = False
+            self._kill_sent = False
+            self._last_free_at = None
             self._wake.set()
 
     def stop(self):
@@ -109,6 +112,7 @@ class Recorder:
             self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
             if self._free() < MIN_FREE_BYTES:
                 raise OSError("insufficient free space")
+            self._last_free_at = time.monotonic()
             # 容量確認の間に停止された場合は起動しない。
             with self._lock:
                 if self._closing or self._phase == "stopping":
@@ -122,7 +126,9 @@ class Recorder:
             args += ["--all-topics"] if mode == "all" else ["--topics", *topics]
             process = self._spawn(args, stdin=subprocess.DEVNULL, stdout=log,
                                   stderr=subprocess.STDOUT, start_new_session=True)
-        except (OSError, ValueError) as exc:
+            log.close()
+            log = None
+        except Exception as exc:
             if log is not None:
                 log.close()
             # 起動失敗時の空ログだけ削除。既存ファイルや診断内容を削除しない。
@@ -137,7 +143,7 @@ class Recorder:
                 self._launching = False
             return
         with self._lock:
-            self._process, self._log = process, log
+            self._process = process
             self._launching = False
             if self._closing or self._phase == "stopping":
                 self._phase, self._detail = "stopping", "waiting for recorder to finalize"
@@ -158,16 +164,13 @@ class Recorder:
                 path, mode, topics = self._path, self._mode, list(self._topics)
         if launch:
             self._launch(path, mode, topics)
-        # _processと_logはworkerだけが変更する。HTTP側はphase変更のみ。
+        # _processはworkerだけが変更する。HTTP側はphase変更のみ。
         p = self._process
         if p is None:
             return
         code = p.poll()
         if code is not None:
             metadata = (self._path / "metadata.yaml").is_file()
-            if self._log is not None:
-                self._log.close()
-                self._log = None
             with self._lock:
                 self._exit_code = code
                 finalized = (self._phase == "stopping" and code == 0 and not self._failure
@@ -180,20 +183,24 @@ class Recorder:
         with self._lock:
             running = self._phase == "running"
         if running:
-            try:
-                if self._free() < MIN_FREE_BYTES:
-                    raise OSError("insufficient free space")
-            except OSError as exc:
-                with self._lock:
-                    self._failure = str(exc)
-                    self._phase, self._detail = "stopping", self._failure
+            now = time.monotonic()
+            if self._last_free_at is None or now - self._last_free_at >= 1.0:
+                self._last_free_at = now
+                try:
+                    if self._free() < MIN_FREE_BYTES:
+                        raise OSError("insufficient free space")
+                except OSError as exc:
+                    with self._lock:
+                        self._failure = str(exc)
+                        self._phase, self._detail = "stopping", self._failure
         sig = None
         with self._lock:
             if self._phase == "stopping":
                 now = time.monotonic()
                 if self._stop_at is None:
                     sig, self._stop_at = signal.SIGINT, now
-                elif now - self._stop_at >= 8:
+                elif now - self._stop_at >= 8 and not self._kill_sent:
+                    self._kill_sent = True
                     self._failure = self._failure or "recorder shutdown timeout"
                     sig = signal.SIGKILL
                 elif now - self._stop_at >= 5 and not self._term_sent:
@@ -205,14 +212,16 @@ class Recorder:
 
     def _run(self):
         while True:
-            self._wake.wait(.1)
-            self._wake.clear()
-            self._tick()
             with self._lock:
                 if self._closing and self._process is None and not self._launching:
                     return
+                active = (self._process is not None or self._launching or
+                          self._phase in ("starting", "running", "stopping"))
+            self._wake.wait(.1 if active else None)
+            self._wake.clear()
+            self._tick()
 
-    def close(self):
+    def close(self, timeout=10):
         """終了を有界に待つ。I/O固着や電断時の確定を成功扱いしない。"""
         with self._lock:
             self._closing = True
@@ -221,6 +230,6 @@ class Recorder:
             elif self._phase == "running":
                 self._phase = "stopping"
             self._wake.set()
-        self._thread.join(timeout=10)
+        self._thread.join(timeout=timeout)
         if self._thread.is_alive():
             raise RuntimeError("recorder shutdown timed out; finalization unverified")

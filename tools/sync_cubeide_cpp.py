@@ -18,6 +18,91 @@ PROJECT = ROOT / "firmware" / "f446" / "balancing_f446"
 
 BENCH_DEFINE = "BALANCING_BENCH_BUILD"
 CONFIG_NAMES = ("Debug", "Release", "BenchDebug")
+CPP_OTHER_FLAGS = ("-fno-math-errno", "-Wdouble-promotion", "-fsingle-precision-constant")
+OPTIMIZATION_BY_CONFIG = {"Debug": "og", "BenchDebug": "og", "Release": "o2"}
+
+
+def build_profile_metadata(cproject: str) -> str:
+    config_pattern = re.compile(r"<cconfiguration\b[^>]*>.*?</cconfiguration>", re.S)
+    for m in reversed(list(config_pattern.finditer(cproject))):
+        block = m.group()
+        name = ET.fromstring(block).find(".//configuration").get("name")
+        target_level = OPTIMIZATION_BY_CONFIG[name]
+        for language in ("c", "cpp"):
+            compiler_key = f"com.st.stm32cube.ide.mcu.gnu.managedbuild.tool.{language}.compiler"
+            tool_pattern = re.compile(
+                rf'(?P<open><tool\b(?=[^>]*superClass="{re.escape(compiler_key)}")[^>]*>)'
+                r"(?P<body>.*?)</tool>",
+                re.DOTALL,
+            )
+
+            def update_tool(tmatch: re.Match[str]) -> str:
+                body = tmatch.group("body")
+                tool_id = ET.fromstring(tmatch.group("open") + "</tool>").get("id")
+                opt_key = compiler_key + ".option.optimization.level"
+                opt_value = f"{opt_key}.value.{target_level}"
+                opt_pattern = re.compile(
+                    rf'<option\b(?=[^>]*superClass="{re.escape(opt_key)}")[^>]*?(?:/>|>.*?</option>)',
+                    re.DOTALL,
+                )
+                opt_match = opt_pattern.search(body)
+                if opt_match:
+                    opt = opt_match.group(0)
+                    if f'value="{opt_value}"' not in opt:
+                        if ' value="' in opt:
+                            repaired = re.sub(r' value="[^"]*"', f' value="{opt_value}"', opt, count=1)
+                        elif opt.endswith("/>"):
+                            repaired = (
+                                opt[:-2]
+                                + f' value="{opt_value}" valueType="enumerated"/>'
+                            )
+                        else:
+                            repaired = opt
+                        body = body[: opt_match.start()] + repaired + body[opt_match.end() :]
+                else:
+                    opt_elem = (
+                        f'<option id="{tool_id}.optimization.level" name="Optimization level" '
+                        f'superClass="{opt_key}" value="{opt_value}" valueType="enumerated"/>'
+                    )
+                    body = "\n" + "\t" * 8 + opt_elem + body
+
+                if name == "Release":
+                    sym_key = compiler_key + ".option.definedsymbols"
+                    sym_pattern = re.compile(
+                        rf'<option\b(?=[^>]*superClass="{re.escape(sym_key)}")[^>]*>.*?</option>',
+                        re.DOTALL,
+                    )
+                    sym_match = sym_pattern.search(body)
+                    if sym_match:
+                        sym_opt = sym_match.group(0)
+                        values = [x.get("value") for x in ET.fromstring(sym_opt)]
+                        if "NDEBUG" not in values:
+                            sym_opt = sym_opt.replace(
+                                "</option>",
+                                "\t" * 9
+                                + '<listOptionValue builtIn="false" value="NDEBUG"/>\n'
+                                + "\t" * 8
+                                + "</option>",
+                            )
+                            body = body[: sym_match.start()] + sym_opt + body[sym_match.end() :]
+                    else:
+                        sym_elem = (
+                            f'<option IS_BUILTIN_EMPTY="false" IS_VALUE_EMPTY="false" '
+                            f'id="{tool_id}.definedsymbols" name="Define symbols (-D)" '
+                            f'superClass="{sym_key}" valueType="definedSymbols">\n'
+                            + "\t" * 9
+                            + '<listOptionValue builtIn="false" value="NDEBUG"/>\n'
+                            + "\t" * 8
+                            + "</option>"
+                        )
+                        body = "\n" + "\t" * 8 + sym_elem + body
+                return tmatch.group("open") + body + "</tool>"
+
+            block, count = tool_pattern.subn(update_tool, block)
+            if count != 1:
+                raise ValueError(f"Expected single {language} compiler in {name}")
+        cproject = cproject[: m.start()] + block + cproject[m.end() :]
+    return cproject
 
 
 def bench_metadata(cproject: str) -> str:
@@ -126,6 +211,7 @@ def cxx_metadata(project: str, cproject: str) -> tuple[str, str]:
                               ("../App/Inc", *hal_paths))
                 options.append(("definedsymbols", "Define symbols (-D)", "definedSymbols",
                                 ("USE_HAL_DRIVER", "STM32F446xx")))
+                options.append(("otherflags", "Other flags", "stringList", CPP_OTHER_FLAGS))
 
             for suffix, name, value_type, values in options:
                 key = compiler_key + ".option." + suffix
@@ -288,7 +374,7 @@ def cxx_metadata(project: str, cproject: str) -> tuple[str, str]:
     if cproject.count(existing_math_lib) != count_configs:
         raise ValueError("Missing C++ libm in build configurations")
 
-    return project, bench_metadata(cproject)
+    return project, build_profile_metadata(bench_metadata(cproject))
 
 
 def audit() -> None:
@@ -353,6 +439,7 @@ def audit() -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fix", action="store_true", help="Repair Eclipse C++ metadata only")
+    parser.add_argument("--check", action="store_true", help="Audit Eclipse C++ metadata without modifying files")
     args = parser.parse_args()
     if args.fix:
         project_path = PROJECT / ".project"

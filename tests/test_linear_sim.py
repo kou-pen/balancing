@@ -266,9 +266,10 @@ class LqrNumericalTests(unittest.TestCase):
         for row in rows[:-1]:
             self.assertLessEqual(abs(row[-1][2]-row[1][2]),0.2+1e-12)
         self.assertAlmostEqual(rows[999][-1][2],measured+0.2)
-        self.assertAlmostEqual(rows[1000][-1][2],measured+0.2*math.exp(-.002/.25))
+        # 目標速度0では現在位置へ指数減衰せず、誤差上限内にクランプした停止位置を保持する。
+        self.assertAlmostEqual(rows[1000][-1][2],measured+0.2)
         self.assertEqual(rows[1000][-1][3],0)
-        self.assertLess(abs(rows[-2][-1][2]-measured),0.0001)
+        self.assertAlmostEqual(rows[-2][-1][2],measured+0.2)
         self.assertIsNone(rows[-1][-1])
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)/"motion.csv"

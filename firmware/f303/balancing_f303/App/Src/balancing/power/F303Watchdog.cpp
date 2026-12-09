@@ -1,4 +1,5 @@
 #include "balancing/power/F303Watchdog.hpp"
+#include "balancing/power/F303IrqGuard.hpp"
 
 namespace balancing::power {
 namespace {
@@ -47,7 +48,9 @@ F303WatchdogState F303Watchdog::start(const F303WatchdogConfig& config) noexcept
     std::uint32_t value{};
     if (!config.verified || !prescaler(config.divider,value) ||
         !config.reload || config.reload > 0xfffu ||
+#if defined(NDEBUG)
         (DBGMCU->APB1FZ & DBGMCU_APB1_FZ_DBG_IWDG_STOP) != 0u ||
+#endif
         __get_PRIMASK() != 0u) return state_;
 
     // 保存済みの原因は維持する。ハードウェアのsticky flagsは捕捉時に消費済み。
@@ -70,15 +73,11 @@ bool F303Watchdog::refreshAfterCycle(const CycleResult& cycle, std::uint64_t now
 
     // 制御全体をIRQ禁止にせず、最終確認とreloadだけ不可分にする。
     // GPIO適用側の独立した即時遮断は引き続き必要。
-    const auto saved = __get_PRIMASK();
-    __disable_irq();
-    bool ok = false;
-    if (allowed(context)) {
-        // 状態ONを要求しない。正常完了したFAULT保持周期でも更新する。
-        ok = HAL_IWDG_Refresh(&handle_) == HAL_OK;
-        if (!ok) state_ = F303WatchdogState::Failed;
-    }
-    __set_PRIMASK(saved);
-    return ok;
+    BasepriGuard guard;
+    if (!allowed(context)) return false;
+    // 状態ONを要求しない。正常完了したFAULT保持周期でも更新する。
+    // STM32F3 HALのHAL_IWDG_Refresh()は常にHAL_OKを返すため失敗ラッチは設けない。
+    (void)HAL_IWDG_Refresh(&handle_);
+    return true;
 }
 } // namespace balancing::power

@@ -1,5 +1,4 @@
 #include "balancing/device/UsbHostPort.hpp"
-#include <limits>
 
 namespace balancing {
 bool UsbHostPort::start(UsbHostConfig config,UsbHostBackend backend) noexcept
@@ -39,8 +38,7 @@ void UsbHostPort::handle(const UsbHostEvent& e,std::uint64_t nowUs) noexcept
         if (wasConnected) {
             ++summary_.faults; loseConnection(e.atUs); return;
         }
-        if (!matchesDualSenseInterface(config_,e.interface) ||
-            generation_==std::numeric_limits<std::uint64_t>::max()) {
+        if (!matchesDualSenseInterface(config_,e.interface)) {
             ++summary_.faults; return;
         }
         ++generation_; serial_=0; reportSequence_=0; lastSubmit_.reset(); lastBoundary_=e.atUs;
@@ -107,9 +105,6 @@ void UsbHostPort::poll(std::uint64_t nowUs) noexcept
         return;
     }
     if (lastSubmit_ && nowUs-*lastSubmit_<static_cast<std::uint64_t>(config_.intervalMs)*1000u) return;
-    if (serial_==std::numeric_limits<std::uint64_t>::max()) {
-        ++summary_.faults; loseConnection(nowUs); return;
-    }
     const UsbTransferToken token{generation_,++serial_};
     submittedAt_=nowUs; lastSubmit_=nowUs;
     // 下位は受付のみ。完了通知が来るまで同じバッファを再使用しない。

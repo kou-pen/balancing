@@ -1,4 +1,5 @@
 #include "balancing/power/F303BoardGpio.hpp"
+#include "balancing/power/F303IrqGuard.hpp"
 #include "main.h"
 
 namespace balancing::power {
@@ -14,28 +15,31 @@ static_assert(enables == (GPIO_PIN_5 | GPIO_PIN_6), "V3 EN pin mapping");
 }
 
 void F303BoardGpio::forceOff() noexcept {
-    // 同一ポートの両ENを一つのHAL reset書込みで落とす。
+    // 同一ポートの両ENを1回のBRR書込みでLow要求する。
     // GPIOレベルとMOSFETの実際の遮断は別である。
-    HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET);
+    GPIOB->BRR = enables;
 }
 
 void F303BoardGpio::captureFalling(std::uint16_t pins) noexcept {
     const auto event = static_cast<std::uint16_t>(pins & safety);
     if (!event) return;
-    const auto saved = __get_PRIMASK();
-    __disable_irq();
+    PrimaskGuard guard;
     // falling IRQなので、すでにHighへ復帰した短いパルスも保存する。
     falling_ = static_cast<std::uint16_t>(falling_ | event);
     forceOff();
-    __set_PRIMASK(saved);
 }
 
 F303GpioInputs F303BoardGpio::takeInputs() noexcept {
     // 一つのIDRから全入力を採取し、保留中のEXTIも見落とさない。
-    // PRはHAL ISRに消費させる。重複報告は許すが停止の消失は許さない。
-    const auto levels = GPIOB->IDR;
-    const auto events = falling_ | (EXTI->PR & safety);
-    falling_ = 0;
+    // PRはHAL ISRに消費させる。falling_の消費はPriority 0 EXTIと排他する。
+    std::uint32_t levels{};
+    std::uint32_t events{};
+    {
+        PrimaskGuard guard;
+        levels = GPIOB->IDR;
+        events = falling_ | (EXTI->PR & safety);
+        falling_ = 0;
+    }
     return {(levels & ESTOP_OK_Pin) != 0u && (events & ESTOP_OK_Pin) == 0u,
             (levels & faults) != faults || (events & faults) != 0u,
             (levels & BRAKE_ACTIVE_Pin) != 0u};
@@ -59,31 +63,39 @@ bool F303BoardGpio::matchesApplied(const BoardOutput& output) const noexcept {
 
 bool F303BoardGpio::apply(const BoardOutput& output, CommitAllowed allowed,
                          void* context) noexcept {
-    const auto saved = __get_PRIMASK();
-    __disable_irq();
+    BasepriGuard busGuard;
     const auto requested = static_cast<std::uint32_t>(
         (output.prechargeOn ? MCU_PRECHARGE_EN_Pin : 0u) |
         (output.mainOn ? MCU_MAIN_EN_Pin : 0u));
     const auto modeOk = [] { return (GPIOB->MODER & modeMask) == outputMode; };
     const auto activeOk = [&] {
-        return activeOutputsVerified_ && allowed && allowed(context) && safetyClear();
+        return activeOutputsVerified_ && allowed && allowed(context);
     };
     // OFFは停止・未検証中でも適用する。ONだけ追加許可とラッチの確認が必要。
     bool ok = output.accepted && modeOk() && (!requested || activeOk());
     if (ok && requested) {
-        // BSRRで両ENのset/resetを一回のレジスタ書込みにまとめる。
-        // 個別HAL書込みで一時的に意図しない出力組を作らない。
-        GPIOB->BSRR = requested | ((static_cast<std::uint32_t>(enables) & ~requested) << 16u);
-        // 書込み中に到着した停止・周期欠落を見逃さない。
-        ok = activeOk() && modeOk() && (GPIOB->ODR & enables) == requested;
+        {
+            // Priority 0 EXTIとの競合を防ぐ極小区間のみPRIMASKを閉じる。
+            PrimaskGuard gpioGuard;
+            if (safetyClear()) {
+                // BSRRで両ENのset/resetを一回のレジスタ書込みにまとめる。
+                GPIOB->BSRR = requested | ((static_cast<std::uint32_t>(enables) & ~requested) << 16u);
+                ok = safetyClear() && (GPIOB->ODR & enables) == requested;
+            } else {
+                ok = false;
+            }
+            if (!ok) forceOff();
+        }
+        // 書込み前後で到着したCAN停止・周期欠落を見逃さない。
+        if (ok && !activeOk()) {
+            ok = false;
+            forceOff();
+        }
     } else {
         forceOff();
-        ok = ok && (GPIOB->ODR & enables) == 0u;
     }
-    if (!ok) forceOff();
     HAL_GPIO_WritePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin,
                       ok && output.ledOn ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    __set_PRIMASK(saved);
     return ok;
 }
 } // namespace balancing::power

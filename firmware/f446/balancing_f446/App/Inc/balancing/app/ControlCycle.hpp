@@ -63,11 +63,15 @@ public:
     ControlCycle(StateEstimator& estimator, RobotSequence& sequence,
                  BalanceControl& control, MotorCommand& converter) noexcept;
 
-    /** @brief 1回だけ周期を実行し、安全結果確定後に数値プレビューを返す。
+    /** @brief 1回だけ周期を実行し、安全結果確定後に数値プレビューを出力先へ書き込む。
      *  @param[in] input 上流が単調時計で採取し今周期に固定した観測・状態。
-     *  @return 欠損周期では部分的な駆動プレビューを返さない。
+     *  @param[out] result 欠損周期では部分的な駆動プレビューを返さない。
      *  @pre 主ループからのみ呼び、各周期に新しい観測時刻を与える。
      *  @warning 本結果を実機へ送ってはならない。ホスト専用DriveCycleの模擬CAN試験に限り符号化・配送する。
+     *  @spec{BOARD-F446-001}
+     */
+    void step(const ControlTickInput& input, ControlTickResult& result) noexcept;
+    /** @brief 互換ラッパ。制御結果の値返しが必要な単体試験向け。
      *  @spec{BOARD-F446-001}
      */
     ControlTickResult step(const ControlTickInput& input) noexcept;

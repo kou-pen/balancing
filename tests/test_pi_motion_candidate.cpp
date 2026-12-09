@@ -37,13 +37,14 @@ int main() {
     gate.invalidate(100200);
     CHECK(!gate.accept({100199,0,0},s,100201));
 
-    // 無効値・上限・float32範囲。丸めで上限を超える場合も拒否する。
+    // 無効値・上限・float32境界。0.1等の設定上限ちょうどはfloat32丸めで落とさない。
     CHECK(!gate.accept({100201,1.001,0},s,100201));
     CHECK(!gate.accept({100202,0,-2.001},s,100202));
     CHECK(!gate.accept({100203,std::numeric_limits<double>::quiet_NaN(),0},s,100203));
     CHECK(!gate.accept({100204,0,std::numeric_limits<double>::infinity()},s,100204));
     MotionCandidate rounding({100000,0.1,2},100);
-    CHECK(!rounding.accept({101,0.1,0},s,101));
+    CHECK(rounding.accept({101,0.1,0},s,101));
+    CHECK(!rounding.accept({102,0.100001,0},s,102));
     MotionCandidate tooWide({100000,std::numeric_limits<double>::max(),2},100);
     CHECK(!tooWide.accept({101,0,0},s,101));
 

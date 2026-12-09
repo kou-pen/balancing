@@ -129,9 +129,45 @@ std::optional<ProtocolId> decodeId(std::uint32_t id) noexcept
 std::optional<MessageSpec> findMessage(std::uint32_t id) noexcept
 {
     // 完全一致のみ。将来の拡張用Register IDを暗黙に許可しない。
-    for (const auto& m : messages)
-        if (pack(m.fields) == id) return m;
-    return std::nullopt;
+    // 35件の固定IDをswitchで直接判定し、毎回の配列線形走査を避ける。
+    switch (id) {
+    case pack(messages[0].fields): return messages[0];
+    case pack(messages[1].fields): return messages[1];
+    case pack(messages[2].fields): return messages[2];
+    case pack(messages[3].fields): return messages[3];
+    case pack(messages[4].fields): return messages[4];
+    case pack(messages[5].fields): return messages[5];
+    case pack(messages[6].fields): return messages[6];
+    case pack(messages[7].fields): return messages[7];
+    case pack(messages[8].fields): return messages[8];
+    case pack(messages[9].fields): return messages[9];
+    case pack(messages[10].fields): return messages[10];
+    case pack(messages[11].fields): return messages[11];
+    case pack(messages[12].fields): return messages[12];
+    case pack(messages[13].fields): return messages[13];
+    case pack(messages[14].fields): return messages[14];
+    case pack(messages[15].fields): return messages[15];
+    case pack(messages[16].fields): return messages[16];
+    case pack(messages[17].fields): return messages[17];
+    case pack(messages[18].fields): return messages[18];
+    case pack(messages[19].fields): return messages[19];
+    case pack(messages[20].fields): return messages[20];
+    case pack(messages[21].fields): return messages[21];
+    case pack(messages[22].fields): return messages[22];
+    case pack(messages[23].fields): return messages[23];
+    case pack(messages[24].fields): return messages[24];
+    case pack(messages[25].fields): return messages[25];
+    case pack(messages[26].fields): return messages[26];
+    case pack(messages[27].fields): return messages[27];
+    case pack(messages[28].fields): return messages[28];
+    case pack(messages[29].fields): return messages[29];
+    case pack(messages[30].fields): return messages[30];
+    case pack(messages[31].fields): return messages[31];
+    case pack(messages[32].fields): return messages[32];
+    case pack(messages[33].fields): return messages[33];
+    case pack(messages[34].fields): return messages[34];
+    default: return std::nullopt;
+    }
 }
 
 bool matchesProtocolFrame(const CanFrame& frame) noexcept

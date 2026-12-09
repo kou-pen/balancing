@@ -119,6 +119,26 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
         self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 0)
 
+    def test_unreceived_stays_unknown_past_stream_limit(self):
+        self.state.update("power", self.report(has_sample=False))
+        self.clock.advance(1_500_000)
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "unknown")
+
+    def test_stream_limit_scales_above_one_second(self):
+        self.state = MonitorState(lambda: self.clock.wall, lambda: self.clock.steady,
+                                  status_limit_us=2_000_000, observation_limit_us=1_500_000)
+        self.clock.advance(1000)
+        self.state.update("power", self.report(state=2))
+        self.state.update("attitude", self.report("attitude", pitch_rad=.25))
+        self.clock.advance(1_200_000)
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
+        self.assertEqual(self.state.snapshot()["attitude"]["quality"], "fresh")
+        self.clock.advance(300_000)
+        self.assertEqual(self.state.snapshot()["attitude"]["quality"], "stale")
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "fresh")
+        self.clock.advance(500_000)
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

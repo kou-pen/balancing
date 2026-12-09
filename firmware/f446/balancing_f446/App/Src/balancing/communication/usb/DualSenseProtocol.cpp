@@ -53,7 +53,7 @@ bool matchesDualSenseInterface(const UsbHostConfig& c,const UsbHostInterface& i)
            i.fullSpeed && i.number==c.interfaceNumber && i.alternate==0u &&
            i.interfaceClass==3u && i.subclass==0u && i.protocol==0u &&
            i.endpointAddress==c.endpointAddress && (i.attributes&3u)==3u &&
-           i.packetBytes==c.packetBytes && i.intervalMs==c.intervalMs;
+           i.packetBytes>=c.reportLength && i.packetBytes<=64u && i.intervalMs>0u;
 }
 
 std::optional<UsbHostInterface> findDualSenseInterface(const UsbHostConfig& c,

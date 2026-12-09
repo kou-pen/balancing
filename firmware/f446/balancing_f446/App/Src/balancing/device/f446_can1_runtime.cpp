@@ -374,9 +374,9 @@ extern "C" bool balancing_f446_can2_snapshot(BF446Can2Snapshot* snapshot)
     return true;
 }
 
-std::optional<balancing::MotorObservationSnapshot> balancing::motorObservation() noexcept
+const balancing::MotorObservationSnapshot* balancing::motorObservation() noexcept
 {
-    return started ? runtime->observation : std::nullopt;
+    return (started && runtime->observation) ? &*runtime->observation : nullptr;
 }
 
 bool balancing::acknowledgeMotorObservation(std::uint64_t generation) noexcept

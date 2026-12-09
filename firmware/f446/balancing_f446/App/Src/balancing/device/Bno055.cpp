@@ -6,7 +6,8 @@ namespace {
 // Bosch BST-BNO055-DS000-18 pp.36,40-41,56,92。非融合モードのACC/GYRは別更新。
 constexpr std::uint8_t drdy = 0x11u;
 constexpr std::uint64_t powerOnWaitUs = 650000u;
-constexpr std::uint64_t legacyPollUs = 10000u; // 旧版の診断読み出し間隔。新規性の証拠ではない。
+constexpr std::uint64_t legacyPollUs = 10000u; // 旧版(0x0311等)の100Hz時間駆動間隔
+constexpr std::uint64_t statusPollUs = 1000u; // DRDYポーリング間隔(I2Cバス占有を抑制)
 constexpr std::uint64_t configWaitUs = 19000u;
 constexpr std::uint64_t runWaitUs = 7000u;
 float signedWord(const std::array<std::uint8_t,18>& bytes, std::size_t i) noexcept
@@ -39,7 +40,7 @@ void Bno055::poll(std::uint64_t nowUs,bool allowRecovery) noexcept
         step_=Step::Page0;
         requestSince_.reset();
         retrySince_.reset();
-        sample_.reset(); ready_=0; lowerBound_=0; drdySupported_=false;
+        sample_.reset(); ready_=0; lowerBound_=0; drdySupported_=false; statusWait_=false;
         return;
     }
     if (step_==Step::PowerOnWait || step_==Step::LegacyWait) {
@@ -66,6 +67,10 @@ void Bno055::poll(std::uint64_t nowUs,bool allowRecovery) noexcept
             step_ = step_ == Step::WaitConfig ? Step::Units : Step::CheckMode;
         }
         return;
+    }
+    if (step_ == Step::Status && statusWait_) {
+        if (nowUs - waitSince_ < statusPollUs) return;
+        statusWait_ = false;
     }
     if (!requestSince_) requestSince_ = nowUs;
     if (nowUs - *requestSince_ >= config_.maxRequestWaitUs) {
@@ -130,25 +135,37 @@ void Bno055::complete(const I2cCompletion& r) noexcept
     case Step::Flush:
         // バースト読み出し中のDRDYが次の同一データを再認定しないように捨てる。
         // read-clear時刻は転送区間内にあるため要求時刻を保守的な下限とする。
-        lowerBound_=r.startedAtUs; ready_=0; step_=Step::Status; break;
+        lowerBound_=r.startedAtUs; ready_=0; statusWait_=false; step_=Step::Status; break;
     case Step::Status:
         ready_ |= r.bytes[0]&drdy;
-        if (ready_==drdy) step_=Step::Data;
-        else if (config_.maxEvidenceWindowUs &&
-                 r.completedAtUs-lowerBound_ >= config_.maxEvidenceWindowUs) step_=Step::Flush;
+        if (ready_==drdy) {
+            statusWait_=false;
+            step_=Step::Data;
+        } else if (config_.maxEvidenceWindowUs &&
+                   r.completedAtUs-lowerBound_ >= config_.maxEvidenceWindowUs) {
+            statusWait_=false;
+            step_=Step::Flush;
+        } else {
+            waitSince_=r.completedAtUs;
+            statusWait_=true;
+        }
         break;
     case Step::Data: {
         TimedImuSample next{};
         for (std::size_t i=0;i<3;++i) {
-            next.value.accel_m_s2[i]=signedWord(r.bytes,2*i)/100.0f;
-            next.value.gyro_rad_s[i]=signedWord(r.bytes,12+2*i)/900.0f;
+            next.value.accel_m_s2[i]=signedWord(r.bytes,2*i)*0.01f;
+            next.value.gyro_rad_s[i]=signedWord(r.bytes,12+2*i)*(1.0f/900.0f);
         }
         next.earliestUs=lowerBound_;
         next.completedAtUs=r.completedAtUs;
         // ACC/GYRの同時刻性は主張しない。窓の妥当性を実測確認した場合だけ利用可。
-        next.newMeasurementProven=drdySupported_ && config_.timingVerified && config_.maxEvidenceWindowUs &&
+        // 0x0314未満(0x0311等)はLegacyWaitの100Hz(>=10ms)経過後の読み出しを新規測定として受理。
+        const bool timedUpdate=drdySupported_ ||
+            (r.startedAtUs>=waitSince_ && r.startedAtUs-waitSince_>=legacyPollUs);
+        next.newMeasurementProven=timedUpdate && config_.timingVerified && config_.maxEvidenceWindowUs &&
             r.completedAtUs-lowerBound_ < config_.maxEvidenceWindowUs;
         sample_=next;
+        statusWait_=false;
         step_=drdySupported_?Step::Flush:Step::LegacyWait;
         waitSince_=r.completedAtUs; break;
     }

@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <limits>
-#include "balancing/communication/C620Codec.hpp"
 
 namespace balancing {
 namespace {
@@ -160,8 +159,7 @@ bool MotorPeriodicTx::queue(CanBus bus,const std::array<CanFrame,4>& frames,
     if ((!rs && bus!=CanBus::Can2) || count!=(rs?4u:1u) || !origin_) return false;
     const std::uint64_t period=rs?4000u:2000u;
     auto& generation=rs?generation1_:generation2_;
-    constexpr auto max=std::numeric_limits<std::uint64_t>::max();
-    if (generation==max || serial_>max-count || now>max-period) return false;
+    if (now>std::numeric_limits<std::uint64_t>::max()-period) return false;
     PeriodicTxBatch batch{++generation,now+period,{}};
     const auto start=rs?0u:4u;
     for (std::size_t i=0;i<count;++i) {
@@ -191,8 +189,8 @@ bool MotorPeriodicTx::queue(CanBus bus,const std::array<CanFrame,4>& frames,
 
 bool MotorPeriodicTx::queueZero(std::uint64_t now) noexcept
 {
-    const auto zero=C620Codec::encodeCurrent({},20.0f);
-    if (!zero || !queue(CanBus::Can2,{*zero},1,now)) return false;
+    constexpr CanFrame zero{0x200u,{},8u,false};
+    if (!queue(CanBus::Can2,{zero},1,now)) return false;
     // 駆動中でも停止用ゼロは駆動指令の証跡にしない。
     queuedDriving_[4]=false;
     queuedZero_=true;
