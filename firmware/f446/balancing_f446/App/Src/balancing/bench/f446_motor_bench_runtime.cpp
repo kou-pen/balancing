@@ -7,7 +7,7 @@ namespace {
 constexpr auto notifications=CAN_IT_TX_MAILBOX_EMPTY | CAN_IT_RX_FIFO0_MSG_PENDING |
     CAN_IT_RX_FIFO0_OVERRUN | CAN_IT_BUSOFF | CAN_IT_ERROR;
 // 実機IDや上限を推測で設定しない。検証済み設定への変更は別承認。
-// このビルドにrequestPulseの入口は存在しない。
+// 既定は無効。物理操作元からの入力も既定は接続しない。
 constexpr MotorBenchConfig boardConfig{};
 
 bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
@@ -112,9 +112,9 @@ extern "C" bool balancing_f446_bench_capture_irq(std::uint8_t bus)
     runtime->port.captureInterrupt(runtime->clock.sample());
     return true;
 }
-void balancing::serviceCanBench(std::uint32_t sequence,MotorBench::Operation operation) noexcept
+balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequence,BenchOperation operation) noexcept
 {
-    if (!started) return;
+    if (!started) return (operation.start || operation.stop)?BenchOperationResult::Rejected:BenchOperationResult::None;
     auto& r=*runtime;
     const auto now=r.clock.sample();
     // 周期番号とDWT進行を別に確認する。停止処理は故障後も継続する。
@@ -132,15 +132,27 @@ void balancing::serviceCanBench(std::uint32_t sequence,MotorBench::Operation ope
     const CycleTicket ticket{sequence,now};
     const bool begun=r.health.begin(ticket);
     r.sequence=sequence;r.lastUs=now;
-    r.bench.poll(now,begun && operationAllowed?operation:nullptr);
+    // 連続性のない周期の開始だけ捨てる。明示停止は欠落周期でも処理する。
+    const bool rejectedStart=operation.start && !operation.stop && !(begun && operationAllowed);
+    if (!(begun && operationAllowed)) operation.start=false;
+    const auto result=r.bench.poll(now,operation);
     // CAN回収・停止処理を終えた周期のみ。FAULT中でも処理継続は健全。
     if (begun) {
         if (const auto proof=r.health.complete(ticket,r.clock.sample(),true))
             (void)r.watchdog.refresh(*proof);
     }
+    return rejectedStart?BenchOperationResult::Rejected:result;
 }
 
-// 実機の入力割当は未確定。通常のC入口から操作を渡さない。
-extern "C" void balancing_f446_bench_service(std::uint32_t sequence)
-{ balancing::serviceCanBench(sequence,nullptr); }
+// 実機の入力割当は未確定。生成mainは既定で操作なしを渡す。
+extern "C" BF446_BenchResult balancing_f446_bench_service(std::uint32_t sequence,bool start,bool stop,float output)
+{
+    using namespace balancing;
+    switch (serviceCanBench(sequence,{start,stop,output})) {
+    case BenchOperationResult::None: return BF446_BENCH_NO_OPERATION;
+    case BenchOperationResult::Started: return BF446_BENCH_STARTED;
+    case BenchOperationResult::StopRequested: return BF446_BENCH_STOP_REQUESTED;
+    default: return BF446_BENCH_REJECTED;
+    }
+}
 #endif

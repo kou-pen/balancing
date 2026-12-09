@@ -7,6 +7,16 @@
 #include "balancing/device/C620Motor.hpp"
 
 namespace balancing {
+/** @brief 一周期限りの明示操作。停止と開始が同時なら停止を優先。
+ * @note 保持・再送しない。outputは選択軸のNmまたはA。
+ * @spec{BEHAV-001}
+ */
+struct BenchOperation { bool start{},stop{}; float output{}; };
+/** @brief 操作処理結果。StopRequested/Startedは物理停止・回転の証明ではない。
+ * @spec{BEHAV-001}
+ */
+enum class BenchOperationResult : std::uint8_t { None, Rejected, Started, StopRequested };
+
 /** @brief 単独の試運転対象。通常の4脚2輪の状態機械とは独立。
  * @spec{BEHAV-001}
  */
@@ -52,15 +62,12 @@ public:
      * @spec{BEHAV-001}
      */
     bool requestPulse(float output,std::uint64_t nowUs) noexcept;
-    /** @brief CAN回収・期限確認・最大1件の送信を主ループで進める。
+    /** @brief CAN回収・保護判定後、送信予約前に当該周期の操作を一度だけ処理する。
+     * @note 既定は操作なし。拒否した開始を保存しない。停止優先。
      * @spec{BOARD-F446-001}
-     */
-    using Operation=void(*)(MotorBench&,std::uint64_t) noexcept;
-    /** @brief 回収・保護判定後、送信前にその周期の明示操作を一度だけ渡す。
-     * @note 既定nullptr。呼出側は新規操作のみ渡し、停止を開始より優先する。
      * @spec{BEHAV-001}
      */
-    void poll(std::uint64_t nowUs,Operation operation=nullptr) noexcept;
+    BenchOperationResult poll(std::uint64_t nowUs,BenchOperation operation={}) noexcept;
     /** @brief 旧非ゼロの終端を待ち、Type4または電流ゼロを優先する。FAULTは解除しない。
      * @spec{BEHAV-001}
      */
@@ -116,11 +123,12 @@ bool startCanBench(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2,
  * @spec{BOARD-F446-001}
  */
 bool bindBenchWatchdog(WatchdogConfig) noexcept;
-/** @brief 番号付き主ループ処理。操作は当該周期だけ、実機C ABIはnullptr固定。
+/** @brief 番号付き主ループ処理。開始は連続周期だけ、停止は欠落時も優先。
+ * @note 入力は当該呼出しだけ。物理操作元・設定は別途検証する。
  * @spec{BOARD-F446-001}
  * @spec{BEHAV-001}
  */
-void serviceCanBench(std::uint32_t sequence,MotorBench::Operation operation=nullptr) noexcept;
+BenchOperationResult serviceCanBench(std::uint32_t sequence,BenchOperation operation={}) noexcept;
 /** @brief 試運転の状態コピー。起動失敗時は空。主ループのみ。
  * @spec{BOARD-F446-001}
  */
