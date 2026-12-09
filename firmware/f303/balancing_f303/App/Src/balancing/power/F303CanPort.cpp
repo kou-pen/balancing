@@ -331,9 +331,13 @@ CanTxSubmitResult F303CanPort::submitValidated(const CanFrame& frame, bool emerg
     inspectTx();
     if (txUnusable_ || recovering_) return CanTxSubmitResult::NotReady;
     // 取消は非同期。終端を観測するまでは他の空きにも新規送信しない。
-    for (const auto& slot : tx_)
+    // 全3スロットが未回収のときも、HAL_CAN_AddTxMessageが旧RQCPを上書きする前にBusyを返す。
+    bool hasFreeSlot = false;
+    for (const auto& slot : tx_) {
         if (slot.cancelling) return CanTxSubmitResult::Busy;
-    if (!HAL_CAN_GetTxMailboxesFreeLevel(can_)) return CanTxSubmitResult::Busy;
+        if (!slot.active) hasFreeSlot = true;
+    }
+    if (!hasFreeSlot || !HAL_CAN_GetTxMailboxesFreeLevel(can_)) return CanTxSubmitResult::Busy;
     CAN_TxHeaderTypeDef header{};
     header.ExtId = frame.id;
     header.IDE = CAN_ID_EXT;
@@ -351,17 +355,14 @@ CanTxSubmitResult F303CanPort::submitValidated(const CanFrame& frame, bool emerg
         txUnusable_ = true;
         return CanTxSubmitResult::NotReady;
     }
-    // inspectTx()とHAL_CAN_AddTxMessage()の間で前回TXが完了していた場合、
-    // 非常停止/Bus-Off回復を発動せず、そのメールボックスの終端をここで回収する。
+    // inspectTx()とHAL_CAN_AddTxMessage()の極小窓で前回TXが完了していた場合、
+    // bxCANはTXRQ=1書込みで旧RQCP/TXOKを自動クリアするため、ここでRQCPに触れると
+    // 新規TXの終端を消してしまう。非常停止/Bus-Off回復は起こさず旧スロットのみ保守的に
+    // 未確認失敗扱いとして通知再生成を促し、新規TXスロットへ引き継ぐ。
     if (tx_[index].active) {
-        if (__HAL_CAN_GET_FLAG(can_, rqcp[index])) {
-            reconcileMailbox(index, acceptedMs);
-        } else {
-            events_.failed |= 1u << index;
-            events_.emergencyLost |= tx_[index].emergency;
-            events_.statusLost |= tx_[index].status;
-            tx_[index] = {};
-        }
+        events_.failed |= 1u << index;
+        events_.emergencyLost |= tx_[index].emergency;
+        events_.statusLost |= tx_[index].status;
     }
     tx_[index] = {true, false, acceptedMs, 0, emergency, status, safeStatus};
     return CanTxSubmitResult::Accepted;
