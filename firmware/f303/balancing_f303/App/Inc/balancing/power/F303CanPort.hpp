@@ -66,6 +66,11 @@ public:
      */
     void observeBusOff() noexcept;
 
+    /** @brief CANエラーIRQからの通知を処理し、sticky FIFO0オーバーランを消費してBOFを確認する。
+     * @spec{PROTO-PWR-001}
+     */
+    void onError() noexcept;
+
     /** @brief 一度だけ消費する周期入力。新規受信と排他して呼ぶ。
      * @spec{PROTO-PWR-001}
      */
@@ -80,6 +85,13 @@ public:
      * @spec{PROTO-PWR-001}
      */
     bool shutdownPending() const noexcept { return pending_.shutdown != PowerCommand::None; }
+
+    /** @brief 監視中のTXメールボックスまたは通信回復状態が残っているか。
+     * @spec{PROTO-PWR-001}
+     */
+    bool hasActiveTx() const noexcept {
+        return recovering_ || txUnusable_ || tx_[0].active || tx_[1].active || tx_[2].active;
+    }
 
     /** @brief 既存メールボックスへの取消要求。取消完了とは区別する。
      * @spec{PROTO-PWR-001}
@@ -96,14 +108,10 @@ public:
      */
     F303TxEvents serviceTx() noexcept;
 
-    /** @brief 当該周期のF303送信候補1枚をHALメールボックスに投入。
-     * @param frame GPIO適用と停止ラッチ再確認後の最新候補。
+    /** @brief 当該周期の内部codec生成済み候補1枚をHALメールボックスに投入。
+     * @param candidate 型付きcodecから生成された候補。
      * @return Acceptedはメールボックス受付のみ。Busy時に蓄積・再送しない。
      * @warning このポートが唯一のTX所有者であること。TME割込は使用しない。
-     * @spec{PROTO-PWR-001}
-     */
-    CanTxSubmitResult submit(const CanFrame& frame) noexcept;
-    /** @brief 内部codecで生成済みの候補を再デコードせず受付ける。
      * @spec{PROTO-PWR-001}
      */
     CanTxSubmitResult submit(const PowerTxCandidate& candidate) noexcept;
@@ -129,6 +137,7 @@ private:
     CanTxSubmitResult submitValidated(const CanFrame& frame, bool emergency, bool status, bool safeStatus) noexcept;
     void beginRecovery() noexcept;
     bool finishRecovery() noexcept;
+    void reconcileMailbox(unsigned index, std::uint32_t now) noexcept;
     void inspectTx() noexcept;
     void requestCancel(std::uint32_t mask) noexcept;
 };

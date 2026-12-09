@@ -1,5 +1,5 @@
 #pragma once
-#include "stm32f3xx_hal.h"
+#include "balancing/power/F303IrqGuard.hpp"
 #include <cstdint>
 
 namespace balancing::power {
@@ -11,30 +11,38 @@ namespace balancing::power {
 class F303Clock final {
 public:
     bool start() noexcept {
-        if (!SystemCoreClock || SystemCoreClock%1000000u ||
-            (DWT->CTRL&DWT_CTRL_NOCYCCNT_Msk)) return false;
+        if (!SystemCoreClock || SystemCoreClock % 1000000u) return false;
         CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        __DSB();
+        if (DWT->CTRL & DWT_CTRL_NOCYCCNT_Msk) return false;
         DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
-        if (!(DWT->CTRL&DWT_CTRL_CYCCNTENA_Msk)) return false;
-        cyclesPerUs_=SystemCoreClock/1000000u;
-        lastCycle_=DWT->CYCCNT;
-        elapsedCycles_=0;
+        __DSB();
+        if (!(DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk)) return false;
+        cyclesPerUs_ = SystemCoreClock / 1000000u;
+        lastCycle_ = DWT->CYCCNT;
+        elapsedUs_ = 0;
+        remCycles_ = 0;
         return true;
     }
 
-    /** @brief 起動成功後に呼ぶ。IRQと主ループの64bit積算を短い排他で保護。 */
+    /** @brief 起動成功後に呼ぶ。32bit除算のみで64bit軟除算を回避し、短い排他で保護。 */
     std::uint64_t sample() noexcept {
-        const auto mask=__get_PRIMASK();
-        __disable_irq();
-        const auto count=DWT->CYCCNT;
-        elapsedCycles_+=static_cast<std::uint32_t>(count-lastCycle_);
-        lastCycle_=count;
-        const auto elapsed=elapsedCycles_;
-        __set_PRIMASK(mask);
-        return elapsed/cyclesPerUs_;
+        BasepriGuard guard;
+        const auto count = DWT->CYCCNT;
+        const auto delta = static_cast<std::uint32_t>(count - lastCycle_);
+        lastCycle_ = count;
+        std::uint32_t q = delta / cyclesPerUs_;
+        std::uint32_t rem = remCycles_ + (delta - q * cyclesPerUs_);
+        if (rem >= cyclesPerUs_) {
+            ++q;
+            rem -= cyclesPerUs_;
+        }
+        remCycles_ = rem;
+        elapsedUs_ += q;
+        return elapsedUs_;
     }
 private:
-    std::uint32_t cyclesPerUs_{1},lastCycle_{};
-    std::uint64_t elapsedCycles_{};
+    std::uint32_t cyclesPerUs_{1}, lastCycle_{}, remCycles_{};
+    std::uint64_t elapsedUs_{};
 };
 } // namespace balancing::power

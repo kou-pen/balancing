@@ -1,23 +1,24 @@
 #include "balancing/power/PowerMonitor.hpp"
 
 #include <cmath>
-#include <limits>
 
 namespace balancing::power {
 namespace {
 
 bool validCalibration(const AdcCalibration& c, bool voltage) noexcept {
     // 電圧は正方向、電流は回路の極性を含めて校正可能。ゼロ係数は禁止。
-    return c.minCount < c.maxCount && std::isfinite(c.scale) &&
-           std::isfinite(c.offset) && (voltage ? c.scale > 0.0F : c.scale != 0.0F);
+    if (c.minCount >= c.maxCount || !std::isfinite(c.scale) || !std::isfinite(c.offset) ||
+        !(voltage ? c.scale > 0.0F : c.scale != 0.0F))
+        return false;
+    // 線形変換の端点（minCount/maxCount）がfloat有限値なら任意の中間rawも有限値。
+    const float lo = static_cast<float>(c.minCount) * c.scale + c.offset;
+    const float hi = static_cast<float>(c.maxCount) * c.scale + c.offset;
+    return std::isfinite(lo) && std::isfinite(hi);
 }
 
 bool convert(const AdcCalibration& c, std::uint16_t raw, float& value) noexcept {
     if (raw < c.minCount || raw > c.maxCount) return false;
-    // 中間値のオーバーフローを明示的に検査してからfloatへ戻す。
-    const double physical = static_cast<double>(raw) * c.scale + c.offset;
-    if (!std::isfinite(physical) || std::fabs(physical) > std::numeric_limits<float>::max()) return false;
-    value = static_cast<float>(physical);
+    value = static_cast<float>(raw) * c.scale + c.offset;
     return std::isfinite(value);
 }
 
@@ -37,7 +38,7 @@ bool PowerMonitor::validConfig(const PowerMonitorConfig& config_) noexcept {
            config_.minOnBusV > 0.0F && config_.maxBusV > config_.minOnBusV &&
            std::isfinite(config_.maxAbsCurrentA) && config_.maxAbsCurrentA > 0.0F &&
            config_.overcurrentHoldUs > 0 && config_.observationMaxAgeUs > 0 &&
-           std::isfinite(config_.busZeroToleranceV) && config_.busZeroToleranceV>=0 &&
+           std::isfinite(config_.busZeroToleranceV) && config_.busZeroToleranceV >= 0.0F &&
            config_.busZeroToleranceV<config_.minOnBusV;
 }
 
@@ -70,7 +71,7 @@ PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState stat
         return {};
     }
     // ゼロ近傍のみ校正誤差として扱う。ONの低電圧保護はそのまま。
-    if (out.driveBusVoltageV<0) out.driveBusVoltageV=0;
+    if (out.driveBusVoltageV < 0.0F) out.driveBusVoltageV = 0.0F;
     if (gap) currentHolding_ = false;
     if (newSample) {
         seenSample_ = true;

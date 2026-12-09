@@ -62,6 +62,10 @@ static inline void exception_power_off(void)
     GPIOB->BRR = (uint32_t)(MCU_PRECHARGE_EN_Pin | MCU_MAIN_EN_Pin);
     __DSB();
   }
+  if (__HAL_RCC_GPIOA_IS_CLK_ENABLED())
+  {
+    GPIOA->BRR = LED_STATUS_Pin;
+  }
 }
 /* USER CODE END 0 */
 

@@ -3,6 +3,7 @@
 #include "balancing/power/F303Startup.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing/power/F303Clock.hpp"
+#include "balancing/power/F303IrqGuard.hpp"
 #include <cstdint>
 #include <limits>
 
@@ -33,9 +34,11 @@ volatile std::uint32_t pendingTicks{};
 balancing::power::F303Clock clock{};
 
 // いずれも短いIRQ排他内から呼ぶ。新規周期に古い結果を適用しない。
-bool cycleCurrent() noexcept {
-    return runtimeStarted && pendingTicks == 0 && timerHandle &&
-           !__HAL_TIM_GET_FLAG(timerHandle, TIM_FLAG_UPDATE);
+// 次周期通知1件は追いつき可能。2件以上の滞留は従来通り遮断。
+bool tickWindowValid() noexcept {
+    const auto queued = pendingTicks +
+        ((timerHandle && __HAL_TIM_GET_FLAG(timerHandle, TIM_FLAG_UPDATE)) ? 1u : 0u);
+    return runtimeStarted && timerHandle && pendingTicks <= 1u && queued <= 1u;
 }
 bool activeCommitAllowed(void*) noexcept {
     // 通常CANフレームを未読というだけでFAULTにしない。停止は採取して判定する。
@@ -43,9 +46,7 @@ bool activeCommitAllowed(void*) noexcept {
     // completionStillValidからも呼ばれる。FIFOを自分で空にした停止は
     // RX IRQを待たず遮断し、次周期の状態遷移用ラッチを保持する。
     if (canPort.shutdownPending()) boardGpio.forceOff();
-    // 次周期通知1件は追いつき可能。2件以上の滞留は従来通り遮断。
-    const auto queued=pendingTicks+((timerHandle && __HAL_TIM_GET_FLAG(timerHandle,TIM_FLAG_UPDATE))?1u:0u);
-    return runtimeStarted && timerHandle && pendingTicks<=1 && queued<=1 &&
+    return tickWindowValid() &&
            !inputError && adcHandle &&
            !__HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR) && canHandle &&
            canHandle->State == HAL_CAN_STATE_LISTENING &&
@@ -58,7 +59,7 @@ bool applyBoard(void* context, const balancing::power::BoardOutput& output) noex
     return true;
 }
 bool completionStillValid(void* context) noexcept {
-    if (!context || !cycleCurrent()) return false;
+    if (!context || !tickWindowValid()) return false;
     const auto& applied = *static_cast<const balancing::power::BoardOutput*>(context);
     // FAULT保持周期ではOFF適用の一致で成立。ADC異常・物理ESTOPが
     // 残っていても毎回リセットする設計にはしない。
@@ -109,10 +110,10 @@ bool balancing::power::startF303Runtime(const F303RuntimeConfig& config,ADC_Hand
     // main前の固定構築ではリセット原因を渡せない。捕捉済み原因をここで確定する。
     auto appConfig = config.application;
     appConfig.resetCause = watchdog.resetCause(config.batteryResetFlags);
-    const auto saved=__get_PRIMASK();
-    __disable_irq();
-    boardGpio.configureOutputs(config.application.powerPinsVerified);
-    __set_PRIMASK(saved);
+    {
+        balancing::power::BasepriGuard guard;
+        boardGpio.configureOutputs(config.application.powerPinsVerified);
+    }
     canEnabled=config.canEnabled;
     application.emplace(appConfig);
     // IRQからは観測・停止だけを受け付け、Applicationは起動成功後に実行。
@@ -123,12 +124,10 @@ bool balancing::power::startF303Runtime(const F303RuntimeConfig& config,ADC_Hand
         reinterpret_cast<std::uint32_t*>(const_cast<std::uint16_t*>(dmaSamples)),
         canPort, watchdog);
     if (!runtimeStarted) {
-        const auto saved = __get_PRIMASK();
-        __disable_irq();
+        balancing::power::BasepriGuard guard;
         canHandle = nullptr;
         adcHandle = nullptr;
         timerHandle = nullptr;
-        __set_PRIMASK(saved);
     }
     return runtimeStarted;
 }
@@ -154,22 +153,18 @@ extern "C" void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* timer) {
 extern "C" void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef* can) {
     if (can != canHandle) return;
     // SCEとRX IRQは優先度が異なるため、受信バッチと欠落フラグの更新を排他。
-    const auto primask = __get_PRIMASK();
-    __disable_irq();
+    // BASEPRIを使用し、Priority 0 EXTIは遮断しない。
+    balancing::power::BasepriGuard guard;
     canPort.capture();
     // 明示停止は次のApplication周期を待たず出力を落とす。イベント自体は保持。
     if (canPort.shutdownPending()) boardGpio.forceOff();
-    __set_PRIMASK(primask);
 }
 extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
     if (can != canHandle) return;
-    const auto primask = __get_PRIMASK();
-    __disable_irq();
-    if (HAL_CAN_GetError(can) & HAL_CAN_ERROR_RX_FOV0) canPort.markRxLost();
-    // ABOM復帰前に旧送信を取消すためBOF通知でも直ちに処理する。
-    canPort.observeBusOff();
+    balancing::power::BasepriGuard guard;
+    // RX_FOV0のsticky消費とBOFによる即時取消を排他内で処理する。
+    canPort.onError();
     if (canPort.shutdownPending()) boardGpio.forceOff();
-    __set_PRIMASK(primask);
 }
 
 extern "C" void HAL_GPIO_EXTI_Callback(std::uint16_t pins) {
@@ -177,77 +172,71 @@ extern "C" void HAL_GPIO_EXTI_Callback(std::uint16_t pins) {
 }
 
 extern "C" void balancing_f303_poll(void) {
-    // 起動失敗後やIWDG更新失敗後に制御を再開しない。
+    // 起動失敗後は制御を再開しない。
     if (!runtimeStarted || !application) return;
-    // Cortex-M4単一コアでIRQ更新とスナップショットを排他する。
-    const auto primask = __get_PRIMASK();
-    __disable_irq();
-    const auto ticks = pendingTicks;
-    pendingTicks = 0;
-    // 周期がない間に停止パルスを消費しない。
-    const auto gpio = ticks ? boardGpio.takeInputs() : balancing::power::F303GpioInputs{};
-    // ADC観測と同じDWT時計。64bit時刻もIRQ排他内でコピーする。
-    const auto now = clock.sample();
-    const auto stamp = observedUs;
-    // DMA callbackより先にメインが周期を処理するケースも拒否する。
-    if (adcHandle && __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR)) rejectAdc();
-    const bool adcFailed=inputError;
-    const bool valid = observedValid && !adcFailed;
-    const std::uint16_t imon = observed[0], vbat = observed[1], drive = observed[2];
-    __set_PRIMASK(primask);
-    // TX終端と期限はタイマ通知がない主ループでも回収する。
-    if (!ticks) {
-        const auto saved = __get_PRIMASK();
-        __disable_irq();
-        if (adcFailed) canPort.cancelForShutdown();
+    // 周期通知がない間はDWT時計を読まず、ADC異常・TX監視がない限りIRQ遮断も省く。
+    if (pendingTicks == 0u) {
+        const bool ovr = adcHandle && __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR);
+        if (!inputError && !ovr && !canPort.hasActiveTx()) return;
+        balancing::power::BasepriGuard guard;
+        if (ovr) rejectAdc();
+        if (inputError) canPort.cancelForShutdown();
         const auto tx = canPort.serviceTx();
         if (canPort.shutdownPending()) boardGpio.forceOff();
         application->retryNotifications(tx.emergencyLost, tx.statusLost);
-        __set_PRIMASK(saved);
         return;
     }
     CycleInput input{};
-    input.pendingTicks = ticks;
-    input.nowUs = now;
-    input.adc = {valid && stamp <= now, vbat, drive, imon, stamp};
-    input.estopOk = gpio.estopOk;
-    // OFF中もADC異常をFAULTへ遷移させ、自動起動意図を破棄する。
-    input.hardwareFault = gpio.hardwareFault || adcFailed;
-    input.shutdownPending = !gpio.estopOk || gpio.hardwareFault || adcFailed;
+    bool adcFailed = false;
+    {
+        // Cortex-M4単一コアでPriority 1以上のIRQ更新とスナップショットを排他する。
+        balancing::power::BasepriGuard guard;
+        const auto ticks = pendingTicks;
+        pendingTicks = 0;
+        const auto gpio = ticks ? boardGpio.takeInputs() : balancing::power::F303GpioInputs{};
+        // ADC観測と同じDWT時計。64bit時刻もIRQ排他内でコピーする。
+        const auto now = clock.sample();
+        const auto stamp = observedUs;
+        // DMA callbackより先にメインが周期を処理するケースも拒否する。
+        if (adcHandle && __HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR)) rejectAdc();
+        adcFailed = inputError;
+        const bool valid = observedValid && !adcFailed;
+        const std::uint16_t imon = observed[0], vbat = observed[1], drive = observed[2];
+        input.pendingTicks = ticks;
+        input.nowUs = now;
+        input.adc = {valid && stamp <= now, vbat, drive, imon, stamp};
+        input.estopOk = gpio.estopOk;
+        // OFF中もADC異常をFAULTへ遷移させ、自動起動意図を破棄する。
+        input.hardwareFault = gpio.hardwareFault || adcFailed;
+        input.shutdownPending = !gpio.estopOk || gpio.hardwareFault || adcFailed;
+    }
     // BRAKE_ACTIVEは観測のみ。主電源導通の代替にはしない。
     // 当該周期の適用成功証跡を送信/IWDGの再確認に共用し、持ち越さない。
     balancing::power::BoardOutput applied{};
-    const auto result = balancing::power::runF303CanCycle(*application, canPort, input,
+    balancing::power::F303CanCycleResult result{};
+    balancing::power::runF303CanCycle(*application, canPort, input, result,
         applyBoard, canCommitAllowed, forceOff, &applied);
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied);
     // 異常を状態機械へ伝え、物理OFF適用を確認してからのみ計測を再開。
     // 復旧してもFAULTは保持。新しい有効観測と明示ONが別途必要。
-    const auto recoveryMask=__get_PRIMASK();
-    __disable_irq();
-    const bool recoverAdc=adcFailed && input.nowUs>=nextAdcRetryUs && adcHandle &&
-        result.cycle.completed && !applied.prechargeOn && !applied.mainOn &&
-        boardGpio.matchesApplied(applied) && watchdog.state()!=balancing::power::F303WatchdogState::Failed;
-    __set_PRIMASK(recoveryMask);
+    bool recoverAdc = false;
+    {
+        balancing::power::BasepriGuard guard;
+        recoverAdc = adcFailed && input.nowUs >= nextAdcRetryUs && adcHandle &&
+            result.cycle.completed && !applied.prechargeOn && !applied.mainOn &&
+            boardGpio.matchesApplied(applied) &&
+            watchdog.state() != balancing::power::F303WatchdogState::Failed;
+    }
     if (recoverAdc) {
-        nextAdcRetryUs=input.nowUs+100000u;
-        const bool restarted=balancing::power::restartF303Adc(*adcHandle,
+        nextAdcRetryUs = input.nowUs + 100000u;
+        const bool restarted = balancing::power::restartF303Adc(*adcHandle,
             reinterpret_cast<std::uint32_t*>(const_cast<std::uint16_t*>(dmaSamples)));
-        const auto saved=__get_PRIMASK();
-        __disable_irq();
-        observedValid=false;
-        inputError=!restarted;
+        balancing::power::BasepriGuard guard;
+        observedValid = false;
+        inputError = !restarted;
         if (restarted) {
             HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
             HAL_NVIC_EnableIRQ(ADC1_2_IRQn);
         }
-        __set_PRIMASK(saved);
-    }
-    if (watchdog.state() == balancing::power::F303WatchdogState::Failed) {
-        const auto saved = __get_PRIMASK();
-        __disable_irq();
-        boardGpio.forceOff();
-        canPort.cancelPending();
-        runtimeStarted = false;
-        __set_PRIMASK(saved);
     }
 }

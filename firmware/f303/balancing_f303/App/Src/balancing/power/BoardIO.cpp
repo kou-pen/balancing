@@ -1,4 +1,5 @@
 #include "balancing/power/BoardIO.hpp"
+#include <limits>
 
 namespace balancing::power {
 namespace {
@@ -39,26 +40,41 @@ BoardOutput BoardIO::evaluate(const PowerOutput& request, const BoardInterlock& 
     // 拒否された能動出力をON表示しない。表示状態はControllerの状態を変更しない。
     // 拒否時はFAULT表示。正常OFFとFAULTは電源出力が同じでも表示で区別する。
     const PowerState display = out.accepted ? request.state : PowerState::Fault;
+    const std::uint32_t half = display == PowerState::Precharge ? 250000u : 100000u;
+    constexpr auto maxUs = std::numeric_limits<std::uint64_t>::max();
     if (!ledStarted_ || !clockOk || display != ledState_) {
         ledStarted_ = true;
         ledState_ = display;
-        ledSinceUs_ = nowUs;
+        ledOn_ = display != PowerState::Off;
+        if (display == PowerState::Precharge || display == PowerState::Fault) {
+            ledNextToggleUs_ = nowUs <= maxUs - half ? nowUs + half : maxUs;
+        }
+    } else if (display == PowerState::Precharge || display == PowerState::Fault) {
+        // 2 Hz(半周期250 ms) / 5 Hz(半周期100 ms)。64bit剰余(__aeabi_uldivmod)を使わず位相を進める。
+        if (nowUs >= ledNextToggleUs_) {
+            const auto over = nowUs - ledNextToggleUs_;
+            if (over < 4u * half) {
+                while (nowUs >= ledNextToggleUs_) {
+                    ledOn_ = !ledOn_;
+                    if (ledNextToggleUs_ > maxUs - half) {
+                        ledNextToggleUs_ = maxUs;
+                        break;
+                    }
+                    ledNextToggleUs_ += half;
+                }
+            } else if (over <= std::numeric_limits<std::uint32_t>::max() - half) {
+                const std::uint32_t steps = static_cast<std::uint32_t>(over) / half + 1u;
+                if (steps & 1u) ledOn_ = !ledOn_;
+                const std::uint64_t advance = static_cast<std::uint64_t>(steps) * half;
+                ledNextToggleUs_ = ledNextToggleUs_ <= maxUs - advance ? ledNextToggleUs_ + advance : maxUs;
+            } else {
+                ledOn_ = true;
+                ledNextToggleUs_ = nowUs <= maxUs - half ? nowUs + half : maxUs;
+            }
+        }
     }
     if (clockOk) lastUs_ = nowUs;
-    // 逆行中は減算をしない。次の正常時刻まで拒否を維持する。
-    const auto elapsed = nowUs - ledSinceUs_;
-    switch (display) {
-    case PowerState::Off: out.ledOn = false; break;
-    case PowerState::On: out.ledOn = true; break;
-    case PowerState::Precharge:
-        // 2 Hz、周期500 ms。状態遷移時は点灯から開始し、待機処理は不要。
-        out.ledOn = elapsed % 500000u < 250000u;
-        break;
-    case PowerState::Fault:
-        // 5 Hz、周期200 ms。長時間経過も剰余だけで位相を算出する。
-        out.ledOn = elapsed % 200000u < 100000u;
-        break;
-    }
+    out.ledOn = ledOn_;
     return out;
 }
 
