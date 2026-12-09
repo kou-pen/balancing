@@ -2,10 +2,21 @@
 
 #include "balancing/communication/can/CanTypes.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 
 namespace balancing {
+
+/** @brief 実機FWと照合したType24 ONペイロード。既定は未検証。
+ * @note timeoutUsは4軸一括要求の期限。CAN送信完了は設定適用の証明ではない。
+ * @spec{PROTO-RS06-001}
+ */
+struct Rs06PeriodicReportConfig {
+    std::array<std::uint8_t,8> enablePayload{};
+    std::uint64_t timeoutUs{};
+    bool verified{};
+};
 
 enum class Rs06Command : std::uint8_t { Enable, Stop };
 enum class Rs06Report : std::uint8_t { Status = 2, Periodic = 24 };
@@ -47,6 +58,11 @@ public:
      * @warning 駆動許可・物理上限は上位の責務。
      */
     static std::optional<CanFrame> encodeTorque(std::uint8_t motorId,float torqueNm) noexcept;
+    /** @brief 照合済みの8バイトをそのままType24 ON要求へ符号化する。
+     * @spec{PROTO-RS06-001}
+     */
+    static std::optional<CanFrame> encodePeriodicReport(std::uint8_t motorId,
+        std::uint8_t hostId,const Rs06PeriodicReportConfig& config) noexcept;
 };
 
 } // namespace balancing

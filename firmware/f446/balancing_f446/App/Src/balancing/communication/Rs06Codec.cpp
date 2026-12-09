@@ -76,4 +76,13 @@ std::optional<CanFrame> Rs06Codec::encodeTorque(std::uint8_t motorId,float torqu
     frame.extended = true;
     return frame;
 }
+std::optional<CanFrame> Rs06Codec::encodePeriodicReport(std::uint8_t motorId,
+    std::uint8_t hostId,const Rs06PeriodicReportConfig& config) noexcept
+{
+    // Byte6=1のみ仕様で確定。ほかのバイトを推測・書換えしない。
+    if (!motorId || !config.verified || !config.timeoutUs || config.enablePayload[6]!=1u)
+        return std::nullopt;
+    return CanFrame{(24u<<24u)|(std::uint32_t{hostId}<<8u)|motorId,
+                    config.enablePayload,8u,true};
+}
 } // namespace balancing

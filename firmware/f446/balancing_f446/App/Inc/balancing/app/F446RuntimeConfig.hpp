@@ -70,6 +70,9 @@ inline bool validRuntimeConnections(const F446RuntimeConfig& c) noexcept
         (!c.selfDefinedCan2 || !c.motors.stopOutput.verified ||
          !c.motors.rs06MappingVerified || !MotorService::validRs06Ids(c.motors.rs06.motorIds)))
         return false;
+    if (c.motors.periodicReport.verified &&
+        (!c.motors.stopOutput.enabled || !c.motors.periodicReport.timeoutUs ||
+         c.motors.periodicReport.enablePayload[6]!=1u)) return false;
     // 部分設定のままUSBを始めない。設定済みでも下位HCDの検査は別に行う。
     if (c.usbHost.verified || c.usbBoard.verified) {
         if (!c.usbBoard.verified || !validUsbHostConfig(c.usbHost) ||

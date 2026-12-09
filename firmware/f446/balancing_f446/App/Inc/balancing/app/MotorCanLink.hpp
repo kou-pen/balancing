@@ -1,6 +1,7 @@
 #pragma once
 
 #include "balancing/communication/can/CanRouter.hpp"
+#include "balancing/device/MotorObservation.hpp"
 
 #include <array>
 #include <optional>
@@ -21,9 +22,20 @@ public:
     /** @brief 軸の所有者とCAN1の送信調停を参照で受け取る。
      *  @param[in,out] motors RS06とC620を管理するサービス。リンクより長寿命とする。
      *  @param[in,out] can1Tx CAN1専用のスケジューラ。その停止枠0〜3をリンクが使う。
+     *  @param[in] periodicReport 検証済みType24設定。既定では明示要求も拒否。
      *  @spec{PROTO-RS06-001}
      */
-    MotorCanLink(MotorService& motors, CanTxScheduler& can1Tx) noexcept;
+    MotorCanLink(MotorService& motors, CanTxScheduler& can1Tx,
+                 Rs06PeriodicReportConfig periodicReport={}) noexcept;
+    /** @brief 非駆動時の明示Type24設定。4軸の新鮮な停止確認を要求。
+     * @spec{PROTO-RS06-001}
+     */
+    bool requestPeriodicReports(std::uint64_t nowUs) noexcept;
+    /** @brief 既存Schedulerの背景枠を使用。条件喪失で取消し、終端まで照合する。
+     * @spec{PROTO-RS06-001}
+     */
+    void servicePeriodicReports(std::uint64_t nowUs,bool allowed) noexcept;
+    Rs06ReportSetupState periodicReportState() const noexcept { return reportState_; }
 
     /** @brief 現周期の4軸の送信候補を1回ずつ処理する。
      *  @param[in] nowUs CAN採取と共通の単調時計 [us]。
@@ -67,6 +79,13 @@ private:
     std::array<TxToken, 4> queuedStops_{};
     // ARM取消時に自動再送中の旧Type3も明示取消する。終端まで同じ番号を保持。
     std::array<TxToken, 4> acceptedEnables_{};
+    const Rs06PeriodicReportConfig reportConfig_;
+    Rs06ReportSetupState reportState_{Rs06ReportSetupState::Idle};
+    TxToken reportInFlight_{};
+    std::uint64_t reportSerial_{},reportDeadline_{},reportAcceptedAt_{};
+    std::size_t reportAxis_{};
+    bool reportsAllowed(std::uint64_t nowUs) const noexcept;
+    void cancelReportSetup() noexcept;
 };
 
 /** @brief 周期送信対象ごとの受付・終端の累計。物理動作の証明ではない。

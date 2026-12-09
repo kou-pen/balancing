@@ -14,6 +14,7 @@ namespace {
 // CANフレームに載るCAN IDとは独立で、各軸のシリアルは元の値を保持する。
 constexpr std::uint32_t kRs06Origin = 0x100u;
 constexpr std::uint32_t kMotorIdMask = 0xffu;
+constexpr std::uint32_t kReportOrigin = 0x200u; // CAN1のType24専用、軸制御トークンと別
 
 TxToken encodeToken(Rs06TxToken token) noexcept
 {
@@ -41,9 +42,60 @@ Rs06TxResult toRs06Outcome(CanTxOutcome outcome) noexcept
 
 } // namespace
 
-MotorCanLink::MotorCanLink(MotorService& motors, CanTxScheduler& can1Tx) noexcept
-    : motors_{motors}, can1Tx_{can1Tx}
+MotorCanLink::MotorCanLink(MotorService& motors, CanTxScheduler& can1Tx,
+                           Rs06PeriodicReportConfig periodicReport) noexcept
+    : motors_{motors}, can1Tx_{can1Tx},reportConfig_{periodicReport}
 {
+}
+
+bool MotorCanLink::reportsAllowed(std::uint64_t nowUs) const noexcept
+{
+    if (!motors_.hasRs06Configuration() || motors_.rs06ArmFeedback(nowUs).session) return false;
+    for (const auto& axis:motors_.rs06Status(nowUs))
+        if (!axis.disableConfirmed || !axis.feedbackFresh || axis.motorFault ||
+            axis.stopPending || axis.stopTxFailed) return false;
+    return true;
+}
+
+bool MotorCanLink::requestPeriodicReports(std::uint64_t nowUs) noexcept
+{
+    if (reportState_==Rs06ReportSetupState::Pending || reportInFlight_.serial ||
+        !reportsAllowed(nowUs) || !reportConfig_.verified ||
+        !reportConfig_.timeoutUs || nowUs>std::numeric_limits<std::uint64_t>::max()-reportConfig_.timeoutUs ||
+        reportSerial_>std::numeric_limits<std::uint64_t>::max()-4u ||
+        reportConfig_.enablePayload[6]!=1u) return false;
+    reportDeadline_=nowUs+reportConfig_.timeoutUs;
+    reportAxis_=0;
+    reportState_=Rs06ReportSetupState::Pending;
+    return true;
+}
+
+void MotorCanLink::cancelReportSetup() noexcept
+{
+    if (reportState_!=Rs06ReportSetupState::Pending) return;
+    reportState_=Rs06ReportSetupState::Failed;
+    if (reportInFlight_.serial) can1Tx_.cancelAccepted(reportInFlight_);
+}
+
+void MotorCanLink::servicePeriodicReports(std::uint64_t nowUs,bool allowed) noexcept
+{
+    if (reportState_!=Rs06ReportSetupState::Pending) return;
+    if (!allowed || nowUs>=reportDeadline_ || !reportsAllowed(nowUs)) {
+        cancelReportSetup();
+        return;
+    }
+    if (reportInFlight_.serial) return;
+    const auto cfg=motors_.rs06BusConfig();
+    const auto frame=Rs06Codec::encodePeriodicReport(cfg.motorIds[reportAxis_],cfg.hostId,reportConfig_);
+    if (!frame) { cancelReportSetup(); return; }
+    const TxToken token{reportSerial_+1,kReportOrigin};
+    // 未受付は次pollで再試行。受付後は同じtokenの終端が来るまで次軸を送らない。
+    const auto result=can1Tx_.trySubmitBackground(*frame,token,nowUs,reportDeadline_);
+    if (result==CanTxSubmitResult::Accepted) {
+        reportSerial_=token.serial;
+        reportInFlight_=token;
+        reportAcceptedAt_=nowUs;
+    } else if (result==CanTxSubmitResult::Invalid) cancelReportSetup();
 }
 
 void MotorCanLink::submitPending(std::uint64_t nowUs) noexcept
@@ -126,6 +178,16 @@ void MotorCanLink::onCanReceive(CanBus bus, CanRxTarget target, const CanFrame& 
 void MotorCanLink::onCanTransmit(CanBus bus, TxToken token, CanTxOutcome outcome,
                                std::uint64_t atUs) noexcept
 {
+    if (bus==CanBus::Can1 && token.serial && token==reportInFlight_) {
+        if (atUs<reportAcceptedAt_) return;
+        reportInFlight_={};
+        if (reportState_==Rs06ReportSetupState::Pending) {
+            if (outcome!=CanTxOutcome::Sent || atUs>=reportDeadline_)
+                cancelReportSetup();
+            else if (++reportAxis_==4u) reportState_=Rs06ReportSetupState::Sent;
+        }
+        return;
+    }
     // 同じモータIDとシリアルを含んでいても、別バスや他の発行元は軸の状態を進めない。
     if (bus == CanBus::Can1 && (token.origin & ~kMotorIdMask) == kRs06Origin) {
         for (auto& enable : acceptedEnables_) if (enable==token) enable={};
@@ -133,13 +195,14 @@ void MotorCanLink::onCanTransmit(CanBus bus, TxToken token, CanTxOutcome outcome
     }
 }
 
-void MotorCanLink::onCanPortStatus(CanBus bus, CanEventKind kind, std::uint64_t) noexcept
+void MotorCanLink::onCanPortStatus(CanBus bus, CanEventKind kind, std::uint64_t atUs) noexcept
 {
     if (bus == CanBus::Can1) {
+        if (kind==CanEventKind::BusOff || kind==CanEventKind::RxLost) cancelReportSetup();
         if (kind == CanEventKind::BusOff || kind == CanEventKind::BusRecovered) {
-            motors_.setCan1BusOff(kind == CanEventKind::BusOff);
+            motors_.setCan1BusOff(kind == CanEventKind::BusOff,atUs);
         } else if (kind == CanEventKind::RxLost) {
-            motors_.reportCan1RxLost();
+            motors_.reportCan1RxLost(atUs);
         }
     } else if (bus == CanBus::Can2) {
         if (kind == CanEventKind::BusOff || kind == CanEventKind::BusRecovered) {

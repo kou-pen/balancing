@@ -1,4 +1,5 @@
 #include "balancing_f446_can1_bridge.h"
+#include "balancing_app_bridge.h"
 
 #include "balancing/communication/can/CanRouter.hpp"
 #include "balancing/app/ApplicationObservation.hpp"
@@ -77,7 +78,7 @@ public:
         : port1{can1}, port2{can2}, handle1{can1}, handle2{can2},
           motors_{config.rs06MappingVerified ? config.rs06 : balancing::Rs06BusConfig{},
                   config.wheelContinuity},
-          link_{motors_, tx1_}, mappingVerified_{config.rs06MappingVerified && motors_.hasRs06Configuration()},
+          link_{motors_, tx1_,config.periodicReport}, mappingVerified_{config.rs06MappingVerified && motors_.hasRs06Configuration()},
           selfDefinedCan2_{selfDefinedCan2}, stopOutput_{config.stopOutput}, clock_{cyclesPerUs}
     {
     }
@@ -99,7 +100,16 @@ public:
         const auto after=sampleClock();
         tx1_.expireAccepted(after);
         tx2_.expireAccepted(after);
+        link_.servicePeriodicReports(after,stopOutput_.enabled &&
+            balancing_app_imu_recovery_allowed() && !snapshot1.bus_off && !snapshot2.bus_off);
     }
+
+    bool requestReports() noexcept
+    {
+        return stopOutput_.enabled && balancing_app_imu_recovery_allowed() &&
+            !snapshot1.bus_off && !snapshot2.bus_off && link_.requestPeriodicReports(sampleClock());
+    }
+    balancing::Rs06ReportSetupState reportState() const noexcept { return link_.periodicReportState(); }
 
     void service() noexcept
     {
@@ -203,7 +213,8 @@ private:
 
     void onCanPortStatus(balancing::CanBus bus, balancing::CanEventKind kind, std::uint64_t atUs) noexcept override
     {
-        link_.onCanPortStatus(bus, kind, atUs);
+        // 欠落通知後に優先順位の低い旧RXが残っていても確認を再成立させない。
+        link_.onCanPortStatus(bus, kind, bus==balancing::CanBus::Can1?sampleClock():atUs);
         if (selfDefinedCan2_ && bus==balancing::CanBus::Can2)
             if (auto* link=balancing::applicationCan2Link())
                 // 欠落通知は最初の欠落時刻を保持する。後続欠落もあり得るため、
@@ -266,6 +277,10 @@ extern "C" bool balancing_f446_can_start(CAN_HandleTypeDef* can1, CAN_HandleType
 bool balancing::startCanObservation(CAN_HandleTypeDef* can1, CAN_HandleTypeDef* can2,
                                     const MotorObservationConfig& config,bool selfDefinedCan2) noexcept
 {
+    if (config.periodicReport.verified &&
+        (!config.stopOutput.enabled || !config.stopOutput.verified ||
+         !config.rs06MappingVerified || !config.periodicReport.timeoutUs ||
+         config.periodicReport.enablePayload[6]!=1u)) return false;
     if (started) {
         if (config.stopOutput.enabled || runtime->stopOutputEnabled()) return false;
         return &runtime->handle1 == can1 && &runtime->handle2 == can2 &&
@@ -395,6 +410,14 @@ std::optional<std::uint64_t> balancing::resetMotorWheelReference(std::uint64_t g
     return started?runtime->resetWheelReference(generation):std::nullopt;
 }
 
+bool balancing::requestRs06PeriodicReports() noexcept
+{
+    return started && runtime->requestReports();
+}
+std::optional<balancing::Rs06ReportSetupState> balancing::rs06PeriodicReportSetupState() noexcept
+{
+    return started?std::optional<Rs06ReportSetupState>{runtime->reportState()}:std::nullopt;
+}
 void balancing::serviceCan2ApplicationTx() noexcept
 {
     if (started) runtime->serviceCan2Tx();
