@@ -50,6 +50,22 @@ int main()
     assert(diag.summary().latest->state==RobotState::Disarmed);
     diag.updateStatus({wrap+5000,RobotState::Fault,fault});
     assert(diag.summary().latest->state==RobotState::Disarmed);
+    // 未割当通常イベントは欠落として処理する。既受付や異なる番号は保持。
+    DiagnosticsService discard{important.data(),important.size(),normal.data(),normal.size(),71};
+    assert(discard.pushStateTransition(RobotState::Disarmed,RobotState::Arming,1));
+    auto transition=*discard.nextPending();
+    auto wrong=transition; ++wrong.event.sequence;
+    assert(!discard.discardUnsentTransition(wrong));
+    assert(discard.discardUnsentTransition(transition));
+    assert(discard.summary().normalPending==0 && discard.summary().normalLost==1);
+    assert(!discard.discardUnsentTransition(transition));
+    assert(discard.pushStateTransition(RobotState::Arming,RobotState::Disarmed,2));
+    transition=*discard.nextPending();
+    assert(discard.onAccepted(transition,{1,71}));
+    assert(!discard.discardUnsentTransition(transition));
+    assert(discard.pushFault(fault,3));
+    assert(!discard.discardUnsentTransition(*discard.nextPending()));
+    assert(discard.onTerminal({1,71},CanTxOutcome::Sent));
     DiagnosticsService unset{};
     unset.updateStatus({wrap+7000,RobotState::Fault,fault});
     assert(unset.summary().importantLost==1 && unset.summary().latest->fault);

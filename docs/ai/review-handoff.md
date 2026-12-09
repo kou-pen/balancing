@@ -2,6 +2,10 @@
 
 2026-12-08。ユーザー指示：全体レビューはGeminiに依頼する。実機パラメータ・校正前の独立レビュー用入口。本書はレビュー結果でも実機運転許可でもない。実装レビュー基準はmasterの `6df06b664d95cf29aea7e98734199c83e4ccae7d`（#151統合後）。レビュー実施時には対象の `git rev-parse HEAD` を記録し、この基準以降に差分がある場合は対象範囲を明示する。
 
+## レビュー対応後の入口
+
+Geminiの初回レビューに対する対応履歴と残件の暫定棚卸しは[指摘対応表](gemini-review-status.md)を参照。以下は初回レビュー時点の入口・範囲を基礎とし、最新の証拠は対応表と現行コードで確認する。
+
 ## 読む順序と正本
 
 | 順 | 参照 | 確認すること |
@@ -31,7 +35,7 @@
 | 対象 | 設定・校正対象と正本 | 設定以外の有効化残件 |
 |---|---|---|
 | F446 | DriveControlConfig / StateEstimatorConfig / BalanceControlConfig / MotorCommandConfig。CAD六節リンク、組立分岐、原点、方向、減速比、4関節のJointRange（校正済み軸角座標での上下限・実機余裕）、車輪半径、質量・慣性、K_300、PD/PI、力・電流・トルク上限、ARM/TX期限。詳細は[制御TODO](../todo/control.md) | 通常DriveRuntime::configurationは空、生成関数を渡さず停止専用。関節範囲の拒否側評価は#151で統合済み。機構干渉・停止余裕などを含む独立機構安全判定、検証済み実機用フレーム生成境界、通常ARM/非ゼロ送信、USB/IMU/監視の実機設定結合は未完。fixtureOnlyを単に反転しない |
-| F303 | F303InputBridge.cppのF303RuntimeConfig、PowerConfig（電圧差、安定・プリチャージ・重複・バス確認時間）、PowerMonitorConfig（ADC 3ch scale/offset/有効範囲、電圧・電流保護）、F303WatchdogConfig、CAN終端期限。詳細は[F303 TODO](../todo/f303.md) | resetCauseはAbnormalOrUnknown既定、リセット原因分類未確定。main.cはHAL_Init前にF303Watchdog::captureResetFlagsでRCC->CSRを保存するが、sticky flagを理由に自動投入へ分類しない。F303InputBridgeのApplicationは固定設定で構築され、保存値をBatteryConnectionへ変換していない。通常バッテリー接続と瞬断・異常リセットを区別できる根拠、フラグ消去時点、複数フラグ時の拒否条件を確認してから接続する（F303-10）。GPIO極性・ADC/DMA実時間・独立遮断・プリチャージ負荷・CAN/IWDG実開始の検証が必要。BUS READYは主FET導通証明ではない |
+| F303 | F303InputBridge.cppのF303RuntimeConfig、PowerConfig（電圧差、安定・プリチャージ・重複・バス確認時間）、PowerMonitorConfig（ADC 3ch scale/offset/有効範囲、電圧・電流保護）、F303WatchdogConfig、CAN終端期限。詳細は[F303 TODO](../todo/f303.md) | resetCauseはAbnormalOrUnknown既定、リセット原因分類未確定。main.cはHAL_Init前にF303Watchdog::captureResetFlagsでRCC->CSRを保存するが、sticky flagを理由に自動投入へ分類しない。#161/#169でRCC stickyフラグ消去・Application遅延構築・設定注入を実装済み。実機batteryResetFlagsは未設定。通常バッテリー接続と瞬断・異常リセットを区別できる実機根拠が残る（F303-10）。GPIO極性・ADC/DMA実時間・独立遮断・プリチャージ負荷・CAN/IWDG実開始の検証が必要。BUS READYは主FET導通証明ではない |
 | Pi | can_interface、実CANアダプタとbitrate、状態/応答/速度期限、速度・Yaw倍率、操作権限、入力セッション、実Piの構成 | 通常監視は受信専用。隔離試験でしかsender・Web操作を起動しない。実機送信有効化とLAN操作の認証・アクセス制御、滞留/QoS・切断時停止の方針を承認してから接続 |
 | 全体 | [実機立ち上げチェックリスト](../todo/verification.md) のG0以降。回路・配線・機構・支持治具・独立非常停止・測定ログ | 実機許可は別承認。P0の実機受入チェック欄は未完了 |
 

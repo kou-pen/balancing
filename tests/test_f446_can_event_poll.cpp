@@ -368,7 +368,8 @@ struct Can2LinkFixture final : CanEventSink {
     PowerBoardService power;
     RemoteControlService remote{{100000,20000,2.0f,3.0f,0.01f,0.01f,1.0f,1.0f,true}};
     std::array<DiagnosticSlot,4> faultSlots{};
-    DiagnosticsService diagnostics{faultSlots.data(),faultSlots.size(),nullptr,0,0xCA2u};
+    std::array<DiagnosticSlot,1> normalSlots{};
+    DiagnosticsService diagnostics{faultSlots.data(),faultSlots.size(),normalSlots.data(),normalSlots.size(),0xCA2u};
     Can2ServiceLink link{power,remote,diagnostics,{200000,100000,200000,20,1000,2,0xCA2u,true}};
     CanTxScheduler tx{can2.port};
     CanRouter router{*this,nullptr,&tx};
@@ -522,10 +523,13 @@ void testCan2DiagnosticsAndMotorPriority()
 {
     using namespace protocol;
     Can2LinkFixture f;
+    // 未割当の通常イベントを欠落として処理しても、応答を同周期に送信できる。
+    assert(f.diagnostics.pushStateTransition(RobotState::Disarmed,RobotState::Arming,99));
     // 未確定の設定番号は値を偽造しない。購読は明示設定の範囲内だけ。
     f.rx(*encodeDiagnostic(ParamRead{42,1}),100);
     const auto param=decodeDiagnostic(f.send(101));
     assert(param && std::get<ParamError>(*param).paramId==42);
+    assert(f.diagnostics.summary().normalPending==0 && f.diagnostics.summary().normalLost==1);
     f.rx(*encodeDiagnostic(StreamSubscribe{2,10,100,2}),110);
     assert(std::get<StreamResult>(*decodeDiagnostic(f.send(111))).result==ResultCode::InvalidRequest);
     f.rx(*encodeDiagnostic(StreamSubscribe{2,20,100,3}),120);

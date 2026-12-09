@@ -63,6 +63,11 @@ public:
      * @spec{BOARD-F446-001}
      */
     std::optional<DiagnosticPart> nextPending() const noexcept;
+    /** @brief ワイヤ形式のない未受付状態遷移を欠落として消費する。
+     * 既受付・FAULT・別イベントには触れない。
+     * @spec{BOARD-F446-001}
+     */
+    bool discardUnsentTransition(const DiagnosticPart& part) noexcept;
     /** @brief メールボックス受付後だけ照合キーを登録する。
      * @spec{BOARD-F446-001}
      */

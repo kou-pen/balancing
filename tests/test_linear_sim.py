@@ -6,6 +6,7 @@ import math
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -96,6 +97,18 @@ class LqrInputTests(unittest.TestCase):
         self.assertEqual(case.delay_ticks, (2, 3))
         self.assertEqual(case.dt_s, 0.002)
         self.assertEqual(len(case.a), 6)
+
+    def test_invalid_motion_reference(self):
+        valid={"changes":[[0,1.0],[10,0]],"max_position_error_m":0.2,"return_time_s":0.25}
+        for key, value in (("changes",[]),("changes",[[1,0]]),
+                           ("changes",[[0,1],[0,0]]),("changes",[[0,math.nan]]),
+                           ("changes",[[0,1],[3000,0]]),
+                           ("max_position_error_m",0),("return_time_s",math.inf)):
+            with self.subTest(key=key,value=value):
+                data=lqr_fixture()
+                data["motion_reference"]={**valid,key:value}
+                with self.assertRaises(ValueError):
+                    parse_lqr_case(data)
 
     def test_bad_inputs(self):
         for key, value in (
@@ -237,6 +250,37 @@ class LqrNumericalTests(unittest.TestCase):
         rows=list(lqr_trajectory(case,self.design,'ideal'))
         self.assertNotEqual(rows[0][2],case.equilibrium)
         self.assertNotEqual(rows[1][1],case.equilibrium_state)
+
+    def test_motion_reference_blocked_wheel_and_stop(self):
+        data=lqr_fixture()
+        data["ticks"]=2000
+        data["motion_reference"]={"changes":[[0,1.0],[1000,0.0]],
+                                  "max_position_error_m":0.2,"return_time_s":0.25}
+        case=parse_lqr_case(data)
+        # 拘束された車輪を模擬する人工モデル。物理的な障害物試験ではない。
+        frozen=replace(self.design,a=tuple(tuple(float(i==j) for j in range(6)) for i in range(6)),
+                       b=((0.0,0.0),)*6)
+        rows=list(lqr_trajectory(case,frozen,"limited",with_reference=True))
+        measured=case.x0[2]
+        self.assertAlmostEqual(rows[0][-1][2],measured+0.002)
+        for row in rows[:-1]:
+            self.assertLessEqual(abs(row[-1][2]-row[1][2]),0.2+1e-12)
+        self.assertAlmostEqual(rows[999][-1][2],measured+0.2)
+        self.assertAlmostEqual(rows[1000][-1][2],measured+0.2*math.exp(-.002/.25))
+        self.assertEqual(rows[1000][-1][3],0)
+        self.assertLess(abs(rows[-2][-1][2]-measured),0.0001)
+        self.assertIsNone(rows[-1][-1])
+        with tempfile.TemporaryDirectory() as tmp:
+            out=Path(tmp)/"motion.csv"
+            report=Path(tmp)/"motion.json"
+            write_lqr_csv(case,frozen,"limited",out)
+            write_lqr_report(case,frozen,"limited",report)
+            import csv
+            with out.open(newline="") as f:
+                csv_rows=list(csv.DictReader(f))
+            self.assertAlmostEqual(float(csv_rows[999]["reference_position_m"]),measured+0.2)
+            self.assertEqual(csv_rows[-1]["reference_position_m"],"")
+            self.assertEqual(json.loads(report.read_text())["motion_reference"],data["motion_reference"])
 
     def test_csv_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
