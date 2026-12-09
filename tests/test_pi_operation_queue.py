@@ -17,8 +17,8 @@ class Request:
 
 
 with patch.dict(sys.modules, {
-    "balancing_interfaces.srv": types.SimpleNamespace(Operate=types.SimpleNamespace(Request=Request)),
-    "balancing_interfaces.msg": types.SimpleNamespace(OperationResult=object),
+    "balancing_interfaces.srv": types.SimpleNamespace(Operate=types.SimpleNamespace(Request=Request,Response=types.SimpleNamespace(REJECTED=0,SUBMITTED=1,SUBMITTED_UNTRACKED=2))),
+    "balancing_interfaces.msg": types.SimpleNamespace(OperationResult=types.SimpleNamespace(MATCHED=1)),
     "rclpy.qos": types.SimpleNamespace(QoSProfile=lambda **kw: kw),
 }):
     from balancing_web.operation_test import OperationTest
@@ -74,6 +74,29 @@ class StopQueueTest(unittest.TestCase):
         self.ops.submit(Request.EMERGENCY_STOP, 0)
         self.ops._tick()
         self.assertEqual(self.node.sent, [Request.EMERGENCY_STOP, Request.POWER_OFF, Request.DISARM])
+
+    def test_same_wire_id_after_restart_and_early_result(self):
+        # ROSの新しい操作識別子で同一CAN番号の過去結果を排除する。
+        self.node.call_async=lambda request: types.SimpleNamespace(
+            done=lambda:True,result=lambda:types.SimpleNamespace(submission=1,request_id=1,detail="submitted"))
+        old=None
+        for _ in range(2):
+            key=self.ops.submit(Request.POWER_ON,0)
+            self.ops._tick()
+            row=self.ops._rows[key]
+            token=row["correlation_id"]
+            if old:
+                self.ops._result(types.SimpleNamespace(operation=Request.POWER_ON,request_id=1,
+                    completion=1,wire_result=0,correlation_id=old))
+                self.assertEqual(self.phase(key),"calling")
+            # 壁時計が飛んでも識別子と単調期限で早着結果を照合。
+            with patch("time.time_ns",return_value=1):
+                self.ops._result(types.SimpleNamespace(operation=Request.POWER_ON,request_id=1,
+                    completion=1,wire_result=0,correlation_id=token))
+                self.ops._tick()
+            self.assertEqual(self.phase(key),"completed")
+            old=token
+        self.assertFalse(hasattr(self.ops,"_seen"))
 
     def test_stop_during_unresolved_arm(self):
         self.ops.submit(Request.ARM, 0)

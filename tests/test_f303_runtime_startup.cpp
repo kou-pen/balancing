@@ -14,6 +14,7 @@ using namespace balancing::power;
 extern "C" void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef*);
 extern "C" void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef*);
 extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef*);
+extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef*);
 namespace {
 GPIO_TypeDef a,b;
 EXTI_TypeDef e;
@@ -25,7 +26,7 @@ std::uint32_t primask{},tick{};
 std::vector<std::string> calls;
 std::string failure;
 bool dmaRunning{},timerRunning{},skipDmaStart{},activeFixture{};
-bool lateTick{};
+bool lateTick{},liveBusOff{};
 std::optional<balancing::CanFrame> lateRx;
 std::deque<balancing::CanFrame> fifo;
 TIM_HandleTypeDef* activeTimer{};
@@ -44,7 +45,7 @@ void resetFixture() {
     b.IDR=GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_7;
     e.PR=0; flash.OBR=FLASH_OBR_IWDG_SW; dbg.APB1FZ=0;
     primask=tick=0; fakeDwt={}; fakeCoreDebug={}; SystemCoreClock=72000000u;
-    calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=false; dma=nullptr;
+    calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=liveBusOff=false; dma=nullptr;
     lateRx.reset(); fifo.clear(); activeTimer=nullptr; pendingTx=terminalTx=0;
     for(unsigned i=0;i<2;++i){fakeIrqEnabled[i]=true;fakeIrqPending[i]=false;}
 }
@@ -119,7 +120,7 @@ HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*,const CAN_TxHeaderType
     return HAL_ERROR;
 }
 bool __HAL_CAN_GET_FLAG(CAN_HandleTypeDef*,std::uint32_t f){
-    return f!=CAN_FLAG_BOF && (terminalTx&(1u<<(f&31u)))!=0;
+    return f==CAN_FLAG_BOF ? liveBusOff : (terminalTx&(1u<<(f&31u)))!=0;
 }
 void __HAL_CAN_CLEAR_FLAG(CAN_HandleTypeDef*,std::uint32_t f){terminalTx&=~(15u<<(f&31u));}
 HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
@@ -165,6 +166,13 @@ int main(int argc,char** argv){
         CHECK(fakeIrqEnabled[0] && fakeIrqEnabled[1] && (b.ODR&enables)==0);
         step();CHECK((b.ODR&enables)==0);
         fifo.push_back(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,2}));step();
+        CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // Bus-OffはIRQで即OFF。復旧・旧ONの破棄後も明示ONまでOFFを保持。
+        liveBusOff=true; can.ErrorCode=HAL_CAN_ERROR_BOF;
+        HAL_CAN_ErrorCallback(&can); CHECK((b.ODR&enables)==0);
+        fifo.push_back(on);step();CHECK((b.ODR&enables)==0);
+        liveBusOff=false;step();step();CHECK((b.ODR&enables)==0);
+        fifo.push_back(*encodePowerRequest({NodeId::Pi,PowerRequestKind::On,3}));step();
         CHECK((b.ODR&enables)==GPIO_PIN_5);
         // 出力書込み中の明示停止は即OFF、次周期にも残る。
         lateRx=*encodeEmergencyStop(NodeId::Pi);step();

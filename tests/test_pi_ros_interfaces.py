@@ -25,7 +25,7 @@ def sections(relative):
 
 
 def fields(lines):
-    return [line for line in lines if "=" not in line]
+    return [line for line in lines if not re.search(r"\s\w+=",line)]
 
 
 def constants(lines):
@@ -97,7 +97,7 @@ class TestInterfaces(unittest.TestCase):
     def test_operation_contract(self):
         # 操作番号はROS専用。ユーザー側からワイヤ要求番号や生CANを注入しない。
         request, response = sections("srv/Operate.srv")
-        self.assertEqual(fields(request), ["uint8 operation", "uint8 source"])
+        self.assertEqual(fields(request), ["uint8 operation", "uint8 source", "string<=32 correlation_id"])
         self.assertEqual(constants(request), dict(POWER_ON=1, POWER_OFF=2, ARM=3, DISARM=4,
                                                   CLEAR_FAULT=5, SELECT_SOURCE=6, EMERGENCY_STOP=7,
                                                   USB_DUALSENSE=0, CAN_REMOTE=1))
@@ -105,7 +105,7 @@ class TestInterfaces(unittest.TestCase):
         self.assertEqual(constants(response), dict(REJECTED=0, SUBMITTED=1, SUBMITTED_UNTRACKED=2))
         result, = sections("msg/OperationResult.msg")
         self.assertEqual(fields(result), ["builtin_interfaces/Time stamp", "uint8 operation",
-                                          "uint16 request_id", "uint8 completion", "uint8 wire_result"])
+                                          "uint16 request_id", "string<=32 correlation_id", "uint8 completion", "uint8 wire_result"])
         expect = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).upper(): v
                   for k, v in cpp_enum("ProtocolPayload.hpp", "ResultCode").items()}
         expect.update(MATCHED=1, TIMEOUT=2, CANCELLED=3, TRANSPORT_ERROR=4)
