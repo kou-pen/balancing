@@ -35,22 +35,38 @@ def verify_metadata():
     for key, value in expected.items():
         assert values.get(key) == value, (key, values.get(key), value)
     assert "ADC2" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
-    for irq in ("ADC1_2", "EXTI3", "EXTI4", "EXTI9_5", "USB_HP_CAN_TX", "USB_LP_CAN_RX0",
+    for irq in ("ADC1_2", "EXTI3", "EXTI4", "EXTI9_5", "USB_LP_CAN_RX0",
                 "CAN_SCE", "TIM2", "DMA1_Channel1"):
         assert values["NVIC." + irq + "_IRQn"].startswith("true")
+    # TX終端の唯一の所有者はF303CanPort。TME IRQを再生成で復活させない。
+    assert values["NVIC.USB_HP_CAN_TX_IRQn"].startswith("false")
+    msp = (PROJECT / "Core/Src/stm32f3xx_hal_msp.c").read_text()
+    assert "HAL_NVIC_EnableIRQ(USB_HP_CAN_TX_IRQn)" not in msp
     meta = ET.parse(PROJECT / ".cproject")
     configs = meta.findall(".//cconfiguration//configuration")
     assert {c.get("name") for c in configs} == {"Debug", "Release"}
     for config in configs:
+        mode_name = config.get("name")
+        opt_suffix = ".value.og" if mode_name == "Debug" else ".value.o2"
         assert {"App", "SharedCan"} <= {e.get("name") for e in config.findall(".//sourceEntries/entry")}
         for lang in ("c", "cpp"):
             tool = next(t for t in config.findall(".//tool")
                         if t.get("superClass", "").endswith("." + lang + ".compiler"))
             opts = {o.get("value") for o in tool.findall(".//listOptionValue")}
             assert {"HSE_VALUE=16000000U", "../App/Inc",
-                    "../../../f446/balancing_f446/App/Inc"} <= opts
+                    "../../../f446/balancing_f446/App/Inc",
+                    "-fno-math-errno", "-fsingle-precision-constant"} <= opts
+            if mode_name == "Release":
+                assert "NDEBUG" in opts
+            assert any(o.get("superClass", "").endswith(".optimization.level") and
+                       o.get("value", "").endswith(opt_suffix) for o in tool.findall("option"))
             if lang == "cpp":
+                assert "-Wdouble-promotion" in opts
                 assert any(o.get("value", "").endswith(".value.gnupp17") for o in tool.findall("option"))
+                assert any(o.get("superClass", "").endswith(".option.noexceptions") and
+                           o.get("value") == "true" for o in tool.findall("option"))
+                assert any(o.get("superClass", "").endswith(".option.nortti") and
+                           o.get("value") == "true" for o in tool.findall("option"))
     links = ET.parse(PROJECT / ".project").findall(".//linkedResources/link")
     assert {l.findtext("name") for l in links} == {"SharedCan", *("SharedCan/" + c for c in CODECS)}
     # 初期ビルドは電源GPIOのOFFのみ適用し、CANを開始しない。
@@ -60,7 +76,7 @@ def verify_metadata():
     bridge = (PROJECT / "App/Src/balancing/power/F303InputBridge.cpp").read_text()
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
-    assert "runF303CanCycle(*application, canPort, input," in bridge
+    assert "runF303CanCycle(*application, canPort, input, result," in bridge
     assert "applyBoard, canCommitAllowed, forceOff, &applied)" in bridge
     startup = (PROJECT / "App/Src/balancing/power/F303Startup.cpp").read_text()
     assert "startF303Runtime(productionConfig,adc,timer,can)" in bridge
@@ -82,7 +98,7 @@ def verify_metadata():
     assert "application.emplace(appConfig);" in bridge
     assert "std::optional<std::uint32_t> batteryResetFlags{}" in config
     assert "mainConfirmed" not in bridge
-    assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_RESET)" in gpio
+    assert "GPIOB->BRR = enables;" in gpio
     assert "HAL_GPIO_WritePin(GPIOB, enables, GPIO_PIN_SET)" not in gpio
     assert "F303BoardGpio boardGpio{}" in bridge
     assert "boardGpio.configureOutputs(config.application.powerPinsVerified)" in bridge
@@ -96,6 +112,8 @@ def verify_metadata():
         assert "exception_power_off();" in body, name
     assert "GPIOB->BRR = (uint32_t)(MCU_PRECHARGE_EN_Pin | MCU_MAIN_EN_Pin);" in irq
     assert "__HAL_RCC_GPIOB_IS_CLK_ENABLED()" in irq
+    assert "GPIOA->BRR = LED_STATUS_Pin;" in irq
+    assert "__HAL_RCC_GPIOA_IS_CLK_ENABLED()" in irq
     print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary / exception handlers", flush=True)
 
 
@@ -108,8 +126,12 @@ def build(mode, toolchain):
     drivers = PROJECT / "Drivers"
     cpu = ["-mcpu=cortex-m4", "-mthumb", "-mfpu=fpv4-sp-d16", "-mfloat-abi=hard"]
     flags = cpu + ["-DUSE_HAL_DRIVER", "-DSTM32F303xC", "-DHSE_VALUE=16000000U",
-                   "-ffunction-sections", "-fdata-sections", "-g3" if mode == "Debug" else "-g0",
-                   "-O0" if mode == "Debug" else "-Os"]
+                   "-ffunction-sections", "-fdata-sections",
+                   "-fno-math-errno", "-fsingle-precision-constant",
+                   "-g3" if mode == "Debug" else "-g0",
+                   "-Og" if mode == "Debug" else "-O2"]
+    if mode == "Release":
+        flags.append("-DNDEBUG")
     for directory in (PROJECT / "Core/Inc", PROJECT / "App/Inc", SHARED / "Inc",
                       drivers / "STM32F3xx_HAL_Driver/Inc",
                       drivers / "STM32F3xx_HAL_Driver/Inc/Legacy",
@@ -125,7 +147,8 @@ def build(mode, toolchain):
     for index, src in enumerate(sources):
         obj = out / f"{index:02d}_{src.stem}.o"
         cpp = src.suffix == ".cpp"
-        extra = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror"] if cpp else (
+        extra = ["-std=gnu++17", "-fno-exceptions", "-fno-rtti", "-Wdouble-promotion",
+                 "-Wall", "-Wextra", "-Werror"] if cpp else (
             ["-std=gnu11"] if src.suffix == ".c" else ["-x", "assembler-with-cpp"])
         subprocess.run([str(gxx if cpp else gcc), *flags, *extra, "-c", str(src), "-o", str(obj)], check=True)
         objs.append(str(obj))
@@ -140,7 +163,7 @@ def build(mode, toolchain):
                  "PowerCan::step", "PowerMonitor::evaluate", "PowerController::step",
                  "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler", "ADC1_2_IRQHandler",
                  "EXTI3_IRQHandler", "EXTI4_IRQHandler", "EXTI9_5_IRQHandler",
-                 "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
+                 "USB_LP_CAN_RX0_IRQHandler", "CAN_SCE_IRQHandler",
                  "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback",
                  "runF303CanCycle", "F303CanPort::configure", "F303CanPort::capture",
                  "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
@@ -149,6 +172,7 @@ def build(mode, toolchain):
                  "F303BoardGpio::takeInputs", "F303BoardGpio::apply", "HAL_GPIO_EXTI_Callback",
                  "startF303Peripherals", "F303BoardGpio::matchesApplied"):
         assert name in symbols, name
+    assert not re.search(r"^[0-9a-fA-F]+ T USB_HP_CAN_TX_IRQHandler$", symbols, re.M)
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
                     "-j", ".isr_vector", str(elf), str(vector)], check=True)

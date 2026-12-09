@@ -29,17 +29,18 @@ struct F303CanCycleResult {
 /** @brief CAN受信バッチをApplicationに渡し、適用成功後だけ当該周期の候補を送信する。
  * @param application 電源状態の唯一の所有者。
  * @param port 設定済みのCANポート。既定起動では開始しない。
- * @param input IRQと排他して採取した周期入力。rxはポートから採取したバッチで置換。
+ * @param input IRQと排他して採取した周期入力。rx・停止状態はポート採取値で更新。
+ * @param result 論理周期結果・メールボックス受付件数・終端回収の書込み先。
  * @param apply GPIO適用先。失敗時は両出力OFF、IRQラッチとの競合対策は適用先の責務。
  * @param commit 出力適用後の安全再確認。nullptrでは送信しない。
  * @param forceOff FIFO採取で明示停止を発見した時の即時OFF接続先。
  * @param context コールバックの共通コンテキスト。
- * @return 論理周期結果とメールボックス受付件数。古い候補は保存しない。
  * @warning 実機の即時物理遮断・TX期限値確定・終端の実測は未実施。実機起動を許可しない。
  * @spec{BOARD-F303-001}
  * @spec{PROTO-PWR-001}
  */
-F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
-                                  CycleInput input, ApplyBoardOutput apply,
-                                  CanCommitAllowed commit, CanForceOff forceOff, void* context) noexcept;
+void runF303CanCycle(Application& application, F303CanPort& port,
+                     CycleInput& input, F303CanCycleResult& result,
+                     ApplyBoardOutput apply, CanCommitAllowed commit,
+                     CanForceOff forceOff, void* context) noexcept;
 } // namespace balancing::power

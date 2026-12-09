@@ -37,10 +37,15 @@ def run(directory, *, isolated_vcan=False):
             bag_dir = directory / "bags"
             argv = ["ros2", "launch", "balancing_bringup", "monitor.launch.py",
                     f"namespace:={ns}", "web_host:=127.0.0.1", f"web_port:={http_port}",
-                    f"bag_dir:={bag_dir}"]
+                    f"bag_dir:={bag_dir}", "status_max_age_ms:=1200",
+                    "observation_max_age_ms:=250", "response_max_age_ms:=1000"]
             if isolated_vcan:
                 argv.append(f"can_interface:={INTERFACE}")
-            launch = subprocess.Popen(argv, stdout=launch_log, stderr=subprocess.STDOUT)
+            # 親環境の古いZenoh設定ファイルを継承せず、Launchのpeer設定を使う。
+            env = os.environ.copy()
+            env["ZENOH_SESSION_CONFIG_URI"] = str(directory / "nonexistent-session.json5")
+            env["ZENOH_ROUTER_CONFIG_URI"] = str(directory / "nonexistent-router.json5")
+            launch = subprocess.Popen(argv, env=env, stdout=launch_log, stderr=subprocess.STDOUT)
             rclpy.init()
             node = rclpy.create_node("launch_test", namespace=ns)
             if isolated_vcan:
@@ -125,6 +130,9 @@ def run(directory, *, isolated_vcan=False):
             if isolated_vcan:
                 # バスが無通信でもROSノードは状態を周期配信する。最後の値を
                 # Webは期限切れを表示し、最後の値を保持する。
+                # 500msの旧Web固定値では失効する区間。Launchの1200msが両端に届く。
+                time.sleep(.65)
+                assert get("/api/state")["power"]["quality"] == "fresh"
                 expired = until(lambda: v if (v := get("/api/state")["power"])["quality"] == "stale"
                                 else None, "vcan status expires on HTTP", 3)
                 assert expired["values"]["sequence"] == 42, expired

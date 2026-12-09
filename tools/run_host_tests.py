@@ -330,7 +330,7 @@ for test, extra_sources in [
             subprocess.run([str(path), "--can2-services"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--usb-host"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-usb-host"], check=True, cwd=ROOT, timeout=30)
-            for mode in ("success","disabled","hardware","frozen","initfail","unverified","invalid","unbound","uncaptured","late"):
+            for mode in ("success","disabled","hardware","frozen","initfail","unverified","invalid","invalidzero","unbound","uncaptured","late"):
                 subprocess.run([str(path), "--iwdg-"+mode], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--watchdog"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-three-peer"], check=True, cwd=ROOT, timeout=30)
@@ -451,6 +451,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         *flags, "-lm", "-o", str(path)],
         check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(path), "--auto-cal"], check=True, cwd=ROOT, timeout=30)
 
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     path = OUT / f"test_f446_power_board_service{suffix}"

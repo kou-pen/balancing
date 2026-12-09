@@ -59,9 +59,10 @@ bool DriveExecution::acceptStopCycle(const ApplicationObservation& obs,std::uint
     return true;
 }
 
-DriveExecutionResult DriveExecution::step(ControlCycle& control,const ApplicationObservation& obs,
-                                           ControlTickInput input) noexcept
+void DriveExecution::step(ControlCycle& control,const ApplicationObservation& obs,
+                          ControlTickInput& input,DriveExecutionResult& result) noexcept
 {
+    result={};
     const auto now=input.observations.motors.sampledAtUs;
     input.interlocks.driveLimitsVerified &= configured_;
     input.observedFaults=input.observedFaults|pending_;
@@ -79,9 +80,9 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
         const auto axes=motors_.rs06Status(now);
         // FAULT解除は非駆動への遷移であり、停止指令の受付だけを根拠にしない。
         // 4軸のTx後の新規Reset報告と、車輪の新規ゼロ送達・旧送信終端が必要。
-        // 停止専用構成では既存の車輪ゼロ周期(2ms)を送達鮮度に使う。
+        // 停止専用構成では車輪ゼロ周期3回分(6ms)を送達鮮度に使う。
         // 駆動用のゲイン・期限設定が未検証でも停止確認は可能。
-        const auto zeroAge=compose_?config_.c620TxTimeoutUs:2000u;
+        const auto zeroAge=compose_?config_.c620TxTimeoutUs:6000u;
         input.operations.clearFaultAuthorized &= motors_.hasRs06Configuration() && record &&
             input.observedFaults==FaultFlags::None && !input.armFeedback.stopPending &&
             std::all_of(axes.begin(),axes.end(),[](const auto& a) {
@@ -94,13 +95,12 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
     // 停止専用ではその前に新規ゼロ予約を確定し、従来の観測境界を保持する。
     if (!compose_ && acceptStopCycle(obs,now) && !tx_.queueZero(now))
         fault(FaultFlags::ExternalFault);
-    DriveExecutionResult result{};
-    result.control=control.step(input);
+    control.step(input,result.control);
     auto decision=result.control.sequence;
     if (!compose_) {
         // 生成境界がない場合、アダプタが現在の時計でpollを呼びStopAllのみ適用。
         // 未成立周期で新しいゼロを作らず、以前の停止要求だけを進める。
-        return result;
+        return;
     }
 
     const bool allowed=configured_ && decision.desiredMotorState==DesiredMotorState::DriveAllowed;
@@ -112,16 +112,22 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
     }
     if (!allowed && activeSince_) withdraw();
     if (hasCommand) {
-        const auto plan=compose_(decision,*result.control.motorCommandPreview);
+        result.frames=compose_(decision,*result.control.motorCommandPreview);
+        const auto& plan=*result.frames;
         if (plan.status==MotorFramePreview::Status::Ready && plan.fixtureOnly) {
             tx_.markDriving();
-            result.frames=plan;
             const bool rsDue=!lastRsDue_ || now-*lastRsDue_>=rsPeriod;
             bool ok=true;
             if (rsDue) {
                 // 過去の4ms周期は後追いせず、今の世代だけを登録。
-                lastRsDue_=lastRsDue_?*lastRsDue_+
-                    ((now-*lastRsDue_)/rsPeriod)*rsPeriod:now;
+                if (!lastRsDue_) {
+                    lastRsDue_=now;
+                } else {
+                    const auto diff=now-*lastRsDue_;
+                    lastRsDue_=diff<2u*rsPeriod
+                        ? *lastRsDue_+rsPeriod
+                        : *lastRsDue_+(diff/rsPeriod)*rsPeriod;
+                }
                 ok=queue(CanBus::Can1,plan,now);
             }
             if (ok) ok=queue(CanBus::Can2,plan,now);
@@ -139,15 +145,13 @@ DriveExecutionResult DriveExecution::step(ControlCycle& control,const Applicatio
     if (result.outputInhibited) {
         auto stopped=decision;
         stopped.desiredMotorState=DesiredMotorState::StopAll;
-        const auto zero=compose_(stopped,{});
-        result.frames=zero;
-        if (zero.status!=MotorFramePreview::Status::ZeroCurrentOnly ||
+        result.frames=compose_(stopped,{});
+        if (result.frames->status!=MotorFramePreview::Status::ZeroCurrentOnly ||
             !tx_.queueZero(now)) fault(FaultFlags::ExternalFault);
     }
     motors_.applySequence(decision,now);
     link_.submitPending(now);
     poll(now);
-    return result;
 }
 
 void DriveExecution::service(CanBus bus,std::uint64_t nowUs) noexcept
@@ -167,7 +171,7 @@ void DriveExecution::poll(std::uint64_t nowUs) noexcept
     if (!compose_) {
         if (!cycleSeen_ || (lastClock_ && nowUs<*lastClock_)) return;
         lastClock_=nowUs;
-        motors_.applySequence({RobotState::Disarmed,DesiredMotorState::StopAll,0},nowUs);
+        motors_.applySequence({sequence_.state(),DesiredMotorState::StopAll,0},nowUs);
         link_.submitPending(nowUs);
     } else {
         fault(txFaults(nowUs));
@@ -210,35 +214,35 @@ bool DriveRuntimeExecution::bind(RobotSequence& sequence,MotorService& motors,Mo
     execution_.emplace(sequence,motors,link,can1,can2,config,compose);
     return true;
 }
-DriveExecutionResult DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
-    RemoteControlService& remote,ApplicationObservation& observation,ControlTickInput input) noexcept
+void DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
+    RemoteControlService& remote,ApplicationObservation& observation,ControlTickInput& input,
+    DriveExecutionResult& evaluated) noexcept
 {
+    evaluated={};
+    const auto now=input.observations.motors.sampledAtUs;
     if (!execution_) {
-        // 受信専用では停止送達を証明できない。
+        // 受信専用では停止送達を証明できない。状態更新後の操作目標まで
+        // 同じ周期の責務とし、呼出側の別処理に依存しない。
         input.operations.clearFaultAuthorized=false;
-        return {cycle.step(input)};
+        cycle.step(input,evaluated.control);
+        observation.operatorTarget=remote.update(sequence.state(),now);
+        return;
     }
     if (execution_->hasDrivePath()) {
         // 運動目標は現在の観測時刻・状態を用いる。安全条件を新たにtrueにしない。
-        const auto now=input.observations.motors.sampledAtUs;
         observation.operatorTarget=remote.update(sequence.state(),now);
         input.movingTarget=observation.operatorTarget.value_or(OperatorTarget{});
-        const auto evaluated=execution_->step(cycle,observation,input);
+        execution_->step(cycle,observation,input,evaluated);
         // 状態遷移後の非駆動目標を同じ時刻で確定。変化率は二重に進めない。
         if (sequence.state()!=RobotState::Balancing)
             observation.operatorTarget=remote.update(sequence.state(),now);
-        return evaluated;
+        return;
     }
     // 停止専用の新規周期/時計境界を維持し、停止要求の送達だけを進める。
-    const auto evaluated=execution_->step(cycle,observation,input);
+    execution_->step(cycle,observation,input,evaluated);
     poll();
     observation.stopOutput=execution_->stopSummary();
-    return evaluated;
-}
-void DriveRuntimeExecution::finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-    ApplicationObservation& observation,std::uint64_t nowUs) noexcept
-{
-    if (!handlesInvalidTiming()) observation.operatorTarget=remote.update(sequence.state(),nowUs);
+    observation.operatorTarget=remote.update(sequence.state(),now);
 }
 void DriveRuntimeExecution::poll() noexcept
 {

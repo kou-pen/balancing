@@ -49,7 +49,7 @@ void noTx(const CycleResult& r) {
 }
 void status(const CycleResult& r,WirePowerState expected) {
     CHECK(r.tx.status);
-    auto decoded=decodePowerStatus(*r.tx.status); CHECK(decoded && decoded->state==expected);
+    auto decoded=decodePowerStatus(r.tx.status->frame()); CHECK(decoded && decoded->state==expected);
 }
 void start(Application& a,MockBoard& b) {
     check(a.runCycle(input(0,0),apply,&b),b,balancing::power::PowerState::Precharge,true,false);
@@ -72,14 +72,14 @@ int main() {
         request(i,NodeId::Pi,PowerRequestKind::On,1);
         auto r=a.runCycle(i,apply,&b); check(r,b,balancing::power::PowerState::Fault,false,false);
         status(r,WirePowerState::Fault);
-        CHECK(r.tx.replyCount==1 && decodePowerResult(r.tx.replies[0])->result==ResultCode::SafetyRejected);
+        CHECK(r.tx.replyCount==1 && decodePowerResult(r.tx.replies[0].frame())->result==ResultCode::SafetyRejected);
     }
     {
         // F446の実受信サービスに、適用完了後の状態候補を接続。
         Application a(config); MockBoard b; PowerBoardService peer;
         auto r=a.runCycle(input(0,0),apply,&b);
         check(r,b,balancing::power::PowerState::Precharge,true,false); status(r,WirePowerState::Precharge);
-        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,0,0));
+        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,r.tx.status->frame(),0,0));
         CHECK(!peer.snapshot(0).ready);
         for(std::uint64_t t=1000;t<=3000;t+=1000) r=a.runCycle(input(t),apply,&b);
         check(r,b,balancing::power::PowerState::Precharge,true,true);
@@ -89,11 +89,11 @@ int main() {
             CHECK(!r.tx.status && !peer.snapshot(t).ready);
         }
         r=a.runCycle(input(7000),apply,&b); check(r,b,balancing::power::PowerState::On,false,true); status(r,WirePowerState::On);
-        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,7000,7000));
+        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,r.tx.status->frame(),7000,7000));
         CHECK(peer.snapshot(7000).ready);
         for(std::uint64_t t=8000;t<=10000;t+=1000) r=a.runCycle(input(t,376,81),apply,&b);
         check(r,b,balancing::power::PowerState::Fault,false,false); status(r,WirePowerState::Fault);
-        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*r.tx.status,10000,10000));
+        CHECK(peer.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,r.tx.status->frame(),10000,10000));
         CHECK(!peer.snapshot(10000).ready);
         auto i=input(11000,0); request(i,NodeId::F446,PowerRequestKind::On,2);
         check(a.runCycle(i,apply,&b),b,balancing::power::PowerState::Precharge,true,false);
@@ -108,7 +108,7 @@ int main() {
         i=input(10000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::Off;
         request(i,NodeId::Pi,PowerRequestKind::On,3);
         r=a.runCycle(i,apply,&b);check(r,b,balancing::power::PowerState::Off,false,false);
-        CHECK(decodePowerResult(r.tx.replies[0])->result==ResultCode::SafetyRejected);
+        CHECK(decodePowerResult(r.tx.replies[0].frame())->result==ResultCode::SafetyRejected);
         check(a.runCycle(input(11000),apply,&b),b,balancing::power::PowerState::Off,false,false);
         i=input(12000);i.shutdownPending=true;i.shutdownCommand=PowerCommand::EmergencyStop;
         check(a.runCycle(i,apply,&b),b,balancing::power::PowerState::Fault,false,false);

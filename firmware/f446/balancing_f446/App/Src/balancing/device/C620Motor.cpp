@@ -67,10 +67,6 @@ void C620Motor::onFeedback(const C620Feedback& report, std::uint64_t receivedAtU
     if (!latest_ && lastTimestamp_ && receivedAtUs == *lastTimestamp_) {
         return;
     }
-    if (sequence_ == std::numeric_limits<std::uint64_t>::max()) {
-        lose(C620ContinuityStatus::CounterOverflow);
-        return;
-    }
 
     if (continuity_ == C620ContinuityStatus::Waiting) {
         counts_ = 0;
@@ -114,8 +110,6 @@ bool C620Motor::canResetReference(std::uint64_t generation,
                                  std::optional<std::uint64_t> boundaryUs) const noexcept
 {
     return configValid_ && generation==generation_ &&
-        generation_!=std::numeric_limits<std::uint64_t>::max() &&
-        sequence_!=std::numeric_limits<std::uint64_t>::max() &&
         (!boundaryUs || !lastTimestamp_ || *boundaryUs>=*lastTimestamp_) &&
         (!referenceBoundaryUs_ || !boundaryUs || *boundaryUs>*referenceBoundaryUs_);
 }

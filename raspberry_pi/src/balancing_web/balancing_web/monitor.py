@@ -1,8 +1,10 @@
 """ROS購読・HTTP・記録受付。操作は人工フレーム試験限定。"""
 import argparse
 import ipaddress
+import re
 import threading
 import secrets
+import sys
 from pathlib import Path
 
 import rclpy
@@ -59,6 +61,9 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
     token = secrets.token_urlsafe(32)
+    mdns_local = re.compile(
+        r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.local"
+    )
 
     @app.before_request
     def local_only():
@@ -72,11 +77,12 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
             if request.remote_addr != "127.0.0.1":
                 abort(403)
         else:
-            # IPアドレスでの接続に絞り、任意の外部DNS名は受け付けない。
+            # IPv4アドレスまたは同一LAN内の.local mDNSホスト名に絞り、外部DNS名は拒否する。
             try:
                 ipaddress.IPv4Address(host)
             except ValueError:
-                abort(403)
+                if len(host) > 253 or not mdns_local.fullmatch(host.lower()):
+                    abort(403)
         if request.method == "POST" and request.path.startswith(("/api/recording/", "/api/operation/", "/api/input-test/")):
             origin = request.headers.get("Origin")
             if (origin is not None and origin != request.host_url.rstrip("/")) or not secrets.compare_digest(
@@ -176,6 +182,9 @@ def main():
     parser.add_argument("--enable-input-ros-test", action="store_true")
     parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--status-max-age-ms", type=int, default=500)
+    parser.add_argument("--observation-max-age-ms", type=int, default=250)
+    parser.add_argument("--response-max-age-ms", type=int, default=500)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
     import sys
@@ -183,6 +192,9 @@ def main():
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
     if args.enable_input_ros_test and not args.enable_input_test:
         parser.error("ROS input test requires --enable-input-test")
+    if not all(1 <= value <= 60000 for value in (args.status_max_age_ms,
+               args.observation_max_age_ms, args.response_max_age_ms)):
+        parser.error("age limits must be 1..60000 ms")
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     try:
@@ -198,10 +210,11 @@ def main():
     worker = None
     recorder = None
     try:
-        state = MonitorState()
+        state = MonitorState(status_limit_us=args.status_max_age_ms * 1000,
+                             observation_limit_us=args.observation_max_age_ms * 1000)
         recorder = Recorder(args.bag_dir)
         node = MonitorNode(state, recorder)
-        operation = OperationTest(node) if args.enable_operation_test else None
+        operation = OperationTest(node, args.response_max_age_ms) if args.enable_operation_test else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
         if args.enable_input_ros_test:
@@ -239,7 +252,13 @@ def main():
         finally:
             try:
                 if recorder is not None:
-                    recorder.close()
+                    try:
+                        recorder.close(timeout=8)
+                    except Exception as exc:
+                        if node is not None:
+                            node.get_logger().error(f"recorder close failed: {exc}")
+                        else:
+                            print(f"recorder close failed: {exc}", file=sys.stderr)
             finally:
                 if server is not None:
                     server.server_close()

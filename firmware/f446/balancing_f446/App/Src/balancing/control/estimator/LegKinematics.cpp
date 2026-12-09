@@ -1,4 +1,5 @@
 #include "balancing/control/estimator/LegKinematics.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace balancing {
@@ -8,11 +9,33 @@ namespace balancing {
  */
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
+constexpr float kTau = 2.0f * kPi;
+constexpr float kThreePi = 3.0f * kPi;
 
 /* 入力2軸のうち片側だけでもNaN/Infなら拘束式・ヤコビアンに伝播する。 */
-static bool finitePair(const std::array<float,2>& pair) noexcept
+bool finitePair(const std::array<float, 2>& pair) noexcept
 {
     return std::isfinite(pair[0]) && std::isfinite(pair[1]);
+}
+
+float wrapAngle(float a) noexcept
+{
+    if (a >= -kPi && a <= kPi) {
+        return a;
+    }
+    if (a > kPi && a <= kThreePi) {
+        return a - kTau;
+    }
+    if (a < -kPi && a >= -kThreePi) {
+        return a + kTau;
+    }
+    a = std::fmod(a, kTau);
+    if (a > kPi) {
+        a -= kTau;
+    } else if (a <= -kPi) {
+        a += kTau;
+    }
+    return a;
 }
 
 /*
@@ -20,7 +43,7 @@ static bool finitePair(const std::array<float,2>& pair) noexcept
  * verified相当の校正フラグは外部から渡される契約であり、
  * 実機エンコーダのゼロ点・多回転の正しさをここで認定しない。
  */
-static bool validMotorMap(const LegMotorTransform& map) noexcept
+bool validMotorMap(const LegMotorTransform& map) noexcept
 {
     if (!map.calibrated ||
         !std::isfinite(map.drivingTeeth) || !std::isfinite(map.drivenTeeth) ||
@@ -38,65 +61,15 @@ static bool validMotorMap(const LegMotorTransform& map) noexcept
 }
 
 // 校正済みmap/ratioを前提とする単軸変換。範囲判定と順運動学で同一式を使う。
-static float jointAngle(const LegMotorTransform& map, unsigned axis,
-                        float ratio, float motorAngleRad) noexcept
+float jointAngle(const LegMotorTransform& map, unsigned axis,
+                 float ratio, float motorAngleRad) noexcept
 {
     return ratio * map.direction[axis] * (motorAngleRad - map.motorZeroRad[axis]) +
            map.jointOffsetRad[axis];
 }
 
-} // namespace
-
-bool LegKinematics::validCalibration(const LegMotorTransform& map) noexcept
-{
-    if (!validMotorMap(map)) return false;
-    const float ratio=map.drivingTeeth/map.drivenTeeth;
-    return std::isfinite(ratio) && ratio>0.0f;
-}
-
-std::optional<float> LegKinematics::motorAngleToJoint(const LegMotorTransform& map,
-                                                      unsigned axis, float angleRad) noexcept
-{
-    // 関節範囲の独立評価に相方の観測や速度を要求しない。
-    // 校正自体の妥当性と未正規化角の有限性は既存の変換と同じ条件。
-    if (axis >= 2 || !validCalibration(map) || !std::isfinite(angleRad))
-        return std::nullopt;
-    const float q = jointAngle(map, axis, map.drivingTeeth / map.drivenTeeth, angleRad);
-    if (!std::isfinite(q)) return std::nullopt;
-    return q;
-}
-
-bool LegKinematics::motorToJoint(const LegMotorTransform& map, const std::array<float,2>& motor_angle_rad,
-                          const std::array<float,2>& motor_rate_rad_s, LegJointState& joint) noexcept
-{
-    joint = {};
-    if (!validMotorMap(map) || !finitePair(motor_angle_rad) ||
-        !finitePair(motor_rate_rad_s)) {
-        return false;
-    }
-    /* 外部伝達比は入力軸の角変位倍率。原点差と符号は軸ごとに適用する。
-     * 差動速度には原点オフセットが寄与しない点に注意する。 */
-    const float ratio = map.drivingTeeth / map.drivenTeeth;
-    if (!std::isfinite(ratio) || ratio <= 0.0f) {
-        return false;
-    }
-    for (unsigned i = 0; i < 2; ++i) {
-        const float scale = ratio * map.direction[i];
-        const float q = jointAngle(map, i, ratio, motor_angle_rad[i]);
-        const float qdot = scale * motor_rate_rad_s[i];
-        if (!std::isfinite(q) || !std::isfinite(qdot)) {
-            /* 途中の片軸だけ成功した状態を下流へ流さない。 */
-            joint = {};
-            return false;
-        }
-        joint.angleRad[i] = q;
-        joint.velocityRadS[i] = qdot;
-    }
-    return true;
-}
-
 /* 負長・ゼロ長・無効な特異閾値を早期拒否し、未確定CAD値を補完しない。 */
-static bool validGeometry(const LegFixtureGeometry& g) noexcept
+bool validGeometry(const LegFixtureGeometry& g) noexcept
 {
     return std::isfinite(g.baseSpanM) &&
            std::isfinite(g.firstCrankM) && std::isfinite(g.secondCrankM) &&
@@ -109,17 +82,11 @@ static bool validGeometry(const LegFixtureGeometry& g) noexcept
            g.minCrossSine < 1.0f && g.minLegLengthM > 0.0f;
 }
 
-bool LegKinematics::validFixtureGeometry(const LegFixtureGeometry& g) noexcept
-{
-    return validGeometry(g) && (g.branch==-1 || g.branch==1);
-}
-
-LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
-                                 const LegJointState& joint, LegEstimate& out) noexcept
+LegSolveError forwardCore(const LegFixtureGeometry& g,
+                          const LegJointState& joint, LegEstimate& out) noexcept
 {
     out = {};
-    if (!validFixtureGeometry(g) ||
-        !finitePair(joint.angleRad) || !finitePair(joint.velocityRadS)) {
+    if (!finitePair(joint.angleRad) || !finitePair(joint.velocityRadS)) {
         return LegSolveError::InvalidGeometry;
     }
 
@@ -129,15 +96,20 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
      * 交点Pを「仮想足先」と仮定するが、実機六節リンクの接続ではない。
      * 入力角を2π周期へ正規化し、大角入力で三角関数の誤差を増やさない。
      */
-    const float q0 = std::remainder(joint.angleRad[0], 2.0f * kPi);
-    const float q1 = std::remainder(joint.angleRad[1], 2.0f * kPi);
-    const float ex = g.firstCrankM * std::cos(q0);
-    const float ey = g.firstCrankM * std::sin(q0);
-    const float fx = g.baseSpanM + g.secondCrankM * std::cos(q1);
-    const float fy = g.secondCrankM * std::sin(q1);
+    const float q0 = wrapAngle(joint.angleRad[0]);
+    const float q1 = wrapAngle(joint.angleRad[1]);
+    const float crank0_x = g.firstCrankM * std::cos(q0);
+    const float crank0_y = g.firstCrankM * std::sin(q0);
+    const float crank1_x = g.secondCrankM * std::cos(q1);
+    const float crank1_y = g.secondCrankM * std::sin(q1);
+    const float ex = crank0_x;
+    const float ey = crank0_y;
+    const float fx = g.baseSpanM + crank1_x;
+    const float fy = crank1_y;
     const float dx = fx - ex;
     const float dy = fy - ey;
-    const float d = std::hypot(dx, dy);
+    const float d_sq = dx * dx + dy * dy;
+    const float d = std::sqrt(d_sq);
     if (!std::isfinite(d) || d <= 0.0f) {
         return LegSolveError::Singular;
     }
@@ -156,7 +128,8 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
      * P = E + a*unit(EF) ± h*perp(unit(EF))。branchの±は組立分岐で、
      * 同じ角度で別の脚姿勢を取り得るため自動切替をしない。
      */
-    const float projection = (left * left - right * right + d * d) / (2.0f * d);
+    const float inv_d = 1.0f / d;
+    const float projection = (left * left - right * right + d_sq) * (0.5f * inv_d);
     float height_sq = left * left - projection * projection;
     if (!std::isfinite(height_sq)) {
         return LegSolveError::InvalidGeometry;
@@ -170,10 +143,10 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
     if (height_sq < -eps) {
         return LegSolveError::Unreachable;
     }
-    height_sq = std::fmax(0.0f, height_sq);
+    height_sq = std::max(0.0f, height_sq);
     const float h = std::sqrt(height_sq);
-    const float ux = dx / d;
-    const float uy = dy / d;
+    const float ux = dx * inv_d;
+    const float uy = dy * inv_d;
     const float side = static_cast<float>(g.branch);
     const float px = ex + projection * ux + side * h * (-uy);
     const float py = ey + projection * uy + side * h * ux;
@@ -187,8 +160,13 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
      * |det|/(left*right)=|sin(ロッド間角)|で条件を判定し、特異を拒否する。
      */
     const float determinant = c0x * c1y - c0y * c1x;
-    const float cross_sine = std::fabs(determinant) / (left * right);
-    if (!std::isfinite(cross_sine) || cross_sine < g.minCrossSine) {
+    const float rod_prod = left * right;
+    if (!std::isfinite(determinant) || !std::isfinite(rod_prod) ||
+        std::fabs(determinant) < g.minCrossSine * rod_prod) {
+        return LegSolveError::Singular;
+    }
+    const float inv_det = 1.0f / determinant;
+    if (!std::isfinite(inv_det)) {
         return LegSolveError::Singular;
     }
 
@@ -196,22 +174,19 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
      * 仮想脚長0では角度の微分が定義できないため別途拒否する。 */
     const float leg_x = px - g.baseSpanM * 0.5f;
     const float leg_y = py;
-    const float length = std::hypot(leg_x, leg_y);
+    const float length_sq = leg_x * leg_x + leg_y * leg_y;
+    const float length = std::sqrt(length_sq);
     if (!std::isfinite(length) || length < g.minLegLengthM) {
         return LegSolveError::Singular;
     }
     /*
      * 円拘束 |P-E|^2=left^2 と |P-F|^2=right^2 を入力角で陰関数微分する。
-     * (P-E)・dP=(P-E)・dE、(P-F)・dP=(P-F)・dF の線形2元系を解き、
-     * 各モータ入力角に対するPの偏微分(dPx/dq, dPy/dq)を得る。
-     * 先に行列式の特異判定を終えているので、ここでのみdetで除算する。
+     * 既に計算済みのクランク先端ベクトル(crank0, crank1)を再利用し三角関数の再呼出しを省く。
      */
-    const float rhs0 = c0x * (-g.firstCrankM * std::sin(q0)) +
-                       c0y * (g.firstCrankM * std::cos(q0));
-    const float rhs1 = c1x * (-g.secondCrankM * std::sin(q1)) +
-                       c1y * (g.secondCrankM * std::cos(q1));
-    const float jpx[2] = {rhs0 * c1y / determinant, -c0y * rhs1 / determinant};
-    const float jpy[2] = {-rhs0 * c1x / determinant, c0x * rhs1 / determinant};
+    const float rhs0 = c0x * (-crank0_y) + c0y * crank0_x;
+    const float rhs1 = c1x * (-crank1_y) + c1y * crank1_x;
+    const float jpx[2] = {rhs0 * c1y * inv_det, -c0y * rhs1 * inv_det};
+    const float jpy[2] = {-rhs0 * c1x * inv_det, c0x * rhs1 * inv_det};
 
     LegEstimate value{};
     value.footXM = leg_x;
@@ -246,8 +221,83 @@ LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
     return LegSolveError::None;
 }
 
+} // namespace
+
+bool LegKinematics::validCalibration(const LegMotorTransform& map) noexcept
+{
+    if (!validMotorMap(map)) return false;
+    const float ratio = map.drivingTeeth / map.drivenTeeth;
+    return std::isfinite(ratio) && ratio > 0.0f;
+}
+
+std::optional<float> LegKinematics::motorAngleToJoint(const LegMotorTransform& map,
+                                                      unsigned axis, float angleRad) noexcept
+{
+    // 関節範囲の独立評価に相方の観測や速度を要求しない。
+    // 校正自体の妥当性と未正規化角の有限性は既存の変換と同じ条件。
+    if (axis >= 2 || !validCalibration(map) || !std::isfinite(angleRad)) {
+        return std::nullopt;
+    }
+    const float q = jointAngle(map, axis, map.drivingTeeth / map.drivenTeeth, angleRad);
+    if (!std::isfinite(q)) return std::nullopt;
+    return q;
+}
+
+bool LegKinematics::motorToJoint(const LegMotorTransform& map,
+                                 const std::array<float, 2>& motor_angle_rad,
+                                 const std::array<float, 2>& motor_rate_rad_s,
+                                 LegJointState& joint) noexcept
+{
+    joint = {};
+    if (!validMotorMap(map) || !finitePair(motor_angle_rad) ||
+        !finitePair(motor_rate_rad_s)) {
+        return false;
+    }
+    /* 外部伝達比は入力軸の角変位倍率。原点差と符号は軸ごとに適用する。
+     * 差動速度には原点オフセットが寄与しない点に注意する。 */
+    const float ratio = map.drivingTeeth / map.drivenTeeth;
+    if (!std::isfinite(ratio) || ratio <= 0.0f) {
+        return false;
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        const float scale = ratio * map.direction[i];
+        const float q = jointAngle(map, i, ratio, motor_angle_rad[i]);
+        const float qdot = scale * motor_rate_rad_s[i];
+        if (!std::isfinite(q) || !std::isfinite(qdot)) {
+            /* 途中の片軸だけ成功した状態を下流へ流さない。 */
+            joint = {};
+            return false;
+        }
+        joint.angleRad[i] = q;
+        joint.velocityRadS[i] = qdot;
+    }
+    return true;
+}
+
+bool LegKinematics::validFixtureGeometry(const LegFixtureGeometry& g) noexcept
+{
+    return validGeometry(g) && (g.branch == -1 || g.branch == 1);
+}
+
+LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
+                                     const LegJointState& joint, LegEstimate& out) noexcept
+{
+    out = {};
+    if (!validFixtureGeometry(g)) {
+        return LegSolveError::InvalidGeometry;
+    }
+    return forwardCore(g, joint, out);
+}
+
+LegSolveError LegKinematics::forwardPrevalidated(const LegFixtureGeometry& g,
+                                                 const LegJointState& joint,
+                                                 LegEstimate& out) noexcept
+{
+    return forwardCore(g, joint, out);
+}
+
 bool LegKinematics::virtualToJointTorque(const LegEstimate& state, float axialForceN,
-                                   float pitchTorqueNm, std::array<float,2>& torque) noexcept
+                                         float pitchTorqueNm, std::array<float, 2>& torque) noexcept
 {
     torque = {};
     if (!std::isfinite(axialForceN) || !std::isfinite(pitchTorqueNm) ||
@@ -270,8 +320,8 @@ bool LegKinematics::virtualToJointTorque(const LegEstimate& state, float axialFo
 }
 
 bool LegKinematics::jointToIdealMotorTorque(const LegMotorTransform& map,
-                                       const std::array<float,2>& joint_torque,
-                                       std::array<float,2>& motor_torque) noexcept
+                                            const std::array<float, 2>& joint_torque,
+                                            std::array<float, 2>& motor_torque) noexcept
 {
     motor_torque = {};
     if (!validMotorMap(map) || !finitePair(joint_torque)) {
@@ -292,16 +342,18 @@ bool LegKinematics::jointToIdealMotorTorque(const LegMotorTransform& map,
 }
 
 LegSolveResult LegKinematics::solve(const LegKinematicsConfig& config,
-    const std::array<float,2>& angleRad,const std::array<float,2>& velocityRadS) noexcept
+                                    const std::array<float, 2>& angleRad,
+                                    const std::array<float, 2>& velocityRadS) noexcept
 {
     LegJointState joint{};
     // 校正不成立時は生のモータ角を代用しない。
-    if (!motorToJoint(config.motor,angleRad,velocityRadS,joint))
-        return {std::nullopt,LegSolveError::InvalidCalibration};
+    if (!motorToJoint(config.motor, angleRad, velocityRadS, joint)) {
+        return {std::nullopt, LegSolveError::InvalidCalibration};
+    }
     LegEstimate result{};
-    const auto error=forward(config.fixture,joint,result);
-    if (error!=LegSolveError::None) return {std::nullopt,error};
-    return {result,LegSolveError::None};
+    const auto error = forward(config.fixture, joint, result);
+    if (error != LegSolveError::None) return {std::nullopt, error};
+    return {result, LegSolveError::None};
 }
 
 } // namespace balancing

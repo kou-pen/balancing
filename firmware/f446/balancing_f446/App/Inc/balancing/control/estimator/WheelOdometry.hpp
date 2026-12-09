@@ -102,13 +102,14 @@ private:
 
     std::array<WheelOdometryConfig, 2> config_;
     std::array<bool, 2> configValid_;
+    std::array<float, 2> metersPerCount_{};
+    std::array<float, 2> metersPerRpm_{};
     std::array<std::optional<WheelMotion>, 2> last_{};
     std::array<bool, 2> fresh_{};
     std::array<std::uint64_t, 2> lastSequence_{};
     std::array<std::int64_t, 2> lastCounts_{};
     std::array<bool, 2> continuityLost_{};
     std::uint64_t generation_{1};
-    bool generationExhausted_{false};
     std::uint64_t sampledAtUs_{0};
 };
 

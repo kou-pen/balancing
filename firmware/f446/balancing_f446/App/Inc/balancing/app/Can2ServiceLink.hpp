@@ -25,7 +25,21 @@ struct Can2ServiceSummary {
     std::uint32_t droppedResponses{};
     std::optional<protocol::PowerResult> powerResult{};
 };
-using Can2Telemetry = std::array<std::optional<CanFrame>,10>;
+/** @brief 内部観測の型付きスナップショット。未観測の項目は空欄。
+ * @spec{PROTO-REMOTE-001}
+ */
+struct Can2Telemetry {
+    std::optional<protocol::RobotStatusPayload> robot;
+    std::optional<protocol::AttitudeAngle> attitude;
+    std::optional<protocol::AttitudeRate> attitudeRate;
+    std::optional<protocol::YawRate> yawRate;
+    std::optional<protocol::ChassisState> chassis;
+    std::optional<protocol::WheelState> wheels;
+    std::optional<protocol::LeftLegState> leftLeg;
+    std::optional<protocol::RightLegState> rightLeg;
+    std::optional<protocol::ControlTarget> target;
+    std::optional<protocol::ControlTiming> timing;
+};
 
 /** @brief CAN2の自作通信を既存サービスと一周期の状態機械に接続する。
  * @warning 非駆動検証用。物理安全判断や実機電源操作の権限を持たない。
@@ -79,7 +93,7 @@ public:
      * @spec{BEHAV-001}
      */
     void completeCycle(const RobotSequenceResult&,std::uint64_t nowUs) noexcept;
-    /** @brief 有効観測の符号化済み最新10フレームで全面置換。空欄は送らない。
+    /** @brief 型付き最新観測を符号化して全面置換。空欄・符号化不能な値は送らない。
      * @spec{PROTO-REMOTE-001}
      */
     void publishTelemetry(const Can2Telemetry&,std::uint64_t nowUs) noexcept;

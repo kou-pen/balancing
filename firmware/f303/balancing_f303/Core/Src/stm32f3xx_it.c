@@ -62,6 +62,10 @@ static inline void exception_power_off(void)
     GPIOB->BRR = (uint32_t)(MCU_PRECHARGE_EN_Pin | MCU_MAIN_EN_Pin);
     __DSB();
   }
+  if (__HAL_RCC_GPIOA_IS_CLK_ENABLED())
+  {
+    GPIOA->BRR = LED_STATUS_Pin;
+  }
 }
 /* USER CODE END 0 */
 
@@ -261,15 +265,6 @@ void EXTI9_5_IRQHandler(void)
   HAL_GPIO_EXTI_IRQHandler(ESTOP_OK_Pin);
   /* USER CODE BEGIN EXTI9_5_IRQn 1 */
   /* USER CODE END EXTI9_5_IRQn 1 */
-}
-
-void USB_HP_CAN_TX_IRQHandler(void)
-{
-  /* USER CODE BEGIN USB_HP_CAN_TX_IRQn 0 */
-  /* USER CODE END USB_HP_CAN_TX_IRQn 0 */
-  HAL_CAN_IRQHandler(&hcan);
-  /* USER CODE BEGIN USB_HP_CAN_TX_IRQn 1 */
-  /* USER CODE END USB_HP_CAN_TX_IRQn 1 */
 }
 
 void USB_LP_CAN_RX0_IRQHandler(void)

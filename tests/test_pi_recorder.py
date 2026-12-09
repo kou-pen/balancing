@@ -155,6 +155,17 @@ class TestRecorder(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.01)
 
+    def test_unexpected_launch_exception_resets_launching_and_closes(self):
+        self.recorder.close()
+        self.recorder = Recorder(self.root, free=lambda: self.free,
+                                 spawn=lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+        self.addCleanup(self.recorder.close)
+        self.graph()
+        self.recorder.start("selected", ["/valid"])
+        result = self.until_error()
+        self.assertIn("boom", result["detail"])
+        self.recorder.close(timeout=8)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

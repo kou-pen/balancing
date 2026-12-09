@@ -58,6 +58,7 @@ private:
     std::optional<std::uint64_t> requestSince_{};
     std::optional<std::uint64_t> lastPoll_{}, retrySince_{};
     bool drdySupported_{};
+    bool statusWait_{false};
     std::uint64_t lowerBound_{0};
     std::uint8_t ready_{0};
     std::optional<TimedImuSample> sample_{};

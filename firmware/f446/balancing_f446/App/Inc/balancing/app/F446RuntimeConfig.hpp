@@ -89,7 +89,7 @@ inline bool validRuntimeConnections(const F446RuntimeConfig& c) noexcept
         return false;
     if (c.imu.calibration.verified &&
         (!c.imu.port.verified || !c.imu.sensor.timingVerified || !c.imu.filter.verified ||
-         !c.imu.calibration.stationaryThroughout || !c.imu.calibration.sessionTimeoutUs))
+         !c.imu.calibration.sessionTimeoutUs))
         return false;
     // IWDGの更新関数は実際の起動処理が所有する。設定から二重結合しない。
     if (c.application.watchdog.verified || c.application.watchdog.refresh) return false;

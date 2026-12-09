@@ -7,10 +7,11 @@ namespace {
 constexpr std::uint32_t kZeroOrigin=0xD001u; // 内部照合キー。CAN IDとは無関係。
 
 DriveRuntimeExecution runtime;
+DriveExecutionResult evaluated{};
 }
 
 DriveControlConfig configuration() noexcept { return productionRuntimeConfig.drive; }
-void beginCycle() noexcept {}
+void beginCycle() noexcept { evaluated={}; }
 bool handlesInvalidTiming() noexcept { return runtime.handlesInvalidTiming(); }
 
 bool validateStopOutput(const MotorObservationConfig& config,bool selfDefinedCan2,
@@ -23,15 +24,11 @@ bool validateStopOutput(const MotorObservationConfig& config,bool selfDefinedCan
     return MotorService::validRs06Ids(config.rs06.motorIds);
 }
 
-ControlTickResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
-                       ApplicationObservation& observation,ControlTickInput input) noexcept
+void step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
+          ApplicationObservation& observation,ControlTickInput& input,ControlTickResult& out) noexcept
 {
-    return runtime.step(cycle,sequence,remote,observation,input).control;
-}
-void finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-                 ApplicationObservation& observation,std::uint64_t nowUs) noexcept
-{
-    runtime.finishCycle(sequence,remote,observation,nowUs);
+    runtime.step(cycle,sequence,remote,observation,input,evaluated);
+    out=evaluated.control;
 }
 void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLink& link,
           CanTxScheduler& can1,CanTxScheduler& can2,StopOutputConfig config) noexcept

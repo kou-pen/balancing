@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <limits>
 
 namespace {
 std::uint32_t primask{0};
@@ -535,20 +536,26 @@ void testCan2DiagnosticsAndMotorPriority()
     f.rx(*encodeDiagnostic(StreamSubscribe{2,20,100,3}),120);
     assert(std::get<StreamResult>(*decodeDiagnostic(f.send(121))).result==ResultCode::Accepted);
     Can2Telemetry frames{};
-    frames[1]=encodeDiagnostic(AttitudeAngle{0.25f,-0.5f});
+    frames.attitude=AttitudeAngle{0.25f,-0.5f};
     f.link.publishTelemetry(frames,130);
     assert(std::get<AttitudeAngle>(*decodeDiagnostic(f.send(131))).pitchRad==0.25f);
     f.link.submitPending(f.tx,20130);
     assert(!(f.can2.registers.sTxMailBox[0].TIR&CAN_TI0R_TXRQ));
-    frames[1]=encodeDiagnostic(AttitudeAngle{0.5f,-0.5f});
+    frames.attitude=AttitudeAngle{0.5f,-0.5f};
     f.link.publishTelemetry(frames,20131);
     assert(std::get<AttitudeAngle>(*decodeDiagnostic(f.send(20131))).pitchRad==0.5f);
     // 購読期限後は100msの基本周期。古い詳細周期で送らない。
     f.link.submitPending(f.tx,100121);
     assert(!(f.can2.registers.sTxMailBox[0].TIR&CAN_TI0R_TXRQ));
-    f.link.publishTelemetry({},120131);
+    // 型付き入力でも非有限値・不正列挙値はcodecが棄却する。
+    // 前の正常角度が期限内でも、置換後に再送されないことを確認する。
+    Can2Telemetry invalid{};
+    invalid.attitude=AttitudeAngle{std::numeric_limits<float>::quiet_NaN(),0.0f};
+    invalid.robot=RobotStatusPayload{WireRobotState::Disarmed,static_cast<WireInputSource>(2),0,0,0};
+    f.link.publishTelemetry(invalid,120131);
     f.link.submitPending(f.tx,120131);
     assert(!(f.can2.registers.sTxMailBox[0].TIR&CAN_TI0R_TXRQ));
+    f.link.publishTelemetry({},120132);
 
     const FaultRecord fault{FaultFlags::EmergencyStop,FaultFlags::EmergencyStop,FaultFlags::BusOff,123000};
     assert(f.diagnostics.pushFault(fault,124000));

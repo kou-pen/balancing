@@ -62,7 +62,11 @@ let lastSuccess = -Infinity;
 let latest = null;
 let requestedAt = 0;
 let epoch = 0;
+let pollTimer = null;
+let renderTimer = null;
 async function poll() {
+  pollTimer = null;
+  if (document.hidden) return;
   const token = ++epoch;
   const controller = new AbortController();
   const deadline = setTimeout(()=>controller.abort(),1500);
@@ -79,12 +83,17 @@ async function poll() {
     renderCurrent();
     connection.textContent = "HTTP 接続中";
   } catch (_) {
-    lastSuccess = -Infinity;
-    renderCurrent();
-    connection.textContent = "HTTP 通信途絶（最終受信値）";
+    if (!document.hidden) {
+      lastSuccess = -Infinity;
+      renderCurrent();
+      connection.textContent = "HTTP 通信途絶（最終受信値）";
+    }
   } finally {
     clearTimeout(deadline);
-    setTimeout(poll,100);
+    if (!document.hidden) {
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll,100);
+    }
   }
 }
 function renderCurrent() {
@@ -100,19 +109,43 @@ function renderCurrent() {
   }
   render(view);
 }
-setInterval(()=>{
-  if (performance.now()-lastSuccess >= 1000 || document.hidden) {
-    connection.textContent = "HTTP 状態未確認（最終受信値）";
+function startRenderTimer() {
+  if (renderTimer !== null) return;
+  renderTimer = setInterval(()=>{
+    if (document.hidden) return;
+    if (performance.now()-lastSuccess >= 1000) {
+      connection.textContent = "HTTP 状態未確認（最終受信値）";
+    }
+    renderCurrent();
+  },50);
+}
+function stopRenderTimer() {
+  if (renderTimer !== null) {
+    clearInterval(renderTimer);
+    renderTimer = null;
   }
-  renderCurrent();
-},50);
+}
 document.addEventListener("visibilitychange",()=>{
   ++epoch;
   lastSuccess = -Infinity;
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  clearTimeout(bagPollTimer);
+  bagPollTimer = null;
   renderCurrent();
   connection.textContent = "HTTP 状態未確認（最終受信値）";
+  if (document.hidden) {
+    stopRenderTimer();
+  } else {
+    startRenderTimer();
+    poll();
+    bagPoll();
+  }
 });
-poll();
+if (!document.hidden) {
+  startRenderTimer();
+  poll();
+}
 
 // 記録管理のHTTP処理は状態表示のpollから独立。自動再送せず結果は再取得する。
 const bagStatus = document.getElementById("bag-status");
@@ -122,6 +155,7 @@ const bagStop = document.getElementById("bag-stop");
 const bagError = document.getElementById("bag-error");
 let bagToken = null, bagBusy = false, bagKnown = false, bagActive = false, bagGraph = false;
 let bagEpoch = 0;
+let bagPollTimer = null;
 function bagButtons() {
   bagStart.disabled = bagBusy || !bagKnown || bagActive || !bagGraph;
   bagStop.disabled = bagBusy || !bagKnown || !bagActive;
@@ -160,16 +194,21 @@ function bagRender(data) {
   bagButtons();
 }
 async function bagPoll() {
+  bagPollTimer = null;
+  if (document.hidden) return;
   if (!bagBusy) {
     const epoch = bagEpoch;
     try {
       const data = await bagFetch("/api/recording");
-      if (!bagBusy && epoch === bagEpoch) bagRender(data);
+      if (!bagBusy && epoch === bagEpoch && !document.hidden) bagRender(data);
     } catch (_) {
-      if (!bagBusy && epoch === bagEpoch) { bagKnown=false; bagToken=null; bagStatus.textContent="記録状態未確認"; bagButtons(); }
+      if (!bagBusy && epoch === bagEpoch && !document.hidden) { bagKnown=false; bagToken=null; bagStatus.textContent="記録状態未確認"; bagButtons(); }
     }
   }
-  setTimeout(bagPoll,500);
+  if (!document.hidden) {
+    clearTimeout(bagPollTimer);
+    bagPollTimer = setTimeout(bagPoll,500);
+  }
 }
 async function bagAction(action) {
   if (bagBusy || !bagKnown || !bagToken) return;
@@ -190,7 +229,7 @@ async function bagAction(action) {
 }
 bagStart.addEventListener("click",()=>bagAction("start"));
 bagStop.addEventListener("click",()=>bagAction("stop"));
-bagPoll();
+if (!document.hidden) bagPoll();
 
 // 明示試験モードだけで操作を表示。状態の最終判定は既存C++サービスに任せる。
 const opPanel = document.getElementById("operation-test");
@@ -233,7 +272,7 @@ async function opPoll() {
         }
       }
     } catch (_) {
-      if (epoch === opEpoch) { opReady=false; opToken=null; opStatus.textContent="試験サービス未確認"; }
+      if (epoch === opEpoch) { opReady=false; opStatus.textContent="試験サービス未確認"; }
     }
     opUpdateButtons();
   }
@@ -268,15 +307,18 @@ for (const axis of [inputForward,inputTurn]) {
   });
 }
 async function inputPost(action,body,token) {
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(),150);
+  const isRelease = action === "release";
+  const controller = isRelease ? null : new AbortController();
+  const timer = isRelease ? null : setTimeout(()=>controller.abort(),150);
   try {
-    const response = await fetch("/api/input-test/"+action,{method:"POST",cache:"no-store",
+    const init = {method:"POST",cache:"no-store",
       headers:{"Content-Type":"application/json","X-Recording-Token":token},
-      body:JSON.stringify(body),signal:controller.signal,keepalive:action==="release"});
+      body:JSON.stringify(body),keepalive:isRelease};
+    if (controller) init.signal = controller.signal;
+    const response = await fetch("/api/input-test/"+action,init);
     if (!response.ok) throw Error("input test rejected");
     return await response.json();
-  } finally { clearTimeout(timer); }
+  } finally { if (timer !== null) clearTimeout(timer); }
 }
 function resetInputAxes() {
   for (const axis of [inputForward,inputTurn]) {
@@ -294,6 +336,7 @@ function releaseInput() {
 }
 async function sendInput(generation,session,token) {
   if (!inputHeld || generation !== inputGeneration || document.hidden) return;
+  const started = performance.now();
   try {
     await inputPost("update",{session,sequence:++inputSequence,
       forward:Number(inputForward.value),turn:Number(inputTurn.value)},token);
@@ -302,7 +345,8 @@ async function sendInput(generation,session,token) {
     return;
   }
   if (inputHeld && generation === inputGeneration) {
-    setTimeout(()=>sendInput(generation,session,token),60);
+    // RTTを毎回60msに加算しない。要求の重複送信も行わない。
+    setTimeout(()=>sendInput(generation,session,token),Math.max(0,60-(performance.now()-started)));
   }
 }
 async function beginInput() {

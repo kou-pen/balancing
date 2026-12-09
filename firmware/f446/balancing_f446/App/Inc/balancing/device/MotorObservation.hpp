@@ -35,11 +35,11 @@ struct MotorObservationSnapshot {
     bool rs06MappingVerified{false};
 };
 
-/** @brief 最後に完了したCAN回収のコピー。読み出しは故障を消費しない。
+/** @brief 最後に完了したCAN回収のポインタ。読み出しは故障を消費しない。
  *  @pre 主ループのみ。
  *  @spec{BOARD-F446-001}
  */
-std::optional<MotorObservationSnapshot> motorObservation() noexcept;
+const MotorObservationSnapshot* motorObservation() noexcept;
 
 /** @brief 上位周期が消費した故障を明示的に解除する。
  *  @param[in] generation 消費した最新コピーの回収番号。古いコピーでは解除しない。

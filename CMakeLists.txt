@@ -251,7 +251,7 @@ add_test(NAME balancing_f446_motor_observation_tests COMMAND balancing_f446_can1
 add_test(NAME balancing_f446_can2_services_tests COMMAND balancing_f446_can1_runtime_tests --can2-services)
 add_test(NAME balancing_f446_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --usb-host)
 add_test(NAME balancing_f446_drive_sil_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-usb-host)
-foreach(mode success disabled hardware frozen initfail unverified invalid unbound uncaptured late)
+foreach(mode success disabled hardware frozen initfail unverified invalid invalidzero unbound uncaptured late)
     add_test(NAME balancing_f446_iwdg_${mode}_tests COMMAND balancing_f446_can1_runtime_tests --iwdg-${mode})
 endforeach()
 add_test(NAME balancing_f446_watchdog_tests COMMAND balancing_f446_can1_runtime_tests --watchdog)
@@ -371,6 +371,7 @@ target_include_directories(balancing_f446_imu_runtime_tests PRIVATE tests/stubs_
 target_link_libraries(balancing_f446_imu_runtime_tests PRIVATE balancing_core m)
 target_compile_options(balancing_f446_imu_runtime_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_f446_imu_runtime_tests COMMAND balancing_f446_imu_runtime_tests)
+add_test(NAME balancing_f446_imu_runtime_auto_cal_tests COMMAND balancing_f446_imu_runtime_tests --auto-cal)
 
 add_executable(balancing_f446_power_service_tests tests/test_f446_power_board_service.cpp
     ${F446_APP}/Src/balancing/app/PowerBoardService.cpp

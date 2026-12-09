@@ -166,9 +166,8 @@ bool Rs06Motor::feedbackFresh(std::uint64_t nowUs) const noexcept
 
 void Rs06Motor::advanceToken() noexcept
 {
-    // 番号を再利用せず、枯渇時は送信候補を出さずに故障判定にする。
-    if (serial_ != 0) {
-        serial_ = serial_ == std::numeric_limits<std::uint64_t>::max() ? 0 : serial_ + 1;
+    if (++serial_ == 0u) {
+        serial_ = 1u;
     }
 }
 

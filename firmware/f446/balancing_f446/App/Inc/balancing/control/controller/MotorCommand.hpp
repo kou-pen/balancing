@@ -115,6 +115,8 @@ public:
 private:
 
     MotorCommandConfig config_{};
+    std::array<float, 4> rs06Scale_{};
+    std::array<float, 2> c620Scale_{};
     bool configValid_{false};
 };
 

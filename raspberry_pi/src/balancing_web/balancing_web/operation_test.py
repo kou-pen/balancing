@@ -14,7 +14,11 @@ STOP = {Operate.Request.POWER_OFF, Operate.Request.DISARM, Operate.Request.EMERG
 class OperationTest:
     """HTTP受付とROS executorを分離。操作は一回のみ、期限超過は不明扱い。"""
 
-    def __init__(self, node):
+    def __init__(self, node, response_max_age_ms=500):
+        if type(response_max_age_ms) is not int or not 1 <= response_max_age_ms <= 60000:
+            raise ValueError("response_max_age_ms must be 1..60000")
+        # CAN応答期限とWebの終端待ちを同じ設定にする。ROS配送の余裕は別。
+        self._terminal_wait = response_max_age_ms / 1000 + .25
         self._lock = threading.Lock()
         self._client = node.create_client(Operate, "robot/operate")
         self._sub = node.create_subscription(OperationResult, "robot/operation_result",
@@ -54,9 +58,17 @@ class OperationTest:
                     if self._rows[key]["operation"] not in STOP:
                         self._rows[key]["phase"] = "cancelled_local"
                         self._queue.remove(key)
-            if len(self._futures) + len(self._queue) >= 8:
+            # 同一の未送信停止は一つで十分。ESTOP用に最低1枠を残す。
+            if operation in STOP:
+                for key in self._queue:
+                    if self._rows[key]["operation"] == operation:
+                        self._rows[key]["at"] = time.monotonic()
+                        return key
+            capacity = 8 if operation == q.EMERGENCY_STOP else 7
+            if len(self._futures) + len(self._queue) >= capacity:
                 raise ValueError("too many unresolved service calls")
-            while len(self._rows) >= 32:
+            # 履歴領域もESTOPのために1枠予約する。
+            while len(self._rows) >= (32 if operation == q.EMERGENCY_STOP else 31):
                 old = next((k for k,r in self._rows.items()
                             if r["phase"] not in ("queued","calling","submitted")), None)
                 if old is None:
@@ -76,7 +88,7 @@ class OperationTest:
             return key
 
     def _apply(self, row, event):
-        if (row["phase"] != "submitted" or time.monotonic()-row["at"] >= 2 or
+        if (row["phase"] != "submitted" or time.monotonic()-row["at"] >= self._terminal_wait or
                 row["request_id"] != event[1] or row["operation"] != event[0]):
             return False
         if event[4] != row["correlation_id"]:
@@ -139,12 +151,12 @@ class OperationTest:
                 except Exception:
                     row.update(phase="unknown",detail="service error; no retry")
             for row in self._rows.values():
-                if row["phase"] == "submitted" and now-row["at"] >= 2:
+                if row["phase"] == "submitted" and now-row["at"] >= self._terminal_wait:
                     row.update(phase="unknown",detail="terminal result not received; no retry")
             while self._queue:
                 key = self._queue.popleft()
                 row = self._rows[key]
-                if now-row["at"] >= .25 or not self._ready:
+                if row["operation"] not in STOP and (now - row["at"] >= .25 or not self._ready):
                     row.update(phase="cancelled_local",detail="expired before service dispatch")
                     continue
                 try:

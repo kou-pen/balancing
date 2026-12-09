@@ -7,7 +7,6 @@
 #include "usbh_pipes.h"
 
 #include <array>
-#include <limits>
 
 namespace {
 using namespace balancing;
@@ -17,13 +16,20 @@ constexpr std::uint32_t kPortChangeMask=USB_OTG_HPRT_PENA | USB_OTG_HPRT_PCDET |
 enum class DrainPhase : std::uint8_t { Idle,Halt,TxFlush,RxFlush,Blocked };
 enum class ResetPhase : std::uint8_t { Idle,Asserted,Recovery };
 
+struct TerminalRecord {
+    UsbHostEventKind kind{};
+    std::uint64_t attachment{},atUs{};
+    UsbTransferToken token{};
+    std::size_t length{};
+};
+
 // この実装だけがSTM32/HCD/USBHを知る。Applicationは固定長の完了通知だけを受ける。
 struct F446Host {
     F446UsbHostBoardConfig board{};
     UsbHostConfig config{};
     USBH_HandleTypeDef host{};
     UsbHostInterface selected{};
-    std::uint8_t pipe{kNoPipe};
+    std::uint8_t pipePlusOne{0};
     alignas(4) std::array<std::uint8_t,64> buffer{};
     bool attempted{},attached{},ready{},quarantined{},llFailed{},waitUnplug{};
     volatile bool running{},announced{};
@@ -34,7 +40,13 @@ struct F446Host {
     // ISRはフラグ・時刻・転送結果を保存するだけ。mainとのコピーは短い排他区間。
     volatile bool detachedIrq{},activeTransfer{},terminalPending{},terminalOverflow{};
     UsbTransferToken token{};
-    UsbHostEvent terminal{};
+    TerminalRecord terminal{};
+
+    std::uint8_t pipe() const noexcept
+    { return pipePlusOne ? static_cast<std::uint8_t>(pipePlusOne-1u) : kNoPipe; }
+    void setPipe(std::uint8_t p) noexcept
+    { pipePlusOne=(p==kNoPipe || p>=255u) ? 0u : static_cast<std::uint8_t>(p+1u); }
+    void clearPipe() noexcept { pipePlusOne=0u; }
 
     USB_OTG_GlobalTypeDef* regs() const noexcept { return board.hcd->Instance; }
     volatile std::uint32_t& port() const noexcept {
@@ -101,14 +113,15 @@ USBH_StatusTypeDef classInit(USBH_HandleTypeDef* h)
         (void)USBH_FreePipe(h,p);
         return USBH_FAIL;
     }
-    runtime.pipe=p; runtime.selected=*match;
+    runtime.setPipe(p); runtime.selected=*match;
     USBH_LL_SetToggle(h,p,0u);
     return USBH_OK;
 }
 USBH_StatusTypeDef classDeinit(USBH_HandleTypeDef* h)
 {
-    if (runtime.pipeValid(runtime.pipe)) (void)USBH_FreePipe(h,runtime.pipe);
-    runtime.pipe=kNoPipe; runtime.ready=false;
+    const auto p=runtime.pipe();
+    if (runtime.pipeValid(p)) (void)USBH_FreePipe(h,p);
+    runtime.clearPipe(); runtime.ready=false;
     return USBH_OK;
 }
 USBH_StatusTypeDef classRequests(USBH_HandleTypeDef*)
@@ -124,7 +137,7 @@ void userEvent(USBH_HandleTypeDef*,std::uint8_t) {}
 bool initCore() noexcept
 {
     runtime.host={};
-    runtime.pipe=kNoPipe; runtime.ready=false; runtime.announced=false; runtime.llFailed=false;
+    runtime.clearPipe(); runtime.ready=false; runtime.announced=false; runtime.llFailed=false;
     return USBH_Init(&runtime.host,userEvent,0u)==USBH_OK &&
            USBH_RegisterClass(&runtime.host,&gamepadClass)==USBH_OK;
 }
@@ -181,8 +194,12 @@ UsbHostEvent F446Host::poll(std::uint64_t now) noexcept
     // now採取直後のIRQは未来扱いで捨てず、次のpollで回収する。
     const bool done=terminalPending && terminal.atUs<=now;
     const bool overflow=terminalOverflow;
-    auto event=terminal;
-    if (done) { terminalPending=false; terminalOverflow=false; }
+    TerminalRecord term{};
+    if (done) {
+        term=terminal;
+        terminalPending=false;
+        terminalOverflow=false;
+    }
     __set_PRIMASK(irqMask);
     if (attached && (lost || !physicallyPresent() || (announced && !portEnabled()))) {
         const auto old=attachment;
@@ -195,12 +212,12 @@ UsbHostEvent F446Host::poll(std::uint64_t now) noexcept
     }
     if (!attached) {
         if (!physicallyPresent()) return {};
-        if (attachment==std::numeric_limits<std::uint64_t>::max()) return {};
         ++attachment; attached=true; attachedAt=now;
         host.device.is_connected=1u;
     }
     if (done && announced) {
         // ISR終了後の固定bufferをコピー。次のsubmitまでは再使用しない。
+        UsbHostEvent event{term.kind,term.attachment,term.atUs,{},term.token,term.length,{}};
         if (overflow || now-transferStarted>=config.transferTimeoutUs)
             event.kind=UsbHostEventKind::Error;
         if (event.kind==UsbHostEventKind::Done && event.length<=buffer.size())
@@ -231,18 +248,19 @@ UsbHostEvent F446Host::poll(std::uint64_t now) noexcept
 
 bool F446Host::submit(UsbTransferToken newToken,std::uint8_t bytes,std::uint64_t nowUs) noexcept
 {
-    if (!announced || quarantined || !pipeValid(pipe) || bytes!=config.packetBytes ||
+    const auto p=pipe();
+    if (!announced || quarantined || !pipeValid(p) || bytes!=config.packetBytes ||
         bytes>buffer.size() || !physicallyPresent() || !portEnabled()) return false;
     // 上下層で同一の受付時刻を使用する。
     const auto irqMask=__get_PRIMASK();
     __disable_irq();
-    if (activeTransfer || terminalPending || (channel(pipe).HCCHAR&USB_OTG_HCCHAR_CHENA)!=0u) {
+    if (activeTransfer || terminalPending || (channel(p).HCCHAR&USB_OTG_HCCHAR_CHENA)!=0u) {
         __set_PRIMASK(irqMask); return false;
     }
     token=newToken; transferStarted=nowUs; activeTransfer=true;
     __set_PRIMASK(irqMask);
     // HALは一件の固定バッファを借用。受付と完了を混同しない。
-    const bool accepted=USBH_LL_SubmitURB(&host,pipe,1u,USBH_EP_INTERRUPT,USBH_PID_DATA,
+    const bool accepted=USBH_LL_SubmitURB(&host,p,1u,USBH_EP_INTERRUPT,USBH_PID_DATA,
                                           buffer.data(),bytes,0u)==USBH_OK;
     if (!accepted) {
         const auto mask=__get_PRIMASK(); __disable_irq(); activeTransfer=false; __set_PRIMASK(mask);
@@ -253,7 +271,7 @@ bool F446Host::submit(UsbTransferToken newToken,std::uint8_t bytes,std::uint64_t
 
 void F446Host::captureTerminal(std::uint8_t ch,HCD_URBStateTypeDef urb) noexcept
 {
-    if (!running || ch!=pipe || !activeTransfer) return;
+    if (!running || !pipePlusOne || ch!=pipe() || !activeTransfer) return;
     UsbHostEventKind kind{};
     switch (urb) {
     case URB_DONE: kind=UsbHostEventKind::Done; break;
@@ -267,7 +285,7 @@ void F446Host::captureTerminal(std::uint8_t ch,HCD_URBStateTypeDef urb) noexcept
     if (!at || (channel(ch).HCCHAR&USB_OTG_HCCHAR_CHENA)!=0u)
         kind=UsbHostEventKind::Error;
     if (terminalPending) terminalOverflow=true;
-    else terminal={kind,attachment,at.value_or(0u),{},token,
+    else terminal={kind,attachment,at.value_or(0u),token,
                    HAL_HCD_HC_GetXferCount(board.hcd,ch)};
     terminalPending=true;
     activeTransfer=false;

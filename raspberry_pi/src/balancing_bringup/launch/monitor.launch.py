@@ -6,14 +6,15 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable
 from launch.conditions import IfCondition, UnlessCondition
-from launch.event_handlers import OnProcessStart
+from launch.event_handler import BaseEventHandler
 from launch.events import Shutdown, matches_action
+from launch.events.process import ProcessStarted
 from launch.substitutions import LaunchConfiguration, EnvironmentVariable, PathJoinSubstitution, NotEqualsSubstitution
 from launch_ros.actions import LifecycleNode, Node
-from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState
+from launch_ros.events.lifecycle import StateTransition
 from launch_ros.parameter_descriptions import ParameterValue
 from lifecycle_msgs.msg import Transition
 
@@ -22,6 +23,11 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     shutdown_requested = False
     test_mode = LaunchConfiguration("isolated_operation_test")
+    # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
+    age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
+    age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
+    age_args = [arg for name in age_names for arg in
+                ("--" + name.replace("_", "-"), LaunchConfiguration(name))]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -58,9 +64,9 @@ def generate_launch_description():
             "enable_can_fd": False,
             "use_bus_time": True,
             "warn_on_receive_timeout": False,
-            # v1の他基板からの状態・応答・停止通知。標準IDのC620をkernelで除外。
-            # EFF/RTRを含む完全一致、別にCAN error maskを指定。
-            "filters": "00047c01:DFFFFFFF,0004bc01:DFFFFFFF,0840bc03:DFFFFFFF,08408c04:DFFFFFFF,08804c06:DFFFFFFF,0cc04c01:DFFFFFFF,0cc04c02:DFFFFFFF,0cc04c03:DFFFFFFF,0cc04c04:DFFFFFFF,0cc04c05:DFFFFFFF,0cc04c06:DFFFFFFF,0cc04c07:DFFFFFFF,0cc04c08:DFFFFFFF,0cc04c09:DFFFFFFF,0cc04c0a:DFFFFFFF,04c04c20:DFFFFFFF,04c04c21:DFFFFFFF,04c04c22:DFFFFFFF,0cc04c82:DFFFFFFF,0d004c02:DFFFFFFF,0d004c03:DFFFFFFF,#1FFFFFFF",
+            # v1の他基板からの状態・応答・停止通知。標準IDのC620と未使用診断IDをkernelで除外。
+            # EFF/RTRを含む完全一致、別に実エラー限定のCAN error mask(#000001C5)を指定。
+            "filters": "00047c01:DFFFFFFF,0004bc01:DFFFFFFF,0840bc03:DFFFFFFF,08408c04:DFFFFFFF,08804c06:DFFFFFFF,0cc04c01:DFFFFFFF,0cc04c02:DFFFFFFF,0cc04c03:DFFFFFFF,0cc04c04:DFFFFFFF,0cc04c05:DFFFFFFF,0cc04c06:DFFFFFFF,0cc04c07:DFFFFFFF,0cc04c08:DFFFFFFF,0cc04c09:DFFFFFFF,#000001C5",
         }],
         output="screen",
         on_exit=[stop_all("SocketCAN receiver exited")])
@@ -78,7 +84,7 @@ def generate_launch_description():
     ]
     test_web = Node(package="balancing_web", executable="monitor", namespace=namespace,
                     arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
-                               "--bag-dir", LaunchConfiguration("bag_dir"), "--enable-operation-test",
+                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, "--enable-operation-test",
                                "--enable-input-test", "--enable-input-ros-test"],
                     output="screen", sigterm_timeout="12", sigkill_timeout="3",
                     on_exit=[stop_all("Web test monitor exited")])
@@ -94,40 +100,49 @@ def generate_launch_description():
             return [test_web]
         return []
 
-    def lifecycle_handlers(node, label):
-        return [
-            RegisterEventHandler(OnProcessStart(
-                target_action=node, on_start=[EmitEvent(event=ChangeState(
-                    lifecycle_node_matcher=matches_action(node),
-                    transition_id=Transition.TRANSITION_CONFIGURE))])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, start_state="configuring", goal_state="inactive",
-                entities=[EmitEvent(event=ChangeState(
-                    lifecycle_node_matcher=matches_action(node),
-                    transition_id=Transition.TRANSITION_ACTIVATE))])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, start_state="activating", goal_state="active",
-                entities=[OpaqueFunction(function=transport_active, args=[label])])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, start_state="configuring", goal_state="unconfigured",
-                entities=[stop_all(f"SocketCAN {label} configure failed")])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, start_state="activating", goal_state="inactive",
-                entities=[stop_all(f"SocketCAN {label} activate failed")])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, goal_state="shuttingdown",
-                entities=[stop_all(f"SocketCAN {label} shutting down")])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, goal_state="errorprocessing",
-                entities=[stop_all(f"SocketCAN {label} lifecycle error")])),
-            RegisterEventHandler(OnStateTransition(
-                target_lifecycle_node=node, start_state="active", goal_state="deactivating",
-                entities=[stop_all(f"SocketCAN {label} deactivated")])),
-        ]
-
     transport = [receiver, *senders]
-    handlers = [handler for node, label in zip(transport, ("receiver", "motion", "operation"))
-                for handler in lifecycle_handlers(node, label)]
+    labels = dict(zip(transport, ("receiver", "motion", "operation")))
+
+    class LifecycleHandler(BaseEventHandler):
+        def __init__(self):
+            super().__init__(matcher=lambda event: (
+                isinstance(event, (ProcessStarted, StateTransition)) and event.action in labels))
+
+        @property
+        def matcher_description(self):
+            return "ProcessStarted or StateTransition for SocketCAN lifecycle nodes"
+
+        @property
+        def handler_description(self):
+            return "configure, activate, or stop_all on lifecycle failure"
+
+        def handle(self, event, context):
+            super().handle(event, context)
+            node = event.action
+            label = labels[node]
+            if isinstance(event, ProcessStarted):
+                return [EmitEvent(event=ChangeState(
+                    lifecycle_node_matcher=matches_action(node),
+                    transition_id=Transition.TRANSITION_CONFIGURE))]
+            s, g = event.start_state, event.goal_state
+            if (s, g) == ("configuring", "inactive"):
+                return [EmitEvent(event=ChangeState(
+                    lifecycle_node_matcher=matches_action(node),
+                    transition_id=Transition.TRANSITION_ACTIVATE))]
+            if (s, g) == ("activating", "active"):
+                return transport_active(context, label)
+            reason = {
+                ("configuring", "unconfigured"): "configure failed",
+                ("activating", "inactive"): "activate failed",
+                ("active", "deactivating"): "deactivated",
+            }.get((s, g)) or (
+                "shutting down" if g == "shuttingdown" else
+                "lifecycle error" if g == "errorprocessing" else None)
+            if reason is not None:
+                return shutdown_once(context, f"SocketCAN {label} {reason}")
+            return None
+
+    handlers = [RegisterEventHandler(LifecycleHandler())]
     # 管理対象ノードの終了時には残りも停止し、Web側が記録を確定する。
     return LaunchDescription([
         DeclareLaunchArgument("isolated_operation_test", default_value="false", choices=["false", "true"],
@@ -143,6 +158,10 @@ def generate_launch_description():
         DeclareLaunchArgument("bag_dir",
                               default_value=PathJoinSubstitution([EnvironmentVariable("HOME"), "balancing-bags"]),
                               description="Recording root on the host"),
+        *[DeclareLaunchArgument(name, default_value=value) for name, value in
+          zip(age_names, ("500", "250", "500"))],
+        UnsetEnvironmentVariable("ZENOH_SESSION_CONFIG_URI"),
+        UnsetEnvironmentVariable("ZENOH_ROUTER_CONFIG_URI"),
         SetEnvironmentVariable("RMW_IMPLEMENTATION", "rmw_zenoh_cpp"),
         SetEnvironmentVariable("ZENOH_ROUTER_CHECK_ATTEMPTS", "-1"),
         SetEnvironmentVariable("ZENOH_CONFIG_OVERRIDE",
@@ -152,6 +171,7 @@ def generate_launch_description():
         *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{
+                 **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
                  "enable_motion_test": ParameterValue(test_mode, value_type=bool),
                  # 人工試験用固定値。実機用上限ではない。
@@ -163,16 +183,13 @@ def generate_launch_description():
              condition=UnlessCondition(test_mode),
              arguments=["--host", LaunchConfiguration("web_host"),
                         "--port", LaunchConfiguration("web_port"),
-                        "--bag-dir", LaunchConfiguration("bag_dir")],
+                        "--bag-dir", LaunchConfiguration("bag_dir"), *age_args],
              output="screen", sigterm_timeout="12", sigkill_timeout="3",
              on_exit=[stop_all("Web monitor exited")]),
         Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,
              condition=IfCondition(test_mode),
              parameters=[str(Path(get_package_share_directory("balancing_bringup")) /
                              "config" / "manual_twist_mux.yaml")],
-             remappings=[("cmd_vel_out", "cmd_vel_mux")], output="screen",
+             remappings=[("cmd_vel_out", "cmd_vel")], output="screen",
              on_exit=[stop_all("test mux exited")]),
-        Node(package="balancing_bringup", executable="manual_command_guard",
-             name="manual_command_guard", namespace=namespace, condition=IfCondition(test_mode),
-             output="screen", on_exit=[stop_all("test guard exited")]),
     ])

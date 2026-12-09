@@ -58,7 +58,7 @@ struct Bench {
         powerResult=power.runCycle(in,apply,this);
         if(powerResult.tx.status&&!dropStatus) {
             CHECK(receiver.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,
-                    *powerResult.tx.status,now,now));
+                    powerResult.tx.status->frame(),now,now));
             lastStatus=now;++statusCount;
         }
         if(powerResult.tx.emergency)
@@ -117,7 +117,7 @@ void recover(Bench& b) {
     b.request(NodeId::Pi,PowerRequestKind::On,42);
     b.tick();
     CHECK(b.powerResult.tx.replyCount==1);
-    const auto response=decodePowerResult(b.powerResult.tx.replies[0]);
+    const auto response=decodePowerResult(b.powerResult.tx.replies[0].frame());
     CHECK(response&&response->result==ResultCode::Accepted&&response->state==WirePowerState::Precharge);
     CHECK(!b.receiver.snapshot(b.now-1000).ready);
     checkFault(b);
