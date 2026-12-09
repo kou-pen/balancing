@@ -118,4 +118,4 @@ Pi一括検証: `db9b4a97bd9457d3507ad51cd2197702d2120e4c` を固定runner check
 | ID 15 / 16（Pi 周回・mDNS） | PeerState に 16bit モジュラ前進窓を導入し 65535→0 周回を許容しつつ直近再利用の遅延応答誤照合を防止。.local mDNS LAN 接続許可、correlation_id と TwistStamped の制約緩和 |
 | ID 22（ManualCommandGuard） | CanReceiveNode 側と重複していた ManualCommandGuard.cpp を廃止し、twist_mux から cmd_vel へ直接接続 |
 | R8（RFOM0 / BNO055 間隔） | CanPort::captureRx() に RFOM0 有界スピン待ち、Bno055 Step::Status に 1 ms ポーリング間引きを追加 |
-| MCU 最適化・新規不具合修正 | F446 停止時位置固定保持（exp 廃止）、F303/F446 純 float FPU 化・64bit 除算撤廃・BASEPRI 導入・F446 制御ティックスタック 6,832 B → 2,688 B 削減（最小スタック 0x1000）、F303 TX 競合修正、Pi SocketCAN エラーマスク限定・Web/Recorder 修正。CTest 106/106・通常/UBSan・ARM ビルド・Pi 非 vcan 10 本・仕様/Doxygen PASS（隔離 vcan 3 本および実機は未検証） |
+| MCU 最適化・新規不具合修正 | F446 停止時位置固定保持（exp 廃止、linear_sim.py 整合）、F303/F446 純 float FPU 化・64bit 除算撤廃・BASEPRI 導入・F446 制御ティックスタック 6,832 B → 2,688 B 削減（最小スタック 0x1000）、F303 TX 競合修正、Pi SocketCAN エラーマスク限定・Web/Recorder 修正。CTest 106/106・通常/UBSan・linear_sim 19/19・ARM ビルド・Pi 非 vcan 10 本・隔離 vcan 結合試験（VCAN integration PASS）・仕様/Doxygen PASS（実機は未検証） |

@@ -8,7 +8,7 @@
 |---|---|---|
 | F446 | ホスト・SIL・通常/UBSan・ARM クロスビルド（Debug/Release/BenchDebug 全 46 ソース）・純 float FPU 化とスタック最適化（制御ティック 2,688 B / `_Min_Stack_Size` 4,096 B）の記録あり | 実機駆動・物理停止・実時間・I2C 物理固着回復の実測 |
 | F303 | 電源論理コア・F446 電源連携 SIL・CubeIDE Debug/Release（#136〜#144）・`BASEPRI` IRQ 保護・純 float / 64bit 除算撤廃・TX 競合修正のホスト/ARM 検証あり | ADC/DMA 実動作・実 GPIO 出力・物理 CAN・実 IWDG・実電源 |
-| Pi | colcon 4 パッケージ、CTest 内 7 本＋非 vcan Python 結合試験 10 本 PASS（`ManualCommandGuard` 廃止・`twist_mux` 直結、SocketCAN エラーマスク限定、Web 操作／Recorder 終了修正含む）。過去 master での隔離 vcan 記録あり | 本ブランチでの隔離 vcan 3 本（未実行）、ブラウザ実動作・物理 CAN・実機結合 |
+| Pi | colcon 4 パッケージ、CTest 内 7 本＋非 vcan Python 結合試験 10 本＋隔離 `vcanbaltest` 結合試験（`VCAN integration PASS`）全件 PASS（`ManualCommandGuard` 廃止・`twist_mux` 直結、SocketCAN エラーマスク限定、Web 操作／Recorder 終了修正、`PeerState` 16bit モジュラ前進窓含む） | ブラウザ実動作・物理 CAN・実機結合 |
 | 全体ホスト | 3 機器統合 SIL・FAULT 解除・共通実行所有者・CTest 106/106・`tools/run_host_tests.py` 通常/UBSan 全件・仕様/CAN 契約/Doxygen PASS | 通常駆動接続、実機の 3 機器結合 |
 
 #127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。

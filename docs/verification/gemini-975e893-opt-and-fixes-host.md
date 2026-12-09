@@ -77,8 +77,8 @@
 | F446 BenchDebug ELF (`balancing_f446_bench.elf`) | — | 40,752 B / 12 B / 21,040 B |
 | F446 Release `App/**/*.o` 倍精度 / libm (`__aeabi_d*`, `exp`, `lround`, `remainderf`, `hypotf`, `sqrtf`) | 多数残存 | **すべて 0 件** |
 | F446 `CanClock` の `__aeabi_uldivmod` | ISR 内で呼出し | **0 件**（残存 4 ファイルは起動・診断等の非定常経路のみ） |
-| F303 Debug ELF (`text` / `data` / `bss`) | — | 31,644 B / 40 B / 5,536 B |
-| F303 Release ELF (`text` / `data` / `bss`) | — | 29,540 B / 40 B / 5,536 B |
+| F303 Debug ELF (`text` / `data` / `bss`) | — | 31,468 B / 40 B / 5,536 B |
+| F303 Release ELF (`text` / `data` / `bss`) | — | 29,500 B / 40 B / 5,536 B |
 | F303 Release 自作オブジェクト `__aeabi_d*` / `__aeabi_uldivmod` | 残存 | **すべて 0 件** |
 
 F446 Release 制御ティック `.su` 内訳:
@@ -92,21 +92,18 @@ F446 Release 制御ティック `.su` 内訳:
 |---|---|---|
 | ホスト CMake / CTest | `cmake --build build/host-cmake -j 6 && ctest --test-dir build/host-cmake --output-on-failure` | **PASS (106/106)** |
 | ホスト通常 + UBSan 全件 | `python3 tools/run_host_tests.py` | **PASS (終了 0)** |
+| Python LQR シミュレータ試験 | `python3 -m unittest -v tests/test_linear_sim.py` | **PASS (19/19)** |
 | F303 ARM クロスビルド (Debug / Release) | `python3 tools/build_f303_project.py` | **PASS (0 error / 0 warning)** |
 | F446 CubeIDE 再生成 + 3構成 ELF 検証 | `python3 tools/regenerate_cubeide_f446.py && python3 tools/verify_f446_build.py` | **PASS (46/46 ソース)** |
 | Pi ROS 2 `colcon build` (4パッケージ) | `colcon build --base-paths raspberry_pi/src ...` | **PASS (4/4)** |
 | Pi 非 vcan Python 結合/単体試験 | `test_pi_ros_{receive,operation,recording}`, `test_pi_web_{monitor,operation,input_api}`, `test_pi_remote_monitor_api`, `test_pi_manual_mux`, `test_pi_monitor_launch` (`isolated_vcan=False`), `test_pi_vcan_runner` | **PASS (10/10)**（CTest 内 7 本とは別に追加実行） |
+| Pi 隔離 `vcanbaltest` 結合試験（固定ランナー） | 固定ランナーへ `07a4dce` を一時 detached checkout → `colcon build` → `./tools/request_pi_vcan_test.sh`（終了後元ブランチ復元） | **PASS (`VCAN integration PASS`)**（全7操作・Web速度→LQR/VMC→模擬RS06/C620・3機器統合・MCAP含む） |
 | 仕様・CAN契約・境界・メタデータ・Doxygen | `validate_specs.py`, `check_can_contract.py`, `test_drive_runtime_boundary.py`, `sync_cubeide_cpp.py --check`, `doxygen Doxyfile` | **PASS (全件)** |
 
 ---
 
-## 4. 未検証（NOT RUN / NOT VERIFIED）
+## 4. 未検証（NOT VERIFIED）
 
-- **隔離 `vcanbaltest` 結合試験 3 本（NOT RUN）**:
-  - `tests/test_pi_vcan_integration.py`
-  - `tests/test_pi_full_operation.py`
-  - `tests/test_pi_monitor_launch.py`（`isolated_vcan=True`）
-  - 理由: `/usr/local/bin/balancing-vcan-test` が別ワークツリーを参照する前提と権限分離のため、本ワークツリーでは未実行。
 - **実機ハードウェア検証全般（NOT VERIFIED）**:
   - STM32 実機書込み、実 IWDG リセット、Release 構成での `DBG_IWDG_STOP` 動作、物理 CAN 通信、電源プリチャージ／遮断、BNO055 実機応答（特に `0x0311` および 400 kHz 配線）、`I2cPort::recover()` の PB6/PB7 オープンドレイン 9-clock GPIO 回復波形、モータ駆動・倒立制御は未検証。
   - **Debug ビルドの運用注意**: `DBG_IWDG_STOP` の拒否は Release（`NDEBUG` 定義）ビルド限定としたため、モータ電源を投入する実機ベンチ／駆動試験は原則 Release ビルドで行い、Debug ビルドでブレークポイント停止する際は物理非常停止または電源遮断を併用すること。
