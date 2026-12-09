@@ -64,6 +64,10 @@ void FakeBsrr::operator=(std::uint32_t word) {
     if(lateRx){fifo.push_back(*lateRx);lateRx.reset();}
     if(lateTick){activeTimer->flags|=TIM_FLAG_UPDATE;lateTick=false;}
 }
+void FakeBrr::operator=(std::uint32_t value) {
+    CHECK(odr==&b.ODR && value==enables);
+    *odr &= ~value;
+}
 void HAL_GPIO_WritePin(GPIO_TypeDef* p,std::uint16_t pins,GPIO_PinState state) {
     if(p==GPIOB) CHECK(pins==enables && state==GPIO_PIN_RESET);
     if(state==GPIO_PIN_RESET) p->ODR&=~static_cast<std::uint32_t>(pins); else p->ODR|=pins;
@@ -177,6 +181,10 @@ int main(int argc,char** argv){
         // 出力書込み中の明示停止は即OFF、次周期にも残る。
         lateRx=*encodeEmergencyStop(NodeId::Pi);step();
         CHECK((b.ODR&enables)==0);step();CHECK((b.ODR&enables)==0);
+        // HAL_CAN_ErrorCallbackはsticky RX_FOV0を消費して二重計上を防ぐ。
+        can.ErrorCode=HAL_CAN_ERROR_RX_FOV0;
+        HAL_CAN_ErrorCallback(&can);
+        CHECK((can.ErrorCode & HAL_CAN_ERROR_RX_FOV0)==0);
         std::cout<<"PASS F303 active bridge recovery, normal RX/UIF and immediate stop\n";
         return 0;
     }

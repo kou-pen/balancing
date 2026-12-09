@@ -30,6 +30,11 @@ void FakeBsrr::operator=(std::uint32_t value) {
     // IRQは停止中でも外部信号の立下りを模擬できる。
     if (edgeDuringWrite) e.PR|=GPIO_PIN_7;
 }
+void FakeBrr::operator=(std::uint32_t value) {
+    CHECK(odr==&b.ODR && value==enables);
+    ++offWrites;
+    *odr &= ~value;
+}
 GPIO_TypeDef* GPIOA=&a;
 GPIO_TypeDef* GPIOB=&b;
 EXTI_TypeDef* EXTI=&e;
