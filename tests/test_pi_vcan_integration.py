@@ -310,4 +310,8 @@ if __name__ == "__main__":
     from test_pi_web_input_api import run as run_input_api
     run_remote_api()
     run_input_api()
+    # CANを開かない単体ROSノード試験で、購読者未発見時の停止候補を確認する。
+    from test_pi_ros_operation import run as run_ros_operation
+    with tempfile.TemporaryDirectory(prefix="balancing-ros-operation-") as directory:
+        run_ros_operation(Path(directory))
     print("VCAN integration PASS")

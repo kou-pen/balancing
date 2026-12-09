@@ -233,7 +233,20 @@ int main(int argc,char** argv){
         F303CanPort p; F303Watchdog w; w.captureResetFlags();
         auto invalid=cfg; invalid.application.powerPinsVerified=true;
         CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
+        invalid=cfg; invalid.txDeadlineMs=1;
+        CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
         invalid=cfg; invalid.txDeadlineMs=0;
+        CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
+        CHECK(calls.empty());
+        invalid=cfg;
+        invalid.application={{true,1.0F,2000,10000,3000,3000,1000,5000},
+            {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
+             40,52,60,70,10,2000,3000},ResetCause::AbnormalOrUnknown,true};
+        // バッテリー範囲とBUS READYの範囲が両立しない。
+        CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
+        CHECK(calls.empty());
+        invalid.application.monitor.minOnBusV=40;
+        invalid.application.monitor.battery.scale=0;
         CHECK(!startF303Peripherals(invalid,adc,timer,can,reinterpret_cast<std::uint32_t*>(samples),p,w));
         CHECK(calls.empty());
     }

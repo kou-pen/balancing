@@ -214,6 +214,7 @@ class LqrNumericalTests(unittest.TestCase):
         # 偏差モデルで基準状態なら入力平衡値を保ち、状態は変わらない。
         data = lqr_fixture()
         data["x_ref"] = data["initial_state"]
+        data["x_eq"] = data["initial_state"]
         data["u_eq"] = [0.1, -0.2]
         data["ticks"] = 5
         case = parse_lqr_case(data)
@@ -223,6 +224,19 @@ class LqrNumericalTests(unittest.TestCase):
                 self.assertEqual(request, case.equilibrium)
                 self.assertEqual(held, case.equilibrium)
                 self.assertEqual(applied, case.equilibrium)
+
+    def test_reference_does_not_move_linearization_point(self):
+        data = lqr_fixture()
+        data['x_eq'] = [0.1,0,0,0,0,0]
+        data['x_ref'] = [0.2,0,0,0,0,0]
+        data['initial_state'] = data['x_eq']
+        data['ticks'] = 2
+        case = parse_lqr_case(data)
+        for _,state,*_ in lqr_trajectory(case,self.design,'open-loop'):
+            self.assertEqual(state,case.equilibrium_state)
+        rows=list(lqr_trajectory(case,self.design,'ideal'))
+        self.assertNotEqual(rows[0][2],case.equilibrium)
+        self.assertNotEqual(rows[1][1],case.equilibrium_state)
 
     def test_csv_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:

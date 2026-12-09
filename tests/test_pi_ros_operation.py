@@ -113,7 +113,8 @@ def run(directory):
                   all(k in latest for k in ("power", "robot")), "discovery", 12)
             assert node.count_publishers("to_can_bus") == 0
             assert call(q.ARM).submission == response.REJECTED
-            assert call(q.POWER_OFF).submission == response.REJECTED  # 受け手がない。成功と偽らない。
+            assert call(q.EMERGENCY_STOP).submission == response.SUBMITTED_UNTRACKED
+            # consumer未発見でも停止候補は引渡す。CAN送達・停止成立とは区別する。
             candidate_sub = node.create_subscription(Frame, "operation_frame_candidate", candidates.append, 10)
             until(lambda: candidate_sub.get_publisher_count() > 0, "consumer discovery")
             drain()
@@ -121,7 +122,7 @@ def run(directory):
             assert call(q.ARM, 1).submission == response.REJECTED
             assert call(q.SELECT_SOURCE, 2).submission == response.REJECTED
             assert not candidates
-            print("PASS unknown/stale/invalid/no-consumer rejection / no physical send topic", flush=True)
+            print("PASS unknown/stale/invalid rejection / ESTOP without consumer / no physical send topic", flush=True)
 
             report(0, 0, 0)
             assert call(q.ARM).submission == response.REJECTED
@@ -184,7 +185,7 @@ def run(directory):
             arm_id2 = accepted(q.ARM, 0x0880C402)
             node.destroy_subscription(candidate_sub)
             completed(q.ARM, arm_id2, OperationResult.TRANSPORT_ERROR)
-            assert call(q.EMERGENCY_STOP).submission == response.REJECTED
+            assert call(q.EMERGENCY_STOP).submission == response.SUBMITTED_UNTRACKED
             ids = [power_id, select_id, arm_id, off_id, disarm_id, clear_id, clear_id2, arm_id2]
             assert ids == sorted(set(ids)) and ids[0] > 0
             assert len(candidates) == 9
