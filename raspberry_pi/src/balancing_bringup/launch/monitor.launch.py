@@ -6,7 +6,8 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable, SetLaunchConfiguration
+from balancing_web.motor_feedback import BenchSelection
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handler import BaseEventHandler
 from launch.events import Shutdown, matches_action
@@ -28,6 +29,16 @@ def generate_launch_description():
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
     age_args = [arg for name in age_names for arg in
                 ("--" + name.replace("_", "-"), LaunchConfiguration(name))]
+    bench_names = ("bench_motor", "bench_motor_id", "bench_host_id", "bench_speed_range", "bench_report_type")
+    bench_args = [arg for name in bench_names for arg in
+                  ("--" + name.replace("_", "-"), LaunchConfiguration(name))]
+    normal_filters = "00047c01:DFFFFFFF,0004bc01:DFFFFFFF,0840bc03:DFFFFFFF,08408c04:DFFFFFFF,08804c06:DFFFFFFF,0cc04c01:DFFFFFFF,0cc04c02:DFFFFFFF,0cc04c03:DFFFFFFF,0cc04c04:DFFFFFFF,0cc04c05:DFFFFFFF,0cc04c06:DFFFFFFF,0cc04c07:DFFFFFFF,0cc04c08:DFFFFFFF,0cc04c09:DFFFFFFF,#000001C5"
+
+    def configure_bench(context):
+        selection = BenchSelection.from_strings(*(LaunchConfiguration(n).perform(context) for n in bench_names))
+        if selection is not None and IfCondition(test_mode).evaluate(context):
+            raise RuntimeError("bench monitor is incompatible with operation test")
+        return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters)]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -66,7 +77,7 @@ def generate_launch_description():
             "warn_on_receive_timeout": False,
             # v1の他基板からの状態・応答・停止通知。標準IDのC620と未使用診断IDをkernelで除外。
             # EFF/RTRを含む完全一致、別に実エラー限定のCAN error mask(#000001C5)を指定。
-            "filters": "00047c01:DFFFFFFF,0004bc01:DFFFFFFF,0840bc03:DFFFFFFF,08408c04:DFFFFFFF,08804c06:DFFFFFFF,0cc04c01:DFFFFFFF,0cc04c02:DFFFFFFF,0cc04c03:DFFFFFFF,0cc04c04:DFFFFFFF,0cc04c05:DFFFFFFF,0cc04c06:DFFFFFFF,0cc04c07:DFFFFFFF,0cc04c08:DFFFFFFF,0cc04c09:DFFFFFFF,#000001C5",
+            "filters": ParameterValue(LaunchConfiguration("monitor_rx_filters"), value_type=str),
         }],
         output="screen",
         on_exit=[stop_all("SocketCAN receiver exited")])
@@ -147,6 +158,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("isolated_operation_test", default_value="false", choices=["false", "true"],
                               description="Artificial full-path test in isolated vcan namespace only"),
+        DeclareLaunchArgument("bench_motor", default_value="off", choices=["off", "c620", "rs06"]),
+        *[DeclareLaunchArgument(name, default_value="") for name in bench_names[1:]],
         DeclareLaunchArgument("can_interface", default_value="",
                               description="Existing CAN interface for reception only; empty disables SocketCAN"),
         DeclareLaunchArgument("namespace", default_value="",
@@ -167,6 +180,7 @@ def generate_launch_description():
         SetEnvironmentVariable("ZENOH_CONFIG_OVERRIDE",
                                'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
                                'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'),
+        OpaqueFunction(function=configure_bench),
         OpaqueFunction(function=check_test_environment),
         *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
@@ -183,7 +197,7 @@ def generate_launch_description():
              condition=UnlessCondition(test_mode),
              arguments=["--host", LaunchConfiguration("web_host"),
                         "--port", LaunchConfiguration("web_port"),
-                        "--bag-dir", LaunchConfiguration("bag_dir"), *age_args],
+                        "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, *bench_args],
              output="screen", sigterm_timeout="12", sigkill_timeout="3",
              on_exit=[stop_all("Web monitor exited")]),
         Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,

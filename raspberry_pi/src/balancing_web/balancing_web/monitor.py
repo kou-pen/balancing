@@ -18,6 +18,8 @@ from .state import MonitorState
 from .recorder import Recorder
 from .operation_test import OperationTest
 from .manual_input_test import ManualInputTest
+from .motor_feedback import BenchSelection
+from .bench_monitor import BenchMonitorState
 
 
 class MonitorRequestHandler(WSGIRequestHandler):
@@ -28,7 +30,7 @@ class MonitorRequestHandler(WSGIRequestHandler):
 class MonitorNode(Node):
     """ROS側の型・QoSを受信ノードと揃える。publisher/service/clientなし。"""
 
-    def __init__(self, state, recorder):
+    def __init__(self, state, recorder, bench=None):
         super().__init__("balancing_web_monitor")
         reliable = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.VOLATILE)
@@ -49,13 +51,22 @@ class MonitorNode(Node):
             self.create_subscription(typ, topic, lambda m, k=key: state.update(k, m),
                                      reliable if key in ("power", "robot") else best_effort)
 
+        if bench is not None:
+            from can_msgs.msg import Frame
+            # 受信購読だけ。通常監視のCANフィルタや送信候補は変えない。
+            self.create_subscription(Frame, "from_can_bus", bench.update, QoSProfile(
+                depth=64, reliability=ReliabilityPolicy.BEST_EFFORT,
+                durability=DurabilityPolicy.VOLATILE))
+
         self.create_timer(0.5, lambda: recorder.update_graph({
             name: types for name, types in self.get_topic_names_and_types()
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False):
+def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False, bench=None):
     """状態取得・記録受付・明示試験モードの操作受付。"""
+    if bench is not None and (operation is not None or manual_input is not None):
+        raise ValueError("bench observation is incompatible with operation tests")
     if allow_lan and (operation is not None or manual_input is not None):
         raise ValueError("test controls require loopback")
     app = Flask(__name__)
@@ -100,7 +111,19 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html", bench_enabled=bench is not None)
+
+    @app.get("/motor-bench")
+    def motor_bench():
+        if bench is None:
+            abort(404)
+        return render_template("motor_bench.html")
+
+    @app.get("/api/motor-bench")
+    def motor_bench_state():
+        if bench is None:
+            abort(404)
+        return jsonify(bench.snapshot())
 
     @app.get("/api/state")
     def status():
@@ -186,6 +209,9 @@ def main():
     parser.add_argument("--observation-max-age-ms", type=int, default=250)
     parser.add_argument("--response-max-age-ms", type=int, default=500)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
+    parser.add_argument("--bench-motor", choices=("off", "c620", "rs06"), default="off")
+    for field in ("motor-id", "host-id", "speed-range", "report-type"):
+        parser.add_argument("--bench-" + field, default="")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
     import sys
     from rclpy.utilities import remove_ros_args
@@ -204,6 +230,13 @@ def main():
     allow_lan = args.host != "127.0.0.1"
     if allow_lan and (args.enable_operation_test or args.enable_input_test):
         parser.error("test controls require --host 127.0.0.1")
+    try:
+        selection = BenchSelection.from_strings(args.bench_motor, args.bench_motor_id,
+            args.bench_host_id, args.bench_speed_range, args.bench_report_type)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if selection is not None and (args.enable_operation_test or args.enable_input_test):
+        parser.error("bench observation is incompatible with operation tests")
     rclpy.init(args=sys.argv)
     node = None
     server = None
@@ -213,7 +246,8 @@ def main():
         state = MonitorState(status_limit_us=args.status_max_age_ms * 1000,
                              observation_limit_us=args.observation_max_age_ms * 1000)
         recorder = Recorder(args.bag_dir)
-        node = MonitorNode(state, recorder)
+        bench = BenchMonitorState(selection, max_age_ms=args.observation_max_age_ms) if selection else None
+        node = MonitorNode(state, recorder, bench)
         operation = OperationTest(node, args.response_max_age_ms) if args.enable_operation_test else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
@@ -234,7 +268,7 @@ def main():
                 publisher.publish(message)
 
             node.create_timer(.01, lambda: manual_input.publish_pending(publish_input))
-        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan),
+        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan, bench=bench),
                              threaded=True, request_handler=MonitorRequestHandler)
         server.block_on_close = False
         worker = threading.Thread(target=server.serve_forever, daemon=True)

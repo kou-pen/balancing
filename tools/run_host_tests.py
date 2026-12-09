@@ -767,4 +767,6 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_operation_queue.py")],
 # 単軸試運転ログ解析。実CANを開かず、人工入力だけで確認する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_motor_bench.py")],
                check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

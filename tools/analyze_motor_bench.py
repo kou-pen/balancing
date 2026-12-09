@@ -5,12 +5,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-import math
 import re
 import statistics
-import struct
+import sys
 from decimal import Decimal
 from pathlib import Path
+
+# Webと同じデコードをROSなしのリポジトリ直実行でも使用する。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "raspberry_pi/src/balancing_web"))
+from balancing_web.motor_feedback import decode_feedback  # noqa: E402
 
 # candump -L のClassic CANデータフレームのみ。FD/RTR/エラーフレームは対象外。
 LINE = re.compile(r"^\((\d+(?:\.\d+)?)\)\s+(\S+)\s+([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#([0-9A-Fa-f]{16})$")
@@ -32,37 +35,11 @@ def decode(line: str, interface: str, motor: str, motor_id: int,
     stamp, device, id_text, data_text = match.groups()
     if device != interface:
         return None
-    can_id = int(id_text, 16)
-    data = bytes.fromhex(data_text)
-    row = dict(interface=device, can_id=id_text.upper(), data_hex=data_text.upper(), motor_id=motor_id)
-    if motor == "c620":
-        if len(id_text) != 3 or can_id != 0x200 + motor_id:
-            return None
-        angle, speed, current, temp, _ = struct.unpack(">HhhBB", data)
-        if angle >= 8192:
-            return None
-        row.update(angle_raw=angle, velocity_raw=speed, effort_raw=current,
-                   temperature_raw=temp, angle_rad=angle * math.tau / 8192,
-                   velocity_rad_s=speed * math.tau / 60, temperature_c=temp)
-    elif motor == "rs06":
-        if len(id_text) != 8 or can_id > 0x1FFFFFFF:
-            return None
-        kind = can_id >> 24
-        mode = (can_id >> 22) & 3
-        if (kind not in (2, 24) or (report_type is not None and kind != report_type)
-                or mode == 3 or ((can_id >> 8) & 255) != motor_id or (can_id & 255) != host_id):
-            return None
-        angle, speed, torque, temp = struct.unpack(">HHHH", data)
-        row.update(host_id=host_id, report_type=kind, mode=mode,
-                   fault_bits=(can_id >> 16) & 63, angle_raw=angle,
-                   velocity_raw=speed, effort_raw=torque, temperature_raw=temp,
-                   angle_rad=(angle / 65535 * 2 - 1) * 4 * math.pi,
-                   effort_nm=(torque / 65535 * 2 - 1) * 36,
-                   temperature_c=temp / 10)
-        if rs06_speed_range is not None:
-            row["velocity_rad_s"] = (speed / 65535 * 2 - 1) * rs06_speed_range
-    else:
-        raise ValueError("unknown motor")
+    row = decode_feedback(int(id_text, 16), len(id_text) == 8, bytes.fromhex(data_text),
+                          motor, motor_id, host_id, rs06_speed_range, report_type)
+    if row is None:
+        return None
+    row["interface"] = device
     return Decimal(stamp), row
 
 
