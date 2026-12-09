@@ -2,7 +2,7 @@
 
 #include "balancing/communication/can/CanRouter.hpp"
 #include "balancing/app/ApplicationObservation.hpp"
-#include "balancing/app/DriveRuntime.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/app/MotorCanLink.hpp"
 #include "balancing/communication/can/CanPort.hpp"
 #include "balancing/communication/can/Can2FilterPlan.hpp"
@@ -259,7 +259,8 @@ bool rollbackFailed = false;
 
 extern "C" bool balancing_f446_can_start(CAN_HandleTypeDef* can1, CAN_HandleTypeDef* can2)
 {
-    return balancing::startCanObservation(can1, can2, {});
+    const auto& config=balancing::productionRuntimeConfig;
+    return balancing::startCanObservation(can1,can2,config.motors,config.selfDefinedCan2);
 }
 
 bool balancing::startCanObservation(CAN_HandleTypeDef* can1, CAN_HandleTypeDef* can2,
