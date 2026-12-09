@@ -301,6 +301,9 @@ if __name__ == "__main__":
     from test_pi_monitor_launch import run as run_monitor
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-monitor-") as directory:
         run_monitor(Path(directory), isolated_vcan=True)
+    from test_pi_bench_monitor_vcan import run as run_bench_monitor
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-bench-") as directory:
+        run_bench_monitor(Path(directory))
     from test_pi_full_operation import run as run_full_operation
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-full-") as directory:
         run_full_operation(Path(directory))
