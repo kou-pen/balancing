@@ -75,14 +75,11 @@ bool PeerState::registerRequest(Endpoint& endpoint, std::uint16_t kind,
                                 std::uint16_t id, bool stop, std::uint64_t nowUs) noexcept {
     // 停止要求の後で旧ARM/ONの遅延応答を成功扱いしない。
     if (stop) endpoint.pending.reset();
-    if (endpoint.lastId && id <= *endpoint.lastId) {
-        // 同一番号を下位層へ二度渡した場合、応答の由来が識別不能になる。
-        if (endpoint.pending && endpoint.pending->id == id) endpoint.pending.reset();
+    if (endpoint.pending && endpoint.pending->id == id) {
+        // 応答待ち中の同一番号を下位層へ二度渡した場合、応答の由来が識別不能になる。
+        endpoint.pending.reset();
         return false;
     }
-    // 引渡し済みの番号は登録できなかった場合も消費する。遅延応答との再照合を防ぐ。
-    // 16bit番号の周回を暗黙許可しない。同一プロセス内では番号を単調増加とする。
-    endpoint.lastId = id;
     // 失効と同じusの新規引渡しは呼出順で識別できる。
     // 受信応答には従来どおり失効時刻・引渡し時刻より後を要求する。
     if (endpoint.pending || timing_.responseMaxAgeUs == 0 ||

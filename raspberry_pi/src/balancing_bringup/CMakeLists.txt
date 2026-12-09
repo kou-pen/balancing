@@ -1,15 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
 project(balancing_bringup LANGUAGES CXX)
 find_package(ament_cmake REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(rcl_interfaces REQUIRED)
-find_package(geometry_msgs REQUIRED)
-
-# 指令選択後のROS入力境界。CANやモータのAPIはリンクしない。
-add_executable(manual_command_guard src/ManualCommandGuard.cpp)
-target_compile_features(manual_command_guard PRIVATE cxx_std_17)
-target_compile_options(manual_command_guard PRIVATE -Wall -Wextra -Wpedantic -Werror)
-ament_target_dependencies(manual_command_guard rclcpp rcl_interfaces geometry_msgs)
-install(TARGETS manual_command_guard DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 ament_package()

@@ -229,6 +229,11 @@ private:
         if (age > clock.steadyUs) return;
         const auto receivedUs = clock.steadyUs - age;
         if (input.is_error) {
+            // 他のエラービットを伴わないCAN_ERR_CRTL_ACTIVE（正常状態への復帰通知）は無視する。
+            if ((input.id & 0x1FFFFFFFu) == 0x04u && input.data[0] == 0 &&
+                input.data[1] == 0x40u && input.data[2] == 0) {
+                return;
+            }
             if (age < std::max(statusAgeUs_,responseAgeUs_)) {
                 invalidate(clock);
                 publishStatus(clock.steadyUs);
@@ -278,7 +283,7 @@ private:
         }
         // FAULT履歴の再構成は後工程。
         if (age >= observationAgeUs_) return;
-        if (publishObservation(*decoded, receivedUs)) lastStampNs_[index] = stampNs;
+        if (publishObservation(*decoded, receivedUs, clock.steadyUs)) lastStampNs_[index] = stampNs;
     }
 
     /** @brief 試験モードの操作受付。実機への送信完了や操作成立は返さない。
@@ -289,9 +294,9 @@ private:
         expireOperation(clock);
         const auto op = static_cast<Operation>(req.operation);
         res.submission = Operate::Response::REJECTED;
-        if (!req.correlation_id.empty() &&
-            (req.correlation_id.size()!=32 ||
-             req.correlation_id.find_first_not_of("0123456789abcdef")!=std::string::npos)) {
+        if (req.correlation_id.size() > 32 ||
+            !std::all_of(req.correlation_id.begin(), req.correlation_id.end(),
+                         [](unsigned char c) { return c >= 0x20u && c <= 0x7eu; })) {
             res.detail="invalid ROS correlation id";
             return;
         }
@@ -311,14 +316,14 @@ private:
             return;
         }
         const bool numbered = op != Operation::EmergencyStop;
-        const bool exhausted = nextId_ > std::numeric_limits<std::uint16_t>::max();
-        if (numbered && exhausted && !stop) {
-            res.detail = "request id exhausted";
-            return;
+        // 1..65535を周回し、0は非追跡ESTOP用にスキップする。
+        std::uint16_t id = 0;
+        if (numbered) {
+            id = nextId_;
+            nextId_ = (nextId_ == std::numeric_limits<std::uint16_t>::max())
+                         ? std::uint16_t{1}
+                         : static_cast<std::uint16_t>(nextId_ + 1);
         }
-        // 周回はしない。枯渇後は停止のみ、番号65535を照合不能として使用する。
-        const auto id = numbered ? static_cast<std::uint16_t>(
-            exhausted ? std::numeric_limits<std::uint16_t>::max() : nextId_++) : std::uint16_t{0};
         const auto frame = operationFrame(op, req.source, id);
         if (!frame) {
             res.detail = "codec rejected operation";
@@ -343,8 +348,7 @@ private:
         // 送信候補の引渡し後に単調時刻を採取。壁時計補正は次のcheckedClockで失効させる。
         // 枯渇後の停止は照合登録しない。再利用番号で古い応答を拾わないため。
         const auto submitted = clockPair();
-        const bool tracked = numbered && !exhausted &&
-                             peer_.trackSubmitted(*frame, submitted.steadyUs);
+        const bool tracked = numbered && peer_.trackSubmitted(*frame, submitted.steadyUs);
         if (tracked) {
             pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
@@ -399,8 +403,10 @@ private:
         if (age >= motionMaxAgeUs_ || age > clock.steadyUs) return;
         const auto& linear = value.twist.linear;
         const auto& angular = value.twist.angular;
-        if (value.header.frame_id != "base_link" || linear.y != 0 || linear.z != 0 ||
-            angular.x != 0 || angular.y != 0) return;
+        if ((!value.header.frame_id.empty() && value.header.frame_id != "base_link") ||
+            !std::isfinite(linear.x) || !std::isfinite(angular.z) ||
+            !(std::abs(linear.y) <= 1e-6) || !(std::abs(linear.z) <= 1e-6) ||
+            !(std::abs(angular.x) <= 1e-6) || !(std::abs(angular.y) <= 1e-6)) return;
         const auto frame = motion_->accept({clock.steadyUs - age, linear.x, angular.z},
                                            peer_.snapshot(clock.steadyUs), clock.steadyUs);
         if (!frame) return;
@@ -455,42 +461,41 @@ private:
 
     template<class Message>
     void publishSample(const typename rclcpp::Publisher<Message>::SharedPtr& publisher,
-                       Message value, std::uint64_t receivedUs) {
+                       Message value, std::uint64_t receivedUs, std::uint64_t nowUs) {
         // stampは発行時刻。受信元時刻の絶対値ではなく経過usを渡す。
         value.stamp = now();
-        const auto nowUs=clockPair().steadyUs;
         if (nowUs<receivedUs) return;
         value.sample_age_us = nowUs - receivedUs;
         if (value.sample_age_us < observationAgeUs_) publisher->publish(value);
     }
 
-    bool publishObservation(const Incoming& incoming, std::uint64_t receivedUs) {
+    bool publishObservation(const Incoming& incoming, std::uint64_t receivedUs, std::uint64_t nowUs) {
         // 各CAN観測は独立。姿勢・速度等を同じ計測時刻として合成しない。
-        return std::visit([this, receivedUs](const auto& v) {
+        return std::visit([this, receivedUs, nowUs](const auto& v) {
             using T = std::decay_t<decltype(v)>;
             if constexpr (std::is_same_v<T, protocol::AttitudeAngle>) {
                 msg::AttitudeAngle m; m.pitch_rad = v.pitchRad; m.roll_rad = v.rollRad;
-                publishSample(angle_, m, receivedUs);
+                publishSample(angle_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::AttitudeRate>) {
                 msg::AttitudeRate m; m.pitch_rad_s = v.pitchRadS; m.roll_rad_s = v.rollRadS;
-                publishSample(rate_, m, receivedUs);
+                publishSample(rate_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::YawRate>) {
-                msg::YawRate m; m.yaw_rad_s = v.yawRadS; publishSample(yaw_, m, receivedUs);
+                msg::YawRate m; m.yaw_rad_s = v.yawRadS; publishSample(yaw_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::ChassisState>) {
                 msg::ChassisState m; m.position_m = v.positionM; m.velocity_mps = v.velocityMps;
-                publishSample(chassis_, m, receivedUs);
+                publishSample(chassis_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::WheelState>) {
                 msg::WheelState m; m.left_rad_s = v.leftRadS; m.right_rad_s = v.rightRadS;
-                publishSample(wheel_, m, receivedUs);
+                publishSample(wheel_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::LeftLegState>) {
                 msg::LegState m; m.length_m = v.lengthM; m.angle_rad = v.angleRad;
-                publishSample(left_, m, receivedUs);
+                publishSample(left_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::RightLegState>) {
                 msg::LegState m; m.length_m = v.lengthM; m.angle_rad = v.angleRad;
-                publishSample(right_, m, receivedUs);
+                publishSample(right_, m, receivedUs, nowUs);
             } else if constexpr (std::is_same_v<T, protocol::ControlTarget>) {
                 msg::ControlTarget m; m.velocity_mps = v.velocityMps; m.yaw_rate_rad_s = v.yawRateRadS;
-                publishSample(target_, m, receivedUs);
+                publishSample(target_, m, receivedUs, nowUs);
             } else {
                 return false;
             }
@@ -508,7 +513,7 @@ private:
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
     std::uint64_t responseAgeUs_{};
-    std::uint32_t nextId_{1};
+    std::uint16_t nextId_{1};
     std::optional<PendingOperation> pending_{};
     rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr candidate_;
     rclcpp::Publisher<msg::OperationResult>::SharedPtr result_;

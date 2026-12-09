@@ -39,13 +39,21 @@ class MonitorState:
         self._steady = steady
         self._lock = threading.Lock()
         self._samples = {}
-        self._boundary = wall()
+        self._boundary, self._last_steady = self._read_clock()
         self._last_wall = self._boundary
-        self._last_steady = steady()
+
+    def _read_clock(self):
+        # 単調時計で壁時計を挟み、採取中のプリエンプションによるずれを最小化する。
+        for i in range(3):
+            before = self._steady()
+            wall = self._wall()
+            after = self._steady()
+            if 0 <= after - before <= 1_000_000 or i == 2:
+                return wall, before + (after - before) // 2
 
     def _clock(self):
         # 大きな時計補正で古い発行stampを若返らせない。期限計算は単調時計。
-        wall, steady = self._wall(), self._steady()
+        wall, steady = self._read_clock()
         if (wall < self._last_wall or steady < self._last_steady or
                 abs((wall - self._last_wall) - (steady - self._last_steady)) > 20_000_000):
             self._boundary = wall
@@ -70,8 +78,10 @@ class MonitorState:
             if (stamp_ns <= self._boundary or stamp_ns > wall or
                     (previous is not None and stamp_ns <= previous["stamp_ns"])):
                 return
+            limit = self._status_limit_us if is_status else self._observation_limit_us
+            stream_limit_us = max(STREAM_LIMIT_US, limit)
             transit_us = (wall - stamp_ns + 999) // 1000
-            if transit_us >= STREAM_LIMIT_US:
+            if transit_us >= stream_limit_us:
                 return
             has_sample = bool(message.has_sample) if is_status else True
             fresh = bool(message.fresh) if is_status else True
@@ -102,19 +112,18 @@ class MonitorState:
                 elapsed_us = max(0, (now - sample["arrival_ns"] + 999) // 1000)
                 age_us = None if sample["age_us"] is None else sample["age_us"] + elapsed_us
                 limit = self._status_limit_us if key in STATUS_FIELDS else self._observation_limit_us
+                stream_limit_us = max(STREAM_LIMIT_US, limit)
                 stream_age_us = sample["transit_us"] + elapsed_us
-                if stream_age_us >= STREAM_LIMIT_US:
-                    quality = "stale"
-                elif not sample["has_sample"]:
+                if not sample["has_sample"]:
                     quality = "unknown"
-                elif not sample["fresh"] or age_us >= limit:
+                elif stream_age_us >= stream_limit_us or not sample["fresh"] or age_us >= limit:
                     quality = "stale"
                 else:
                     quality = "fresh"
                 result[key] = {
                     "quality": quality,
                     "age_ms": None if age_us is None else round(age_us / 1000, 1),
-                    "remaining_ms": min(limit - age_us, STREAM_LIMIT_US - stream_age_us) // 1000
+                    "remaining_ms": min(limit - age_us, stream_limit_us - stream_age_us) // 1000
                     if quality == "fresh" else 0,
                     "values": dict(sample["values"]),
                 }

@@ -64,9 +64,8 @@ public:
      * @param nowUs 引渡し時の単調時刻 [us]。物理TX完了時刻ではない。
      * @return 照合対象として登録した場合true。ESTOPには応答待ちを作らない。
      * @warning 送信許可のAPIではない。非停止要求は宛先ごとに一件のみ、
-     * 停止要求は既存待ちを破棄する。引渡し済み番号は登録失敗時も消費し、
-     * 要求番号の再利用は同一インスタンスで拒否。
-     * 呼出側は登録失敗でも停止送信を妨げないこと。
+     * 停止要求は既存待ちを破棄する。同一宛先で応答待ち中の要求番号を再投入
+     * した場合のみ衝突として照合を取り消す。呼出側は登録失敗でも停止送信を妨げないこと。
      * @spec{PROTO-PWR-001}
      * @spec{PROTO-REMOTE-001}
      */
@@ -104,7 +103,6 @@ private:
     };
     struct Endpoint {
         std::optional<Pending> pending{};
-        std::optional<std::uint16_t> lastId{};
     };
 
     bool advance(std::uint64_t nowUs) noexcept;

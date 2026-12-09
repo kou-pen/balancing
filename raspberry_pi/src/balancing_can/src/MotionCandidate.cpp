@@ -55,11 +55,13 @@ std::optional<CanFrame> MotionCandidate::accept(const MotionInput& input,
             return std::nullopt;
     }
 
-    // ROS doubleからfloat32へ変換する際、丸めで設定上限を超える場合も拒否。
+    // ROS doubleからfloat32への丸めで上限直上の0.1等が黙って落ちないよう、float32境界で比較する。
     const auto speed = static_cast<float>(input.speedMps);
     const auto yaw = static_cast<float>(input.yawRadS);
-    if (std::abs(static_cast<double>(speed)) > config_.maxSpeedMps ||
-        std::abs(static_cast<double>(yaw)) > config_.maxYawRadS)
+    const auto maxSpeed = static_cast<double>(static_cast<float>(config_.maxSpeedMps));
+    const auto maxYaw = static_cast<double>(static_cast<float>(config_.maxYawRadS));
+    if (std::abs(static_cast<double>(speed)) > maxSpeed ||
+        std::abs(static_cast<double>(yaw)) > maxYaw)
         return std::nullopt;
     // ID・DLC・バイト順はF446と同じ既存Codecを使う。
     return encodeMotionCommand({speed, yaw});
