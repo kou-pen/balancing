@@ -7,18 +7,16 @@
 ```text
 cmd_vel_manual (TwistStamped)
     -> twist_mux (手動入力のみ)
-    -> cmd_vel_mux (TwistStamped)
-    -> manual_command_guard
     -> cmd_vel (TwistStamped)
+    -> balancing_can_receive (生成時刻・数値・座標・鮮度検査)
 ```
 
 | ファイル | 責務 |
 |---|---|
 | [manual_twist_mux.yaml](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/config/manual_twist_mux.yaml) | 手動入力だけを登録。自律入力は未登録 |
-| [ManualCommandGuard.cpp](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp) | mux出力の生成時刻・数値・座標の検査 |
-| [manual_command.launch.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/launch/manual_command.launch.py) | 上記2ノードだけを起動 |
+| [manual_command.launch.py](https://github.com/kou-pen/balancing/blob/2f305b6c34ed9a7fd7c4dd6eb87670100f86d2f2/raspberry_pi/src/balancing_bringup/launch/manual_command.launch.py) | `twist_mux` を Zenoh peer 環境で起動（旧 `ManualCommandGuard` は `CanReceiveNode` 側の検査と重複していたため廃止） |
 
-twist_mux 4.5.0の受信時刻によるタイムアウトだけでは、ネットワークやキューで古くなった指令を新規として受け取る可能性があるため、TwistStampedを選択し、後段で元stampを検査する。muxが入力を選択しても、検査を通過するまではcmd_velに発行しない。
+twist_mux 4.5.0の受信時刻によるタイムアウトだけでは、ネットワークやキューで古くなった指令を新規として受け取る可能性があるため、TwistStampedを選択し、後段の `balancing_can_receive`（`CanReceiveNode` / `MotionCandidate`）で元stamp・有限値・平面速度・座標系を直接検査する。
 
 ## 入力の契約
 

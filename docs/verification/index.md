@@ -2,14 +2,14 @@
 
 各記録は当時のコード・環境・試験結果です。最新の実装説明は[全体構成](../architecture.md)、[フォルダ別コード案内](../design/public-api.md)に置き、過去のPASSを現在の実機動作に読み替えません。
 
-## 現在の検証状況（2026-12-08）
+## 現在の検証状況（2026-12-09）
 
 | 対象 | 確認済み | 未確認 |
 |---|---|---|
-| F446 | ホスト・SIL・ARMクロスビルドの記録あり | 実機駆動・物理停止・実時間 |
-| F303 | 電源論理コア・F446との電源連携SIL・生成プロジェクトのCubeIDE Debug/Release（#136）・CAN HALポート（#137）・CAN周期統合（#138）・TX終端監視（#139）・IWDG接続（#140）・V3 GPIO入力/OFF専用接続（#141）・BUS READY（#142）・GPIO能動出力適用（#143）・最終起動経路（#144） | ADC/DMA実動作・実GPIO出力・CAN・IWDG・実電源 |
-| Pi | #135まで統合、peer ROS・vcan・監視Launch・MCAP記録・隔離速度送信。Web全7操作のvcan送信（#145統合済み） | ブラウザ実動作・物理CAN・実CAN送信・実機結合 |
-| 全体ホスト | 3機器C++論理・F446模擬HALの統合SIL（#146）、FAULT解除（#147）、Web/ROS同時結合（#148）、通常/SIL実行所有者共通化（#149）、CTest 102/102 | 通常駆動接続、実機の3機器結合 |
+| F446 | ホスト・SIL・通常/UBSan・ARM クロスビルド（Debug/Release/BenchDebug 全 46 ソース）・純 float FPU 化とスタック最適化（制御ティック 2,688 B / `_Min_Stack_Size` 4,096 B）の記録あり | 実機駆動・物理停止・実時間・I2C 物理固着回復の実測 |
+| F303 | 電源論理コア・F446 電源連携 SIL・CubeIDE Debug/Release（#136〜#144）・`BASEPRI` IRQ 保護・純 float / 64bit 除算撤廃・TX 競合修正のホスト/ARM 検証あり | ADC/DMA 実動作・実 GPIO 出力・物理 CAN・実 IWDG・実電源 |
+| Pi | colcon 4 パッケージ、CTest 内 7 本＋非 vcan Python 結合試験 10 本 PASS（`ManualCommandGuard` 廃止・`twist_mux` 直結、SocketCAN エラーマスク限定、Web 操作／Recorder 終了修正含む）。過去 master での隔離 vcan 記録あり | 本ブランチでの隔離 vcan 3 本（未実行）、ブラウザ実動作・物理 CAN・実機結合 |
+| 全体ホスト | 3 機器統合 SIL・FAULT 解除・共通実行所有者・CTest 106/106・`tools/run_host_tests.py` 通常/UBSan 全件・仕様/CAN 契約/Doxygen PASS | 通常駆動接続、実機の 3 機器結合 |
 
 #127の受信Launchは#129の隔離vcanで検証済み。#130で自動試験を統合。[自動実行手順](../development/pi-vcan-test.md)と[検証記録](pi-vcan-host.md)を参照。
 

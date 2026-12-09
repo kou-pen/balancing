@@ -192,6 +192,7 @@ IWDGのC ABIはF446Watchdog.hppに同居。GPIOアダプタの宣言はStatusInd
 | [BoardIO.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f303/balancing_f303/App/Src/balancing/power/BoardIO.cpp) | 出力要求の整合確認・LED表示 |
 | [application.hpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f303/balancing_f303/App/Inc/balancing/power/application.hpp) | 周期入力・出力適用接続点・周期結果 |
 | [application.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f303/balancing_f303/App/Src/balancing/power/application.cpp) | 4モジュールの周期統合、送信候補とIWDG更新許可 |
+| `F303IrqGuard.hpp` | Cortex-M4 `BASEPRI` による排他制御（優先度 0 EXTI を非遮断） |
 
 BoardIOとapplicationの論理部分を実装。CubeMX生成Core/Driversと既存Appを統合した入力検証用構成は#136で統合済み。`F303CanPort.hpp/.cpp` は電源CAN専用のフィルタ・FIFO採取・受信バッチと停止イベント保持・送信候補のHAL受付を担当（#137統合済み）。[CAN HAL検証](../verification/f303-can-port-host.md)。`F303CanCycle.hpp/.cpp` は周期スナップショットの受け渡し、出力適用後の送信再確認、既存メールボックス取消要求を担当（#138統合済み）。[CAN周期統合検証](../verification/f303-can-cycle-host.md)。`F303CanPort::serviceTx()` はメールボックスごとのTX終端・期限・取消を回収する（#139統合済み）。[TX終端検証](../verification/f303-can-tx-host.md)。`App/Inc/balancing_f303_bridge.h` がC/C++境界、`App/Src/balancing/power/F303InputBridge.cpp` がADC DMA完了・TIM2通知・CAN IRQの採取とCAN周期入口の呼出しを担当。`F303Watchdog.hpp/.cpp` はIWDGの一回限りの起動判断、RCCリセット原因保存、正常周期完了後の再確認と更新を担当（#140統合済み、[IWDG検証](../verification/f303-watchdog-host.md)）。`F303BoardGpio.hpp/.cpp` はV3の安全入力・短いLowパルス保持・両EN LowとLEDを担当（#141統合済み、[回路照合とGPIO検証](../verification/f303-board-gpio-host.md)）。BUS READYの論理遷移は#142統合済み。能動出力のBSRR適用、直前/直後の再確認と異常時OFFを#143で統合（[GPIO出力検証](../verification/f303-gpio-commit-host.md)）。`F303Startup.hpp/.cpp` は固定設定、周辺開始順序、起動失敗時の停止を担当し、ブリッジは適用証跡をCAN送信/IWDG更新の最終確認に渡す（レビュー版、[起動経路検証](../verification/f303-runtime-startup-host.md)）。既定設定ではCANフィルタのみ設定、電源ON・CAN開始・IWDG開始は禁止。[生成プロジェクト検証](../verification/f303-cube-project-host.md)。STM32CubeF3のARMリンク試験は[開発環境検証](../verification/f303-cube-environment.md)を参照。将来構成と決定理由は[F303仕様](../specs/boards/f303_power.md)、試験は[Controller](../verification/f303-power-controller-host.md)・[Monitor](../verification/f303-power-monitor-host.md)・[PowerCan](../verification/f303-power-can-host.md)・[BoardIO](../verification/f303-board-io-host.md)・[application](../verification/f303-application-host.md)の検証記録を参照。
 
@@ -226,11 +227,10 @@ BoardIOとapplicationの論理部分を実装。CubeMX生成Core/Driversと既�
 
 | ファイル | 責務 |
 |---|---|
-| [src/ManualCommandGuard.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/raspberry_pi/src/balancing_bringup/src/ManualCommandGuard.cpp) | twist_mux出力の生成時刻、有限値、平面速度の検査 |
-| config/manual_twist_mux.yaml | 手動入力の選択。自律入力・自動フォールバックなし |
-| launch/manual_command.launch.py | muxとguard起動、Zenoh peer環境 |
-| launch/monitor.launch.py | 受信変換とWeb監視・記録の起動、Zenoh peer環境 |
-| CMakeLists.txt / package.xml | C++ノード生成、Launch・設定のインストール |
+| config/manual_twist_mux.yaml | 手動入力の選択（`cmd_vel` へ直接出力）。自律入力・自動フォールバックなし |
+| launch/manual_command.launch.py | `twist_mux` 起動、Zenoh peer 環境（親 URI 変数解除含む） |
+| launch/monitor.launch.py | 受信変換とWeb監視・記録の起動、Zenoh peer 環境、SocketCAN エラーマスク設定 |
+| CMakeLists.txt / package.xml | Launch・設定のインストール |
 
 [手動mux](pi-manual-mux.md) ・ [監視Launch](../development/pi-monitor-launch.md)。#127でSocketCAN受信を追加済み。受信成功側は未検証。
 

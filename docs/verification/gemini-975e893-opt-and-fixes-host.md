@@ -1,54 +1,111 @@
-# Gemini 975e893 再レビュー対応：不具合修正・MCU計算/スタック最適化・過剰制約削減
+# Gemini 975e893 再レビュー対応・MCU 最適化 検証記録
 
-基準コミット `975e893`（PR #176 統合後）、作業ブランチ `feat/gemini-975e893-opt-and-fixes`（2026-12-09）。
+- **基準コミット**: `975e893`（PR #176 統合後）
+- **対象ブランチ**: `feat/gemini-975e893-opt-and-fixes`（ローカル検証・未 push）
+- **記録日**: 2026-12-09
 
-## 変更概要
+---
 
-| 対象 | 主な修正・最適化内容 |
-|---|---|
-| F303 (`firmware/f303`) | `F303CanPort::submitValidated()` の TX 競合リカバリ誤発火修正、`F303Clock::start()` の TRCENA+DSB 順序修正と 64bit 除算撤廃、`F303CanCycle` 参照渡し化と 1-tick 許容、`F303IrqGuard.hpp`（`BASEPRI` 導入・Priority 0 EXTI 非遮断）、`F303InputBridge` 到達不能分岐削除、`PowerController` `Stage::Off` 緩和、`stm32f3xx_it.c` sticky `FOV0` 解除と `LED_STATUS` 消灯、`PowerMonitor` 純 float 化、`BoardIO` トグル時刻化、`PowerCanRx` 容量 8→4、ID デコード switch 化、`F303BoardGpio::forceOff()` の `GPIOB->BRR` 書込み、`DBG_IWDG_STOP` の Release ビルド限定化、最小スタック `0x1000` 化、コンパイルフラグ最適化（Debug `-Og` / Release `-O2 -DNDEBUG`） |
-| F446 (`firmware/f446`) | `BalanceControl` 停止時固定保持（`exp()` 廃止）、制御・運動学・コーデックの純 float 化と事前計算、`StateEstimator` の RS06 非有限角度（NaN/Inf）検出と `LegFeedbackUnavailable` 優先順維持、`ProtocolId` switch 化、`DriveExecution::poll()` stop-only `zeroAge=6000u` と状態整合、`DriveRuntime` 参照渡し化、`CanPort` `RFOM0` 有界待機、`Bno055` `0x0311`（10 ms 周期）対応と状態ポーリング間引き、`I2cPort` IRQ 保護と 9-clock 回復、`F446Watchdog` の `DBG_IWDG_STOP` Release 限定化と `reload == 0` 拒否、`f446_imu_runtime` `stationaryThroughout` 任意化、`CanClock` / `StatusIndicator` / `DriveExecution` 通常経路の 64bit 除算削除、`F446Host` `.bss` 移動、`Can2ServiceLink` 遅延エンコード、`MotorCanLink::queueZero()` 定数化、最小スタック `0x1000` 化、コンパイルフラグ最適化（Debug/BenchDebug `-Og` / Release `-O2 -DNDEBUG`） |
-| Raspberry Pi (`raspberry_pi/src`) | `monitor.launch.py` SocketCAN エラーマスク限定とフィルタ削減、`CanReceiveNode.cpp` の `CAN_ERR_CRTL_ACTIVE` 許容、操作キュー `STOP`/`EMERGENCY_STOP` 非失効化と `at` 更新、`monitor.js` の一時失敗時 `opToken` 維持・`keepalive` 緩和・非表示タブ停止、`state.py` ストリーム上限スケーリング・`has_sample` 先行判定・時計サンドイッチ、`MotionCandidate.cpp` float 境界許容、`monitor.py` / `recorder.py` の終了・例外・fd・disk_usage 修正、`ManualCommandGuard.cpp` 削除と `twist_mux` 直結、`manual_command.launch.py` Zenoh URI 初期化、`correlation_id` / `PeerState` uint16 周回 / `TwistStamped` / `.local` mDNS 制約緩和 |
+## 1. 変更の全体像
 
-## 検証結果（最終編集後に実行）
+再レビュー（`gemini_rereview_975e893.md`）で抽出した **不具合修正**・**Cortex-M4F 向け計算／スタック最適化**・**過剰制約／冗長コード削減** を基板ごとに実施しました。実機依存の未確定パラメータ（CAD 寸法、校正値、実機保護閾値、`productionRuntimeConfig{}` / `productionConfig{}` の未設定状態）は変更していません。
 
-### 1. ホスト・SIL・Pi 単体／結合試験
-- `cmake --build build/host-cmake -j 6 && ctest --test-dir build/host-cmake --output-on-failure`: **106/106 PASS**（RS06 `NaN`/`±Inf` 回帰、`--iwdg-invalidzero`、`0x0311` `<10 ms` 抑制、`--auto-cal` を含む）。
-- `python3 tools/run_host_tests.py`: **終了コード 0（`ホスト試験：全件合格`）**（通常ビルド＋UBSan `-fsanitize=undefined -fno-sanitize-recover=all` 全件）。
-- Pi `colcon build`（4パッケージ：`balancing_interfaces`, `balancing_can`, `balancing_web`, `balancing_bringup`）: **PASS**。
-- Pi 非 vcan Python 結合/単体試験 **10/10 PASS**:
-  - `tests/test_pi_ros_receive.py`
-  - `tests/test_pi_ros_operation.py`
-  - `tests/test_pi_ros_recording.py`
-  - `tests/test_pi_web_monitor.py`
-  - `tests/test_pi_web_operation.py`
-  - `tests/test_pi_web_input_api.py`
-  - `tests/test_pi_remote_monitor_api.py`
-  - `tests/test_pi_manual_mux.py`
-  - `tests/test_pi_monitor_launch.py`（`isolated_vcan=False`）
-  - `tests/test_pi_vcan_runner.py`
-  （上記とは別に CTest / `run_host_tests.py` 内の Pi Python 試験 7 本も全件 PASS。）
+### 1.1 STM32F303（電源基板：`firmware/f303`）
 
-### 2. ARM クロスビルド・ELF サイズ・スタック実測
-- F303（`python3 tools/build_f303_project.py`、CubeIDE プロジェクト構成・リンク・ベクタ検査 PASS、0 error / 0 warning）:
-  - Debug: `text = 31,644 B`, `data = 40 B`, `bss = 5,536 B`（計 `37,220 B`）
-  - Release: `text = 29,540 B`, `data = 40 B`, `bss = 5,536 B`（計 `35,116 B`）
-  - Release 自作オブジェクト（HAL/Core 除外）の未定義シンボル：`__aeabi_d*` **0 件**、`__aeabi_uldivmod` **0 件**。
-- F446（`python3 tools/regenerate_cubeide_f446.py && python3 tools/verify_f446_build.py`、全 46 ソース・Debug/Release/BenchDebug 検証 PASS）:
-  - Debug: `text = 103,136 B`, `data = 628 B`, `bss = 20,064 B`（計 `123,828 B`）
-  - Release: `text = 93,188 B`, `data = 628 B`, `bss = 20,064 B`（計 `113,880 B`）
-  - BenchDebug（`balancing_f446_bench.elf`）: `text = 40,752 B`, `data = 12 B`, `bss = 21,040 B`（計 `61,804 B`）
-  - Release `App/**/*.o` 未定義シンボル検査（`arm-none-eabi-nm -u`）：`__aeabi_d*`・`exp`・`lround`・`remainderf`・`hypotf`・`sqrtf` **すべて 0 件**。`CanClock` から `__aeabi_uldivmod` 消滅（残存 4 ファイル `DriveExecution.o` / `StatusIndicator.o` / `Can2ServiceLink.o` / `DiagnosticsService.o` は起動・非定常／診断経路）。
-  - Release 制御ティック主要スタック鎖（`-fstack-usage` `.su` 実測、基準 `975e893` の `6,832 B` に対して）:
-    - `balancing_app_control_tick` (`168 B`) + `Application::controlTick` (`656 B`) + `drive_runtime::step` (`24 B`) + `DriveRuntimeExecution::step` (`168 B`) + `DriveExecution::step` (`280 B`) + `ControlCycle::step` (`680 B`) + `StateEstimator::update` (`712 B`) = **計 `2,688 B`**（リンカスクリプト `_Min_Stack_Size = 0x1000` / `4,096 B`）。
+- **不具合修正**
+  - `F303CanPort::submitValidated()`: TX 送信競合時に誤ってリカバリ／緊急停止へ遷移する問題を修正し、メールボックス状態と照合するよう変更。
+  - `F303Clock::start()`: DWT 初期化で `TRCENA` 有効化と `__DSB()` の順序を修正。
+  - `F303CanCycle.cpp`: `completionStillValid()` の 1-tick 許容整合、停止時の `cancelForShutdown()` 使用。
+  - `stm32f3xx_it.c`: `HAL_CAN_ErrorCallback` での sticky `HAL_CAN_ERROR_RX_FOV0` 解除、例外遮断 `exception_power_off()` での `LED_STATUS_Pin` 消灯。
+  - `F303InputBridge.cpp`: 到達不能だった `if (!input.pendingTicks)` 分岐を削除。
+- **MCU 計算・割り込み・スタック最適化**
+  - `F303IrqGuard.hpp` を新設し、CAN/ADC/TIM 排他を `PRIMASK` 全面遮断から **`BASEPRI`（優先度 1 以上マスク）** へ移行（優先度 0 の非常停止 EXTI を遮断しない）。
+  - `F303BoardGpio::forceOff()` を `GPIOB->BRR` 直接書込みへ変更。
+  - `F303Clock::sample()` の 64bit 除算（`__aeabi_uldivmod`）を 32bit 差分 `/ 72u` へ置換し、アイドル時（`ticks == 0`）の呼出しを削除。
+  - `PowerMonitor.cpp` を純 `float` 化、`BoardIO.cpp` の 64bit 剰余をトグル時刻加算へ置換、`F303CanCycle` を参照渡し化、`PowerCanRx::capacity` を 8 から 4 へ削減、受信 ID 判定を `switch` 化。
+  - `_Min_Stack_Size` を `0x400` から `0x1000`（4,096 B）へ引き上げ、CubeIDE の `.cproject` と `tools/build_f303_project.py` に `-fno-exceptions -fno-rtti -fno-math-errno -fsingle-precision-constant -Wdouble-promotion` と Debug `-Og` / Release `-O2 -DNDEBUG` を設定。
+- **過剰制約の緩和**
+  - `PowerController` の `Stage::Off` における `canStart` 制約を緩和。
+  - `F303Watchdog` の `DBG_IWDG_STOP` 拒否を Release ビルド（`NDEBUG` 定義時）限定にし、Debug 時のデバッガ接続を許容。
 
-### 3. 静的契約・メタデータ・ドキュメント検査
-- `python3 tools/validate_specs.py`: PASS
-- `python3 tools/check_can_contract.py`: PASS
-- `python3 tests/test_drive_runtime_boundary.py`: PASS
-- `python3 tools/sync_cubeide_cpp.py --check`: PASS
-- `doxygen Doxyfile`: PASS
+### 1.2 STM32F446（主制御基板：`firmware/f446`）
 
-## 未検証 / NOT RUN・NOT VERIFIED
-- **隔離 `vcanbaltest` 結合試験 3 件（NOT RUN）**: `tests/test_pi_vcan_integration.py`、`tests/test_pi_full_operation.py`、`tests/test_pi_monitor_launch.py`（`isolated_vcan=True`）は `/usr/local/bin/balancing-vcan-test` が別ワークツリーを参照する前提と権限分離のため本ワークツリーでは未実行。
-- **実機ハードウェア検証全般（NOT VERIFIED）**: STM32 実機書込み、IWDG 実リセット、`DBG_IWDG_STOP` の Release 実動作、物理 CAN 通信、電源プリチャージ・ON 遮断・BNO055 I2C 応答（特に `0x0311` 実機および 400 kHz 配線）、モータ駆動・倒立制御は未検証。
+- **不具合修正**
+  - `BalanceControl::advancePositionReference()`: 目標速度 0 時に `exp()` で目標位置がドリフトする問題を修正し、目標位置を固定保持（上限クランプ付き）へ変更。
+  - `StateEstimator.cpp`: RS06 角度が `NaN` / `±Inf` の場合に未解エラー（`LeftLegUnsolved` / `RightLegUnsolved`）を返し、同一脚の相方が `!fresh` の場合は `LegFeedbackUnavailable` を優先。
+  - `DriveExecution::poll()`: stop-only の `zeroAge` を `6000u` に整合し、正しい `RobotState` を渡すよう修正。
+  - `CanPort.cpp`: `RFOM0` 解放の有界スピン待ちを追加。
+  - `Bno055.cpp`: 旧 FW（`0x0311`）の 100 Hz 時間駆動読出し（`Step::LegacyWait`、10 ms 以上経過）に対応し、`Step::Status` のポーリング間隔（1 ms）を設定。
+  - `I2cPort.cpp`: エラー解放時の `__disable_irq()` 保護と、`recover()` への 9-clock SCL / STOP GPIO バス回復を追加。
+  - `F446Watchdog.cpp`: `reload == 0` および `reload > 0x0fffu` を全ビルドで拒否。
+- **MCU 計算・メモリ・スタック最適化**
+  - 制御・運動学・コーデック・IMU フィルタ（`BalanceControl`, `MotorCommand`, `WheelOdometry`, `Rs06Codec`, `C620Codec`, `ImuAttitudeSource`, `LegKinematics`, `StateEstimator`）を **純 `float` FPU 演算** へ統一し、設定妥当性・スケール係数をコンストラクタで事前計算、`ProtocolId.cpp` を `switch` 化。
+  - `DriveRuntime` / `DriveRuntimeExecution` / `DriveExecution` / `ControlCycle` の入出力を参照渡しへ変更し、`motorObservation()` を `const MotorObservationSnapshot*` 返却へ変更。
+  - `CanClock::sample()`、`StatusIndicator`、`DriveExecution` 通常経路から 64bit 除算（`__aeabi_uldivmod`）を撤廃。
+  - `f446_usb_host_port.cpp` の `F446Host`（約 2.7 KB）を `.data` から `.bss` へ移動し、完了時のみイベントをコピーするよう変更。
+  - `Can2ServiceLink` のテレメトリを送信時遅延エンコード化、`MotorCanLink::queueZero()` を `constexpr` 化。
+  - `_Min_Stack_Size` を `0x400` から `0x1000`（4,096 B）へ引き上げ、CubeIDE の `.cproject` と `tools/sync_cubeide_cpp.py` に `-fno-math-errno -Wdouble-promotion -fsingle-precision-constant` と Debug/BenchDebug `-Og` / Release `-O2 -DNDEBUG` を設定。
+- **過剰制約・冗長コード削減**
+  - `F446Watchdog` の `DBG_IWDG_STOP` 拒否を Release ビルド（`NDEBUG` 定義時）限定へ緩和し、有効な IWDG プリスケーラ／リロード範囲を許容。
+  - `f446_imu_runtime.cpp`: `stationaryThroughout` 未指定時は `Disarmed` 状態の自動校正を許可し、明示キャンセル（`balancing_f446_cancel_imu_calibration()`）で自動再開を抑止。
+  - `DualSenseProtocol` のパケット間隔・サイズ制約と、到達しない `uint64_t` 枯渇ラッチを整理。
+
+### 1.3 Raspberry Pi（監視・Web・ROS 2：`raspberry_pi/src`）
+
+- **不具合修正**
+  - `monitor.launch.py` / `CanReceiveNode.cpp`: SocketCAN エラーマスクを `#000001C5` へ限定し、`CAN_ERR_CRTL_ACTIVE` を正常復帰として許容、未使用 CAN フィルタ 7 件を削除。
+  - `operation_test.py`: `STOP` / `EMERGENCY_STOP` が 0.25 秒で失効しないよう修正し、重複受付時に `at` を更新。
+  - `monitor.js`: 一時的なポーリング失敗で `opToken` を消去しないよう修正、`keepalive` `release` 時の 150 ms 中断を撤去、非表示タブ時のポーリングを停止。
+  - `state.py`: ストリーム期限スケーリング、`has_sample` 先行判定、時計サンドイッチ取得を修正。
+  - `MotionCandidate.cpp`: `float` 境界での丸め誤差を許容。
+  - `monitor.py` / `recorder.py`: 終了時の `recorder.close(timeout=8)` 例外保護、`_launching` 例外時解放、`_kill_sent` ガード、fd リーク修正、アイドル `wait()`、1 Hz `disk_usage` 間引き。
+  - `manual_command.launch.py`: 親環境の Zenoh URI 変数を明示解除。
+  - `tests/test_pi_web_operation.py`: 構文エラーを修正。
+- **冗長構成・過剰制約削減**
+  - 重複していた `ManualCommandGuard.cpp` を削除し、`twist_mux` から `CanReceiveNode`（`cmd_vel`）へ直接接続。
+  - `correlation_id`、`PeerState` の `uint16_t` 周回、`TwistStamped` の `frame_id` / epsilon、mDNS (.local) の LAN 接続制約を緩和。
+
+---
+
+## 2. ARM ビルド・メモリ・スタック実測
+
+| 指標 | 基準 (`975e893`) | 今回実測（最終編集後） |
+|---|---|---|
+| F446 Release 制御ティック主要スタック鎖 (`.su`) | 6,832 B | **2,688 B**（`_Min_Stack_Size` = 4,096 B） |
+| F446 Debug ELF (`text` / `data` / `bss`) | — | 103,136 B / 628 B / 20,064 B |
+| F446 Release ELF (`text` / `data` / `bss`) | — | 93,188 B / 628 B / 20,064 B |
+| F446 BenchDebug ELF (`balancing_f446_bench.elf`) | — | 40,752 B / 12 B / 21,040 B |
+| F446 Release `App/**/*.o` 倍精度 / libm (`__aeabi_d*`, `exp`, `lround`, `remainderf`, `hypotf`, `sqrtf`) | 多数残存 | **すべて 0 件** |
+| F446 `CanClock` の `__aeabi_uldivmod` | ISR 内で呼出し | **0 件**（残存 4 ファイルは起動・診断等の非定常経路のみ） |
+| F303 Debug ELF (`text` / `data` / `bss`) | — | 31,644 B / 40 B / 5,536 B |
+| F303 Release ELF (`text` / `data` / `bss`) | — | 29,540 B / 40 B / 5,536 B |
+| F303 Release 自作オブジェクト `__aeabi_d*` / `__aeabi_uldivmod` | 残存 | **すべて 0 件** |
+
+F446 Release 制御ティック `.su` 内訳:
+`balancing_app_control_tick` (168 B) + `Application::controlTick` (656 B) + `drive_runtime::step` (24 B) + `DriveRuntimeExecution::step` (168 B) + `DriveExecution::step` (280 B) + `ControlCycle::step` (680 B) + `StateEstimator::update` (712 B) = **2,688 B**。
+
+---
+
+## 3. 検証結果一覧
+
+| 検証項目 | コマンド | 結果 |
+|---|---|---|
+| ホスト CMake / CTest | `cmake --build build/host-cmake -j 6 && ctest --test-dir build/host-cmake --output-on-failure` | **PASS (106/106)** |
+| ホスト通常 + UBSan 全件 | `python3 tools/run_host_tests.py` | **PASS (終了 0)** |
+| F303 ARM クロスビルド (Debug / Release) | `python3 tools/build_f303_project.py` | **PASS (0 error / 0 warning)** |
+| F446 CubeIDE 再生成 + 3構成 ELF 検証 | `python3 tools/regenerate_cubeide_f446.py && python3 tools/verify_f446_build.py` | **PASS (46/46 ソース)** |
+| Pi ROS 2 `colcon build` (4パッケージ) | `colcon build --base-paths raspberry_pi/src ...` | **PASS (4/4)** |
+| Pi 非 vcan Python 結合/単体試験 | `test_pi_ros_{receive,operation,recording}`, `test_pi_web_{monitor,operation,input_api}`, `test_pi_remote_monitor_api`, `test_pi_manual_mux`, `test_pi_monitor_launch` (`isolated_vcan=False`), `test_pi_vcan_runner` | **PASS (10/10)**（CTest 内 7 本とは別に追加実行） |
+| 仕様・CAN契約・境界・メタデータ・Doxygen | `validate_specs.py`, `check_can_contract.py`, `test_drive_runtime_boundary.py`, `sync_cubeide_cpp.py --check`, `doxygen Doxyfile` | **PASS (全件)** |
+
+---
+
+## 4. 未検証（NOT RUN / NOT VERIFIED）
+
+- **隔離 `vcanbaltest` 結合試験 3 本（NOT RUN）**:
+  - `tests/test_pi_vcan_integration.py`
+  - `tests/test_pi_full_operation.py`
+  - `tests/test_pi_monitor_launch.py`（`isolated_vcan=True`）
+  - 理由: `/usr/local/bin/balancing-vcan-test` が別ワークツリーを参照する前提と権限分離のため、本ワークツリーでは未実行。
+- **実機ハードウェア検証全般（NOT VERIFIED）**:
+  - STM32 実機書込み、実 IWDG リセット、Release 構成での `DBG_IWDG_STOP` 動作、物理 CAN 通信、電源プリチャージ／遮断、BNO055 実機応答（特に `0x0311` および 400 kHz 配線）、モータ駆動・倒立制御は未検証。

@@ -977,22 +977,12 @@ ApplicationObservationは周期コピー、ControlCycleは数学と状態判定�
 
 | ファイル・フォルダ | 内容 |
 |---|---|
-| @subpage folder_pi_bringup_src "src/" | 速度指令入力境界 |
 | @subpage folder_pi_bringup_config "config/" | 手動mux設定 |
 | @subpage folder_pi_bringup_launch "launch/" | 部分起動 |
-| CMakeLists.txt | C++ノード生成・設定とLaunchの配置 |
+| CMakeLists.txt | 設定とLaunchの配置 |
 | package.xml | ROS 2依存情報 |
 
 [手動mux設計](../design/pi-manual-mux.md)・[検証記録](../verification/pi-manual-mux-host.md)
-*/
-
-/** @page folder_pi_bringup_src src/
-
-@ref folder_pi_bringup "balancing_bringup/" / src/
-
-| ファイル | 内容 |
-|---|---|
-| <a href="ManualCommandGuard_8cpp_source.html">ManualCommandGuard.cpp</a> | 生成時刻・平面速度・非有限検査 |
 */
 
 /** @page folder_pi_bringup_config config/

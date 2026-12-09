@@ -59,7 +59,7 @@ flowchart LR
     W -->|"明示記録"| B["rosbag2 / MCAP"]
     W -->|"LAN HTTP"| U["操作PCブラウザ"]
     W -. 試験用サービス .-> C
-    W -. 試験用速度入力 .-> M["twist_mux → ManualCommandGuard"]
+    W -. 試験用速度入力 .-> M["twist_mux"]
     M -. 試験用速度候補 .-> C
     C -. 隔離試験だけ .-> T["SocketCAN sender / 操作・速度"]
     T -. 仮想バスのみ .-> V
