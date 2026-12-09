@@ -56,6 +56,18 @@ class TestMonitor(unittest.TestCase):
         self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
         self.assertEqual(self.state.snapshot()["power"]["values"]["state"], 2)
 
+    def test_configured_limits(self):
+        self.state = MonitorState(lambda: self.clock.wall, lambda: self.clock.steady,
+                                  status_limit_us=120_000, observation_limit_us=50_000)
+        self.clock.advance(1000)
+        self.state.update("power", self.report(state=2))
+        self.state.update("attitude", self.report("attitude", pitch_rad=.25))
+        self.clock.advance(50_000)
+        self.assertEqual(self.state.snapshot()["attitude"]["quality"], "stale")
+        self.assertEqual(self.state.snapshot()["power"]["remaining_ms"], 70)
+        self.clock.advance(70_000)
+        self.assertEqual(self.state.snapshot()["power"]["quality"], "stale")
+
     def test_invalid_and_old_status(self):
         self.state.update("power", self.report(state=2))
         self.state.update("power", self.report(state=0))

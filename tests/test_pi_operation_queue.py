@@ -98,6 +98,33 @@ class StopQueueTest(unittest.TestCase):
             old=token
         self.assertFalse(hasattr(self.ops,"_seen"))
 
+    def test_estop_reserved_capacity_and_duplicate_queue(self):
+        for _ in range(7):
+            self.ops.submit(Request.POWER_OFF, 0)
+            self.ops._tick()
+        with self.assertRaises(ValueError):
+            self.ops.submit(Request.DISARM, 0)
+        key = self.ops.submit(Request.EMERGENCY_STOP, 0)
+        self.assertEqual(self.ops.submit(Request.EMERGENCY_STOP, 0), key)
+        self.ops._tick()
+        self.assertEqual(self.node.sent, [Request.POWER_OFF]*7 + [Request.EMERGENCY_STOP])
+
+    def test_configured_terminal_deadline(self):
+        self.ops = OperationTest(self.node, response_max_age_ms=3000)
+        self.node.call_async=lambda request: types.SimpleNamespace(
+            done=lambda:True,result=lambda:types.SimpleNamespace(submission=1,request_id=1,detail="submitted"))
+        with patch("time.monotonic", return_value=100):
+            self.ops._tick()
+            key = self.ops.submit(Request.POWER_ON,0)
+            self.ops._tick()
+            self.ops._tick()
+        with patch("time.monotonic", return_value=102.1):
+            self.ops._tick()
+            self.assertEqual(self.phase(key), "submitted")
+        with patch("time.monotonic", return_value=103.25):
+            self.ops._tick()
+            self.assertEqual(self.phase(key), "unknown")
+
     def test_stop_during_unresolved_arm(self):
         self.ops.submit(Request.ARM, 0)
         self.ops._tick()
