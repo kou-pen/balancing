@@ -35,9 +35,13 @@ def verify_metadata():
     for key, value in expected.items():
         assert values.get(key) == value, (key, values.get(key), value)
     assert "ADC2" not in [v for k, v in values.items() if re.fullmatch(r"Mcu.IP\d+", k)]
-    for irq in ("ADC1_2", "EXTI3", "EXTI4", "EXTI9_5", "USB_HP_CAN_TX", "USB_LP_CAN_RX0",
+    for irq in ("ADC1_2", "EXTI3", "EXTI4", "EXTI9_5", "USB_LP_CAN_RX0",
                 "CAN_SCE", "TIM2", "DMA1_Channel1"):
         assert values["NVIC." + irq + "_IRQn"].startswith("true")
+    # TX終端の唯一の所有者はF303CanPort。TME IRQを再生成で復活させない。
+    assert values["NVIC.USB_HP_CAN_TX_IRQn"].startswith("false")
+    msp = (PROJECT / "Core/Src/stm32f3xx_hal_msp.c").read_text()
+    assert "HAL_NVIC_EnableIRQ(USB_HP_CAN_TX_IRQn)" not in msp
     meta = ET.parse(PROJECT / ".cproject")
     configs = meta.findall(".//cconfiguration//configuration")
     assert {c.get("name") for c in configs} == {"Debug", "Release"}
@@ -140,7 +144,7 @@ def build(mode, toolchain):
                  "PowerCan::step", "PowerMonitor::evaluate", "PowerController::step",
                  "BoardIO::evaluate", "TIM2_IRQHandler", "DMA1_Channel1_IRQHandler", "ADC1_2_IRQHandler",
                  "EXTI3_IRQHandler", "EXTI4_IRQHandler", "EXTI9_5_IRQHandler",
-                 "USB_LP_CAN_RX0_IRQHandler", "USB_HP_CAN_TX_IRQHandler", "CAN_SCE_IRQHandler",
+                 "USB_LP_CAN_RX0_IRQHandler", "CAN_SCE_IRQHandler",
                  "HAL_ADC_ConvHalfCpltCallback", "HAL_ADC_ConvCpltCallback",
                  "runF303CanCycle", "F303CanPort::configure", "F303CanPort::capture",
                  "HAL_CAN_RxFifo0MsgPendingCallback", "HAL_CAN_ErrorCallback",
@@ -149,6 +153,7 @@ def build(mode, toolchain):
                  "F303BoardGpio::takeInputs", "F303BoardGpio::apply", "HAL_GPIO_EXTI_Callback",
                  "startF303Peripherals", "F303BoardGpio::matchesApplied"):
         assert name in symbols, name
+    assert not re.search(r"^[0-9a-fA-F]+ T USB_HP_CAN_TX_IRQHandler$", symbols, re.M)
     vector = out / "vector.bin"
     subprocess.run([str(toolchain / "arm-none-eabi-objcopy"), "-O", "binary",
                     "-j", ".isr_vector", str(elf), str(vector)], check=True)
