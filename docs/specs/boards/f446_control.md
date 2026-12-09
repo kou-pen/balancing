@@ -48,7 +48,7 @@ ARM要求を受理したらARMINGに移行し、受理時に固定した絶対�
 
 ## 設定と所有権
 
-モータ指令の軸別変換係数・符号・上限は起動時に読み込んで固定し、PCからは参照のみとする。制御パラメータはPCから参照のみ。変更はソース・起動設定のレビュー、再ビルド、書き込みで行う。起動ごとのFlash書込みは行わない。
+通常FWの起動時固定設定は App/Inc/balancing/app/F446RuntimeConfig.hpp の productionRuntimeConfig に集約する。ApplicationとCAN2フィルタ、停止専用送信、IMU、USB HIDとHost、IWDGの接続整合を起動前に確認する。未有効化IMU/USBは起動しない。設定済みで開始に失敗した場合は通常周期に進まない。BenchDebugとSILの人工設定は独立させる。モータ指令の軸別変換係数・符号・上限は起動時に読み込んで固定し、PCからは参照のみとする。制御パラメータはPCから参照のみ。変更はソース・起動設定のレビュー、再ビルド、書き込みで行う。起動ごとのFlash書込みは行わない。
 
 `RobotSequence` がロボットの状態遷移と駆動許可を、`MotorService` がモータのフィードバックと送信管理を、`StateEstimator` が物理状態の推定を、`BalanceControl` が機構側トルクの計算を担当する。モータ固有の指令変換は `MotorCommand` に集約する。詳細は[公開API設計](../../design/public-api.md)を参照。
 

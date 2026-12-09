@@ -47,6 +47,8 @@ Inc側には同名の機能フォルダと、ヘッダーだけのcore/があり
 
 ### app/ — 周期・安全状態・サービス管理
 
+通常FWの固定設定入口は `App/Inc/balancing/app/F446RuntimeConfig.hpp`。Application・CAN・IMU・USB・IWDGの設定を集約し、起動前に接続整合を検査する。HALハンドルは起動時に別途渡す。既定は未有効化、実機非ゼロ生成境界は未接続。
+
 | 宣言 | 実装 | 責務 |
 |---|---|---|
 | [ApplicationObservation.hpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f446/balancing_f446/App/Inc/balancing/app/ApplicationObservation.hpp) | [application.cpp](https://github.com/kou-pen/balancing/blob/b317479052922b88a3bff7fefc5c16c7e79a316a/firmware/f446/balancing_f446/App/Src/balancing/app/application.cpp) | 非駆動周期の入力・状態・停止送信・診断コピー、明示原点再設定 |
