@@ -18,6 +18,7 @@
 | [PiのLAN接続](development/pi-remote-monitor.md) | IPアドレスからWeb UIを開く |
 | [機体完成前の試験準備](development/preassembly-bench.md) | 単軸CANログ、24 V・ロジック試験、物理パラメータ収集 |
 | [単軸モータ監視](development/motor-bench-monitor.md) | 選択した1軸の受信値・表示履歴・記録 |
+| [F303ロジック単体試験](development/f303-logic-bench.md) | 48 V未接続のCAN・ADC・GPIO試験準備 |
 | [ai/](ai/context.md) | AI専用の参照順 |
 | `assets/` | DoxygenとMermaidの表示設定 |
 
