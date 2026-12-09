@@ -298,11 +298,11 @@ void testFailureAndBusOffReachRobotSequence()
     communicationFailure.startArm();
     auto occupied = communicationFailure.request(1);
     communicationFailure.tx(occupied.token, Rs06TxResult::Accepted, 21);
-    communicationFailure.motors.setCan1BusOff(true);
+    communicationFailure.motors.setCan1BusOff(true,21);
     for (const auto& request : communicationFailure.motors.pendingRs06Requests()) {
         assert(!request);
     }
-    communicationFailure.motors.setCan1BusOff(false);
+    communicationFailure.motors.setCan1BusOff(false,21);
     communicationFailure.motors.onRs06Frame(report(11, 2, 24, 1), 22);
     communicationFailure.motors.onRs06Frame(report(11), 23);
     assert(communicationFailure.cycle(24).state == RobotState::Fault);

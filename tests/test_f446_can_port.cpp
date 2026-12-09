@@ -109,12 +109,13 @@ struct Fixture : PortFixture {
                                      adaptOutcome(event.outcome), event.atUs);
                 break;
             case CanEventKind::BusOff:
-                motors.setCan1BusOff(true);
+                motors.setCan1BusOff(true,event.atUs);
                 break;
             case CanEventKind::BusRecovered:
-                motors.setCan1BusOff(false);
+                motors.setCan1BusOff(false,event.atUs);
                 break;
             case CanEventKind::RxLost:
+                motors.reportCan1RxLost(event.atUs);
                 faults = faults | FaultFlags::ExternalFault;
                 break;
             }

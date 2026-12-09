@@ -20,6 +20,17 @@ static void test_rs06_codec(void)
     { const auto encoded=Rs06Codec::encodeControl(Rs06Command::Stop,1u,0xfdu);assert(encoded);frame=*encoded; }
     assert(frame.id == 0x0400fd01u && frame.data[0] == 0u);
     assert(!Rs06Codec::encodeControl(Rs06Command::Enable,0u,0xfdu));
+    // 人工ペイロード。メーカーの未確定バイトを実機定数として採用しない。
+    Rs06PeriodicReportConfig report{{0xa1,0xb2,0xc3,0xd4,0xe5,0xf6,1,0x77},20000,true};
+    const auto configured=Rs06Codec::encodePeriodicReport(1,0xfd,report);
+    assert(configured && configured->id==0x1800fd01u && configured->extended &&
+           configured->dlc==8 && configured->data==report.enablePayload);
+    assert(!Rs06Codec::encodePeriodicReport(0,0xfd,report));
+    report.verified=false;assert(!Rs06Codec::encodePeriodicReport(1,0xfd,report));
+    report.verified=true;report.enablePayload[6]=0;
+    assert(!Rs06Codec::encodePeriodicReport(1,0xfd,report));
+    report.enablePayload[6]=1;report.timeoutUs=0;
+    assert(!Rs06Codec::encodePeriodicReport(1,0xfd,report));
 
     { const auto encoded=Rs06Codec::encodeTorque(1u,0.0f);assert(encoded);frame=*encoded; }
     assert(frame.id == 0x01800001u);
