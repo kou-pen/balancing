@@ -70,6 +70,7 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 
 ### 最新の統合・起動・停止
 
+- [Gemini 975e893 再レビュー対応：不具合修正・MCU計算/スタック最適化・過剰制約削減](gemini-975e893-opt-and-fixes-host.md)
 - [F446起動処理統合と初期化失敗伝達](f446-startup-integration.md)
 - [F446 AppのC++移行統合検証](f446-all-cpp.md)
 - [通常運転の停止専用CAN送信経路](f446-stop-output.md)
