@@ -24,7 +24,7 @@ struct F303TxEvents {
     bool emergencyLost{}; ///< 受付済み停止通知の取消/失敗/期限超過
     bool statusLost{}; ///< 状態報告を再生成する必要あり
     bool recovering{}; ///< 旧メールボックスの取消終端待ち
-    bool unusable{false}; ///< 終端の帰属が不明、取消失敗等。再初期化まで送信禁止
+    bool unusable{false}; ///< 終端帰属不明・取消異常。HAL正常かつ全メールボックス空まで送信禁止
 };
 
 /** @brief F303のbxCANと共通電源Codecの境界。GPIO操作は所有しない。

@@ -53,7 +53,7 @@ def run(directory):
                     rclpy.spin_once(node, timeout_sec=0.01)
 
             def call(op, source=0):
-                request = Operate.Request(operation=op, source=source)
+                request = Operate.Request(operation=op, source=source, correlation_id="a"*32)
                 future = client.call_async(request)
                 until(future.done, "service response")
                 return future.result()
@@ -101,6 +101,7 @@ def run(directory):
                       "terminal result")
                 relevant = [m for m in results if m.operation == op and m.request_id == request_id]
                 assert len(relevant) == 1 and relevant[0].completion == completion, relevant
+                assert relevant[0].correlation_id == "a"*32
                 if wire is not None:
                     assert relevant[0].wire_result == wire
                 return relevant[0]

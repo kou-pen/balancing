@@ -12,6 +12,8 @@ uint8 CAN_REMOTE=1
 uint8 operation
 # SELECT_SOURCE時のみ指定。他の操作では0とする。
 uint8 source
+# ROS内の操作識別子。CAN番号には変換しない。空は既存CLI互換。
+string<=32 correlation_id
 ---
 # ローカルの受付結果。基板による受理や状態成立を保証しない。
 uint8 REJECTED=0

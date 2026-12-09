@@ -417,10 +417,19 @@ int main() {
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
         nowMs=8; terminal(0,2); e=tx.serviceTx();
         CHECK(e.expired==1 && e.failed==1 && !e.completed);
-        // Cancellation request failure must permanently inhibit TX until reinit.
+        // 取消失敗中は停止ラッチを保持し、旧TXの終端は成功としない。
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
         abortFail=true; tx.cancelPending(); CHECK(tx.serviceTx().unusable);
+        CHECK(tx.shutdownPending() && tx.blocksCommit());
         CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+        abortFail=false; nowMs+=5;
+        CHECK(tx.serviceTx().recovering);
+        terminal(0,2); // 遅延TXOKは旧要求に属するので捨てる。
+        e=tx.serviceTx();
+        CHECK(!e.unusable && !e.recovering && !e.completed);
+        CHECK(tx.take().shutdown==PowerCommand::EmergencyStop);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        finishAll(); CHECK(tx.serviceTx().completed==1);
     }
     clearFixture();
     {
@@ -431,6 +440,12 @@ int main() {
         nowMs=5; CHECK(tx.serviceTx().expired==1);
         nowMs=10; CHECK(tx.serviceTx().unusable);
         CHECK(tx.submit(status)==CanTxSubmitResult::NotReady);
+        nowMs=15; CHECK(tx.serviceTx().recovering && abortCount>=2);
+        terminal(0,0);
+        auto e=tx.serviceTx(); CHECK(!e.unusable && !e.recovering && !e.completed);
+        CHECK(tx.take().rx.lost);
+        CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
+        finishAll(); CHECK(tx.serviceTx().completed==1);
     }
     clearFixture();
     {

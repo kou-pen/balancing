@@ -153,6 +153,7 @@ private:
         Operation operation;
         std::uint16_t requestId;
         std::uint64_t submittedUs;
+        std::string correlationId;
     };
 
     void finishOperation(std::uint8_t completion, std::uint8_t wireResult = 0) {
@@ -161,6 +162,7 @@ private:
         result.stamp = now();
         result.operation = static_cast<std::uint8_t>(pending_->operation);
         result.request_id = pending_->requestId;
+        result.correlation_id = pending_->correlationId;
         result.completion = completion;
         result.wire_result = wireResult;
         // 結果は一度だけ。再発行・自動再送・実状態の変更を行わない。
@@ -287,6 +289,12 @@ private:
         expireOperation(clock);
         const auto op = static_cast<Operation>(req.operation);
         res.submission = Operate::Response::REJECTED;
+        if (!req.correlation_id.empty() &&
+            (req.correlation_id.size()!=32 ||
+             req.correlation_id.find_first_not_of("0123456789abcdef")!=std::string::npos)) {
+            res.detail="invalid ROS correlation id";
+            return;
+        }
         if (const auto reason = operationRejection(op, req.source, peer_.snapshot(clock.steadyUs))) {
             res.detail = reason;
             return;
@@ -338,7 +346,7 @@ private:
         const bool tracked = numbered && !exhausted &&
                              peer_.trackSubmitted(*frame, submitted.steadyUs);
         if (tracked) {
-            pending_ = PendingOperation{op, id, submitted.steadyUs};
+            pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
             res.request_id = id;
             res.detail = "test candidate submitted";
@@ -348,7 +356,7 @@ private:
         } else {
             // 通常は事前検査・単一executor・未使用番号で到達しない。
             // 既に引渡した候補をREJECTEDと偽らず、照合不能の終端を一回通知する。
-            pending_ = PendingOperation{op, id, submitted.steadyUs};
+            pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
             res.request_id = id;
             res.detail = "test candidate submitted; response tracking failed";

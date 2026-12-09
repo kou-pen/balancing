@@ -168,6 +168,7 @@ extern "C" void HAL_CAN_ErrorCallback(CAN_HandleTypeDef* can) {
     if (HAL_CAN_GetError(can) & HAL_CAN_ERROR_RX_FOV0) canPort.markRxLost();
     // ABOM復帰前に旧送信を取消すためBOF通知でも直ちに処理する。
     canPort.observeBusOff();
+    if (canPort.shutdownPending()) boardGpio.forceOff();
     __set_PRIMASK(primask);
 }
 
@@ -200,6 +201,7 @@ extern "C" void balancing_f303_poll(void) {
         __disable_irq();
         if (adcFailed) canPort.cancelForShutdown();
         const auto tx = canPort.serviceTx();
+        if (canPort.shutdownPending()) boardGpio.forceOff();
         application->retryNotifications(tx.emergencyLost, tx.statusLost);
         __set_PRIMASK(saved);
         return;
