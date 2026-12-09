@@ -10,10 +10,13 @@ bool startF303Peripherals(const F303RuntimeConfig& config, ADC_HandleTypeDef& ad
     F303BoardGpio::forceOff();
     if (!dmaBuffer || !adc.DMA_Handle || adc.Instance != ADC1 || timer.Instance != TIM2 ||
         can.Instance != CAN || __get_PRIMASK() != 0u) return false;
-    if (config.canEnabled && (!config.txDeadlineMs || config.txDeadlineMs >= 0x80000000u))
+    if (config.canEnabled && (config.txDeadlineMs<2u || config.txDeadlineMs >= 0x80000000u))
         return false;
     if (config.application.powerPinsVerified &&
-        (!config.application.controller.verified || !config.application.monitor.verified ||
+        (!PowerController::validConfig(config.application.controller) ||
+         !PowerMonitor::validConfig(config.application.monitor) ||
+         config.application.monitor.minOnBusV>config.application.controller.maxVoltageDifferenceV+config.application.monitor.maxBatteryV ||
+         config.application.monitor.maxBusV<config.application.monitor.minBatteryV-config.application.controller.maxVoltageDifferenceV ||
          !config.canEnabled || !config.watchdog.enabled || !config.watchdog.verified))
         return false;
 

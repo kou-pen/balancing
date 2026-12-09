@@ -297,9 +297,9 @@ private:
             res.detail = "operation pending";
             return;
         }
-        if (candidate_->get_subscription_count() == 0) {
+        // 停止はDDSの発見状態に依存させない。ただし候補の送達は保証しない。
+        if (!stop && candidate_->get_subscription_count() == 0) {
             res.detail = "no test candidate consumer";
-            if (stop) invalidate(clock);
             return;
         }
         const bool numbered = op != Operation::EmergencyStop;

@@ -136,6 +136,7 @@ class LqrCase:
     r: tuple[tuple[float, ...], ...]
     x0: tuple[float, ...]
     reference: tuple[float, ...]
+    equilibrium_state: tuple[float, ...]
     equilibrium: tuple[float, ...]
     limits: tuple[float, ...]
     delay_ticks: tuple[int, int]
@@ -192,6 +193,7 @@ def parse_lqr_case(data: object) -> LqrCase:
         _matrix(data.get("R"), 2, 2, "R"),
         _numbers(data.get("initial_state"), 6, "初期状態"),
         _numbers(data.get("x_ref"), 6, "基準状態"),
+        _numbers(data.get("x_eq", data.get("x_ref")), 6, "モデル平衡状態"),
         equilibrium,
         limits,
         tuple(delay),
@@ -295,8 +297,10 @@ def lqr_trajectory(case: LqrCase, design: LqrDesign, scenario: str):
             queue.append(held[axis])
             applied.append(queue.popleft())
         yield tick, state, requested, tuple(held), tuple(applied), tuple(saturated)
-        delta = step(model, error, tuple(u - eq for u, eq in zip(applied, case.equilibrium)))
-        state = tuple(x + ref for x, ref in zip(delta, case.reference))
+        # 制御目標x_refを変更しても、モデルの線形化点x_eqを移動させない。
+        model_delta = tuple(x-eq for x,eq in zip(state,case.equilibrium_state))
+        delta = step(model, model_delta, tuple(u - eq for u, eq in zip(applied, case.equilibrium)))
+        state = tuple(x + eq for x, eq in zip(delta, case.equilibrium_state))
         if not all(math.isfinite(v) for v in state):
             raise ArithmeticError("状態が非有限値")
     yield case.ticks, state, None, None, None, None
@@ -353,6 +357,7 @@ def write_lqr_report(case: LqrCase, design: LqrDesign, scenario: str, output: Pa
                 "R": case.r,
                 "initial_state": case.x0,
                 "x_ref": case.reference,
+                "x_eq": case.equilibrium_state,
                 "u_eq": case.equilibrium,
                 "torque_limits": case.limits,
                 "delay_ticks": case.delay_ticks,

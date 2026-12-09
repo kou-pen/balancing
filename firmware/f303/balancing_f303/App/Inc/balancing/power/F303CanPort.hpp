@@ -43,7 +43,7 @@ public:
     bool configure(CAN_HandleTypeDef& can) noexcept;
 
     /** @brief 設定済みCANを開始し、FIFO0受信・欠落・エラー通知を有効化する。
-     * @param txDeadlineMs 受付から終端観測までの上限 [ms]。0/半周以上は拒否。実機値は未確定。
+     * @param txDeadlineMs 受付から終端観測までの上限 [ms]。2ms未満/半周以上は拒否。実機値は未確定。
      * @return 全処理が成功した場合true。開始失敗時はDeInitし、再初期化まで使用不可。
      * @warning 実機での呼出は安全遮断・GPIO接続確認後のみ。既定起動では呼ばない。
      * @spec{BOARD-F303-001}
