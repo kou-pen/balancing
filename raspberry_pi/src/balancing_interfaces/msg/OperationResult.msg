@@ -16,6 +16,8 @@ builtin_interfaces/Time stamp
 # 操作番号はOperate.Requestの定数。操作番号とrequest_idを組にして照合する。
 uint8 operation
 uint16 request_id
+# 受付時のROS識別子をそのまま返す。CAN v1の形式は不変。
+string<=32 correlation_id
 uint8 completion
 # MATCHED以外では無効。受理結果はPowerStatus/RobotStatusを書き換えない。
 uint8 wire_result

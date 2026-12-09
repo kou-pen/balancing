@@ -30,6 +30,7 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
     {
         InterruptGuard guard;
         result.terminals = port.serviceTx();
+        if (port.shutdownPending() && forceOff) forceOff(context);
         application.retryNotifications(result.terminals.emergencyLost, result.terminals.statusLost);
     }
     if (input.pendingTicks == 0) {
@@ -76,7 +77,10 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
                 result.suppressed = true;
                 return false;
             }
-            if (port.submit(frame) != CanTxSubmitResult::Accepted) return false;
+            if (port.submit(frame) != CanTxSubmitResult::Accepted) {
+                if (port.shutdownPending() && forceOff) forceOff(context);
+                return false;
+            }
             ++result.submitted;
             return true;
         };
