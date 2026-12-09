@@ -1,4 +1,4 @@
-#include "balancing/app/DriveRuntime.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/app/DriveExecution.hpp"
 #include "balancing/communication/can/CanTxScheduler.hpp"
 
@@ -9,7 +9,7 @@ constexpr std::uint32_t kZeroOrigin=0xD001u; // 内部照合キー。CAN IDと�
 DriveRuntimeExecution runtime;
 }
 
-DriveControlConfig configuration() noexcept { return {}; }
+DriveControlConfig configuration() noexcept { return productionRuntimeConfig.drive; }
 void beginCycle() noexcept {}
 bool handlesInvalidTiming() noexcept { return runtime.handlesInvalidTiming(); }
 

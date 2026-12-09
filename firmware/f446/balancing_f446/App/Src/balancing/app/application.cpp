@@ -1,6 +1,6 @@
 #include "balancing_app_bridge.h"
 #include "balancing/app/ApplicationObservation.hpp"
-#include "balancing/app/DriveRuntime.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/device/ImuObservation.hpp"
 
 #include <algorithm>
@@ -575,7 +575,9 @@ bool balancing_app_init(void)
 {
     // 明示設定済みなら既存構成を保持。既定初期化の拒否はmainへ返す。
     if (balancing::applicationCan2Link()) return true;
-    return balancing::application.init();
+    const auto& config=balancing::productionRuntimeConfig;
+    if (!balancing::validRuntimeConnections(config)) return false;
+    return balancing::application.init(config.application,config.selfDefinedCan2);
 }
 
 /* タイマ番号をCAN回収前に記録。主ループからだけ呼ぶ。 */

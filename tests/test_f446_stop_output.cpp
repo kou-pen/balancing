@@ -1,7 +1,7 @@
 #include "balancing_f446_can1_bridge.h"
 #include "balancing_app_bridge.h"
 #include "balancing/app/ApplicationObservation.hpp"
-#include "balancing/app/DriveRuntime.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/device/ImuObservation.hpp"
 #include "balancing/device/F446Watchdog.hpp"
 #include "balancing/communication/can/PowerBoardCodec.hpp"
@@ -104,6 +104,47 @@ int main(int argc,char** argv){
     const char* mode=argv[1];
     if (!std::strcmp(mode,"--readiness")) {
         using I=ArmReadinessIssue;
+        assert(validRuntimeConnections(productionRuntimeConfig));
+        assert(!productionRuntimeConfig.selfDefinedCan2 &&
+               !productionRuntimeConfig.motors.stopOutput.enabled &&
+               !productionRuntimeConfig.imu.port.verified &&
+               !productionRuntimeConfig.usbHost.verified &&
+               !productionRuntimeConfig.watchdog.enabled);
+        F446RuntimeConfig board{};
+        board.selfDefinedCan2=true;
+        assert(!validRuntimeConnections(board));
+        board.application.communication={200000,100000,20000,20,1000,4,0xCA2u,false};
+        assert(validRuntimeConnections(board));
+        board.motors.stopOutput={true,true};
+        assert(!validRuntimeConnections(board));
+        board.motors.rs06MappingVerified=true;
+        board.motors.rs06={{11,12,13,14},0x5a};
+        assert(validRuntimeConnections(board));
+        board.application.communication.allowMockPowerRequests=true;
+        assert(!validRuntimeConnections(board));
+        board.application.communication.allowMockPowerRequests=false;
+        board.imu.filter.verified=true;
+        assert(!validRuntimeConnections(board));
+        board.imu.port={5000,true};
+        assert(!validRuntimeConnections(board));
+        board.imu.sensor={30000,10000,true};
+        assert(validRuntimeConnections(board));
+        board.usbBoard.verified=true;
+        assert(!validRuntimeConnections(board));
+        board.usbBoard={nullptr,[](void*,bool) noexcept{return true;},100000,10000,7,true};
+        board.usbHost={0x1234,0x5678,3,0x81,64,1,4,10000,true};
+        board.application.usb={{1,4,{1,0,128,255,false,1},{2,0,128,255,false,1},
+                                {3,1},{3,2},true},50000,100000,100000};
+        assert(validRuntimeConnections(board));
+        board.usbHost.reportLength=5;
+        assert(!validRuntimeConnections(board));
+        board.usbHost.reportLength=4;
+        board.usbBoard.setVbus=nullptr;
+        assert(!validRuntimeConnections(board));
+        board.usbHost={};
+        board.usbBoard={};
+        board.application.watchdog.verified=true;
+        assert(!validRuntimeConnections(board));
         const auto bits=[](I v){return static_cast<std::uint32_t>(v);};
         assert(bits(inspectArmConfiguration({}))==(((1u<<17)-1u)|(1u<<21)));
         DriveControlConfig cfg{};

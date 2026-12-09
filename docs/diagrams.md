@@ -16,14 +16,17 @@ flowchart TB
     MODE -->|BenchDebug| BENCH["balancing_f446_bench_start"]
     BENCH -->|既定無効または失敗| ERROR
     BENCH -->|設定成立時| TIMER["HAL_TIM_Base_Start_IT"]
-    IMU --> TIMER
+    IMU -->|未有効化または開始成功| USB["balancing_f446_usb_start"]
+    IMU -->|明示設定の開始失敗| ERROR
+    USB -->|未有効化または開始成功| TIMER
+    USB -->|明示設定の開始失敗| ERROR
     TIMER -->|成功| WDG["balancing_f446_watchdog_start"]
     TIMER -->|失敗| ERROR
     WDG -->|無効または開始成功| LOOP["while 1 主ループ"]
     WDG -->|失敗| ERROR
 </pre>
 
-`Core/Src/main.c` のUSER CODEが入口です。Application初期化は成否を返し、失敗時にはCAN・TIM7・IWDGに進みません。IMU設定未成立は観測不可として継続します。USB Hostは明示起動APIを持ちますが既定mainからは呼びません。IWDGは既定無効。周辺初期化と実際の通信開始は別です。
+`Core/Src/main.c` のUSER CODEが入口です。Application初期化は成否を返し、失敗時にはCAN・TIM7・IWDGに進みません。通常FWの設定は F446RuntimeConfig.hpp の productionRuntimeConfig に集約します。IMU・USB Hostの未有効化は正常な未起動として扱い、明示設定の開始失敗時には周期へ進みません。IWDGは既定無効。周辺初期化と実際の通信開始は別です。
 
 ## 2. 割り込みと通常制御周期
 

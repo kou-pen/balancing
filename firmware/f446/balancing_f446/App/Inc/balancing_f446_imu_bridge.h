@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/** @brief I2C1観測入口。既定の未検証設定では転送を開始しない。
+/** @brief I2C1観測入口。無効設定は正常な未起動、明示設定の開始失敗はfalse。
  * @spec{BOARD-F446-001}
  */
 bool balancing_f446_imu_start(I2C_HandleTypeDef* handle);
@@ -15,14 +15,9 @@ bool balancing_f446_imu_start(I2C_HandleTypeDef* handle);
 void balancing_f446_imu_poll(void);
 #ifdef __cplusplus
 }
-#include "balancing/control/filter/ImuAttitudeSource.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/device/I2cPort.hpp"
 namespace balancing {
-struct ImuRuntimeConfig {
-    I2cPortConfig port{};
-    Bno055Config sensor{};
-    AttitudeFilterConfig filter{};
-};
 /** @brief 起動時の固定設定でI2C観測を構築。静止証明は本番未接続。
  * @spec{BOARD-F446-001}
  */

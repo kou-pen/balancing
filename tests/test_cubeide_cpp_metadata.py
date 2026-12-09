@@ -29,12 +29,15 @@ class CubeIdeMetadataTests(unittest.TestCase):
         startup = main.split("/* USER CODE BEGIN 2 */", 1)[1].split("/* USER CODE END 2 */", 1)[0]
         for call in ("!balancing_app_init()", "!balancing_f446_can_start(&hcan1, &hcan2)",
                      "!balancing_f446_bench_start(&hcan1, &hcan2)",
+                     "!balancing_f446_imu_start(&hi2c1)",
+                     "!balancing_f446_usb_start(&hhcd_USB_OTG_HS)",
                      "HAL_TIM_Base_Start_IT(&htim7) != HAL_OK",
                      "balancing_f446_watchdog_start() == BF446_WATCHDOG_FAILED"):
             self.assertIn("if (" + call + ")", startup)
             self.assertRegex(startup, re.escape("if (" + call + ")") + r"\s*\{\s*Error_Handler\(\);\s*\}")
         order = [startup.index(x) for x in ("balancing_app_init()", "balancing_f446_can_start(",
-                  "balancing_f446_imu_start(", "HAL_TIM_Base_Start_IT(", "balancing_f446_watchdog_start(")]
+                  "balancing_f446_imu_start(", "balancing_f446_usb_start(",
+                  "HAL_TIM_Base_Start_IT(", "balancing_f446_watchdog_start(")]
         self.assertEqual(order, sorted(order))
         self.assertIn("#ifdef BALANCING_BENCH_BUILD", startup)
         self.assertNotIn("startF446UsbHost", startup)

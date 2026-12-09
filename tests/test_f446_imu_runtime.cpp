@@ -331,7 +331,7 @@ int main()
     testBno();
     setup();
     I2C_HandleTypeDef h{I2C1,HAL_I2C_STATE_READY};
-    assert(!balancing_f446_imu_start(&h));
+    assert(balancing_f446_imu_start(&h)); // 無効設定は正常な未起動
     balancing_f446_imu_poll();
     assert(calls==0 && irqs==0 && !imuAttitude(clockUs).valid);
     // 実行時ブリッジも構築し、実HAL callbackと同じ入口から完了させる。

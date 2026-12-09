@@ -3,12 +3,14 @@
 #ifdef BALANCING_BENCH_BUILD
 #include "balancing/bench/MotorBench.hpp"
 #else
-#include "balancing/app/ApplicationObservation.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #endif
 
 namespace balancing {
 namespace {
-constexpr F446WatchdogConfig boardConfig{}; // 実機承認までは無効
+#ifdef BALANCING_BENCH_BUILD
+constexpr F446WatchdogConfig boardConfig{}; // Benchは通常FW設定から独立
+#endif
 F446WatchdogSummary status{};
 IWDG_HandleTypeDef handle{};
 bool decided=false;
@@ -76,5 +78,9 @@ extern "C" void balancing_f446_watchdog_capture_reset_flags(void)
 }
 extern "C" BF446WatchdogStartResult balancing_f446_watchdog_start(void)
 {
+#ifdef BALANCING_BENCH_BUILD
     return balancing::startF446Watchdog(balancing::boardConfig);
+#else
+    return balancing::startF446Watchdog(balancing::productionRuntimeConfig.watchdog);
+#endif
 }

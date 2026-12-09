@@ -1,12 +1,12 @@
 #pragma once
 #include "stm32f4xx_hal.h"
+#include "balancing/device/I2cPortConfig.hpp"
 #include <array>
 #include <cstdint>
 #include <optional>
 
 namespace balancing {
 enum class I2cState : std::uint8_t { Idle, Pending, Complete, Busy, Error, TimedOut, Unverified };
-struct I2cPortConfig { std::uint64_t timeoutUs{0}; bool verified{false}; };
 struct I2cCompletion {
     std::uint8_t reg{0}, size{0};
     bool write{false};

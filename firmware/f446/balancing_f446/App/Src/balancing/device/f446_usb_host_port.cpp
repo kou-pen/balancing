@@ -1,4 +1,6 @@
 #include "balancing/device/F446UsbHostPort.hpp"
+#include "balancing_f446_usb_bridge.h"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include "balancing/app/ApplicationObservation.hpp"
 #include "balancing/device/MotorObservation.hpp"
 #include "usbh_core.h"
@@ -314,6 +316,15 @@ bool balancing::startF446UsbHost(const F446UsbHostBoardConfig& board,const UsbHo
             return static_cast<F446Host*>(c)->submit(token,bytes,now);
         }};
     return startApplicationUsbHost(config,backend);
+}
+
+extern "C" bool balancing_f446_usb_start(HCD_HandleTypeDef* hcd)
+{
+    const auto& c=balancing::productionRuntimeConfig;
+    if (!c.usbBoard.verified && !c.usbHost.verified) return true;
+    const auto& b=c.usbBoard;
+    return balancing::startF446UsbHost({hcd,b.vbusContext,b.setVbus,
+        b.enumerationTimeoutUs,b.recoveryTimeoutUs,b.irqPriority,b.verified},c.usbHost);
 }
 
 // ST USBH CoreのLL境界。HALのブロッキングreset/stopは実行しない。

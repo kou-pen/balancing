@@ -28,7 +28,9 @@ bool balancing::startImuObservation(I2C_HandleTypeDef* handle,const ImuRuntimeCo
 }
 extern "C" bool balancing_f446_imu_start(I2C_HandleTypeDef* handle)
 {
-    return balancing::startImuObservation(handle,{});
+    const auto& config=balancing::productionRuntimeConfig.imu;
+    if (!config.port.verified) return true;
+    return balancing::startImuObservation(handle,config);
 }
 extern "C" void balancing_f446_imu_poll(void)
 {

@@ -28,6 +28,7 @@
 #include "../../App/Inc/balancing_app_bridge.h"
 #include "../../App/Inc/balancing_f446_can1_bridge.h"
 #include "../../App/Inc/balancing_f446_imu_bridge.h"
+#include "../../App/Inc/balancing_f446_usb_bridge.h"
 #endif
 /* USER CODE END Includes */
 
@@ -136,8 +137,16 @@ int main(void)
   {
     Error_Handler();
   }
-  /* 未検証IMU設定では観測未成立のままCAN監視を継続する。 */
-  (void)balancing_f446_imu_start(&hi2c1);
+  /* 未有効化なら正常な未起動。明示設定の開始失敗は起動を中断する。 */
+  if (!balancing_f446_imu_start(&hi2c1))
+  {
+    Error_Handler();
+  }
+  /* 無効設定なら未起動のまま。明示設定の開始失敗は通常起動を中断。 */
+  if (!balancing_f446_usb_start(&hhcd_USB_OTG_HS))
+  {
+    Error_Handler();
+  }
 #endif
   if (HAL_TIM_Base_Start_IT(&htim7) != HAL_OK)
   {

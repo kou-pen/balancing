@@ -17,7 +17,7 @@ struct F446UsbHostBoardConfig {
     bool verified{};
 };
 /** @brief 検証済み設定を使って既存HCDをApplicationへ明示接続。
- * @warning 実機VBUS供給・IRQ優先度・HID報告は別途照合。既定mainからは呼ばない。
+ * @warning 実機VBUS供給・IRQ優先度・HID報告は別途照合。通常mainからは検証済み起動設定がある場合のみ呼ぶ。
  * @spec{PROTO-PS5-001}
  */
 bool startF446UsbHost(const F446UsbHostBoardConfig&,const UsbHostConfig&) noexcept;
