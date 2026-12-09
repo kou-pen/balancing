@@ -51,11 +51,11 @@ void beginCycle() noexcept;
  * @spec{BOARD-F446-001}
  */
 bool handlesInvalidTiming() noexcept;
-/** @brief 制御周期を一度実行し、現在の制御結果を返す。
+/** @brief 制御周期を一度実行し、現在の制御結果を出力先へ書き込む。
  * @spec{BOARD-F446-001}
  */
-ControlTickResult step(ControlCycle&,RobotSequence&,RemoteControlService&,
-                       ApplicationObservation&,ControlTickInput) noexcept;
+void step(ControlCycle&,RobotSequence&,RemoteControlService&,
+          ApplicationObservation&,ControlTickInput&,ControlTickResult&) noexcept;
 /** @brief CAN開始前に停止専用設定と内部トークンの衝突を検査する。
  * @spec{BOARD-F446-001}
  */

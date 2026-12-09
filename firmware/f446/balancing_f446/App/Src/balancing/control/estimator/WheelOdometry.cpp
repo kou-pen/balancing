@@ -6,8 +6,10 @@
 namespace balancing {
 namespace {
 constexpr int kEncoderCounts = 8192;
-constexpr double kTau = 6.2831853071795864769;
-}
+constexpr float kTau = 6.28318530717958647692f;
+constexpr float kInvEncoderCounts = 1.0f / static_cast<float>(kEncoderCounts);
+constexpr float kInvSecondsPerMinute = 1.0f / 60.0f;
+} // namespace
 
 bool WheelOdometry::validConfig(const WheelOdometryConfig& config) noexcept
 {
@@ -22,6 +24,21 @@ WheelOdometry::WheelOdometry(const std::array<WheelOdometryConfig, 2>& config) n
     : config_{config},
       configValid_{{validConfig(config[0]), validConfig(config[1])}}
 {
+    for (std::size_t axis = 0; axis < config_.size(); ++axis) {
+        if (!configValid_[axis]) {
+            continue;
+        }
+        const float metersPerTurn =
+            kTau * config_[axis].wheelRadiusM / config_[axis].motorRevsPerWheelRev *
+            config_[axis].direction;
+        metersPerCount_[axis] = metersPerTurn * kInvEncoderCounts;
+        metersPerRpm_[axis] = metersPerTurn * kInvSecondsPerMinute;
+        if (!std::isfinite(metersPerCount_[axis]) || !std::isfinite(metersPerRpm_[axis])) {
+            configValid_[axis] = false;
+            metersPerCount_[axis] = 0.0f;
+            metersPerRpm_[axis] = 0.0f;
+        }
+    }
 }
 
 WheelUpdateResult WheelOdometry::accept(
@@ -32,7 +49,7 @@ WheelUpdateResult WheelOdometry::accept(
     }
     // 原点を勝手に変更しない。resetの前後で古いコピーを受け取っても
     // 前世代の位置を新しい原点として採用しない。
-    if (generationExhausted_ || report.generation != generation_) {
+    if (report.generation != generation_) {
         return WheelUpdateResult::ReferenceMismatch;
     }
     if (report.continuity != C620ContinuityStatus::Continuous) {
@@ -42,7 +59,8 @@ WheelUpdateResult WheelOdometry::accept(
             continuityLost_[axis] = true;
         }
         return report.continuity == C620ContinuityStatus::Waiting && !report.latest
-                   ? WheelUpdateResult::NoSample : WheelUpdateResult::ContinuityUnavailable;
+                   ? WheelUpdateResult::NoSample
+                   : WheelUpdateResult::ContinuityUnavailable;
     }
     if (continuityLost_[axis] || !report.position || !report.latest) {
         return WheelUpdateResult::ContinuityUnavailable;
@@ -70,24 +88,14 @@ WheelUpdateResult WheelOdometry::accept(
         return WheelUpdateResult::NoNewSample;
     }
 
-    const auto& config = config_[axis];
-    const double metersPerTurn =
-        kTau * static_cast<double>(config.wheelRadiusM) /
-        static_cast<double>(config.motorRevsPerWheelRev) *
-        static_cast<double>(config.direction);
-    // C620Motorは受信ごとに折返しを処理済み。ここで最新値との差を
-    // 再積算すると中間報告の変位を失うため、累積整数を直接換算する。
-    const double positionM = metersPerTurn * static_cast<double>(position.counts) / kEncoderCounts;
-    const double velocityMps = metersPerTurn * static_cast<double>(raw.rpm) / 60.0;
-    if (!std::isfinite(positionM) || !std::isfinite(velocityMps) ||
-        std::abs(positionM) > std::numeric_limits<float>::max() ||
-        std::abs(velocityMps) > std::numeric_limits<float>::max()) {
+    // C620Motorは受信ごとに折返しを処理済み。構築時に前計算した単精度係数で換算する。
+    const float positionM = metersPerCount_[axis] * static_cast<float>(position.counts);
+    const float velocityMps = metersPerRpm_[axis] * static_cast<float>(raw.rpm);
+    if (!std::isfinite(positionM) || !std::isfinite(velocityMps)) {
         return WheelUpdateResult::InvalidValue;
     }
 
-    last_[axis] = WheelMotion{static_cast<float>(positionM),
-                              static_cast<float>(velocityMps),
-                              raw.encoderRaw, sample.receivedAtUs};
+    last_[axis] = WheelMotion{positionM, velocityMps, raw.encoderRaw, sample.receivedAtUs};
     lastSequence_[axis] = sample.sequence;
     lastCounts_[axis] = position.counts;
     return WheelUpdateResult::Updated;
@@ -117,16 +125,16 @@ WheelOdometrySnapshot WheelOdometry::snapshot() const noexcept
 
 std::optional<std::uint64_t> WheelOdometry::resettableGeneration() const noexcept
 {
-    if (!configValid_[0] || !configValid_[1] || generationExhausted_ ||
-        generation_==std::numeric_limits<std::uint64_t>::max()) return std::nullopt;
+    if (!configValid_[0] || !configValid_[1] ||
+        generation_ == std::numeric_limits<std::uint64_t>::max()) {
+        return std::nullopt;
+    }
     return generation_;
 }
 
 void WheelOdometry::reset() noexcept
 {
-    if (generation_ == std::numeric_limits<std::uint64_t>::max()) {
-        generationExhausted_ = true;
-    } else {
+    if (generation_ < std::numeric_limits<std::uint64_t>::max()) {
         ++generation_;
     }
     last_ = {};

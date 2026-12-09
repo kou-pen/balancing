@@ -41,7 +41,7 @@ struct AttitudeEstimate {
 /** @brief 単一所有者が保持するバイアス累積と相補フィルタ状態。 */
 struct AttitudeFilterState {
     AttitudeFilterConfig config{};
-    std::array<double,3> gyro_sum_rad_s{};
+    std::array<float,3> gyro_sum_rad_s{};
     std::array<float,3> gyro_bias_rad_s{};
     std::uint32_t bias_samples_collected{};
     bool bias_ready{};
@@ -49,6 +49,9 @@ struct AttitudeFilterState {
     bool has_last_calibration_stamp{};
     std::uint64_t last_calibration_stamp_us{};
     AttitudeEstimate latest{};
+    float gravity_min_sq{};
+    float gravity_max_sq{};
+    float stationary_gyro_max_sq{};
 };
 
 /** @brief HALに依存しない相補フィルタの数値演算。状態の製品所有者はImuAttitudeSource。 */

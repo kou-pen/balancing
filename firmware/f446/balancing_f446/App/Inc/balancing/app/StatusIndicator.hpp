@@ -34,6 +34,8 @@ private:
     std::optional<RobotState> previous_{};
     std::optional<std::uint64_t> lastUs_{};
     std::uint64_t enteredAtUs_{0};
+    std::uint64_t nextToggleUs_{0};
+    bool phase_{true};
     bool clockInvalid_{false};
 };
 }

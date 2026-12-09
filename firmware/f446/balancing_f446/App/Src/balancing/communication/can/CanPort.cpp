@@ -210,6 +210,8 @@ void CanPort::captureRx(std::uint64_t atUs) noexcept
         // RFOM0だけを書き、同時に立ったFIFOオーバーランを消さない。
         // HALはDLCが8を超えても8へ正規化するため、検証には生のDLCを使う。
         can.RF0R = CAN_RF0R_RFOM0;
+        for (unsigned spin = 0; spin < 16u && (can.RF0R & CAN_RF0R_RFOM0); ++spin) {
+        }
         if ((id & CAN_RI0R_RTR) != 0u || dlc > 8u) {
             continue;
         }

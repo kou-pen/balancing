@@ -1,5 +1,4 @@
 #include "balancing/app/DualSenseService.hpp"
-#include <limits>
 namespace balancing {
 DualSenseService::DualSenseService(RemoteControlService& remote,DualSenseConfig c) noexcept
     : remote_{remote},config_{c},input_{c.hid,c.reportTimeoutUs},source_{remote.selectedSource()} {}
@@ -63,9 +62,7 @@ bool DualSenseService::selectSource(OperatorSource target,RobotState state,std::
 
 void UsbHidInput::invalidate() noexcept {
     last_.reset();
-    // 世代番号の再利用を防ぐ。枯渇時は永続無効とする。
-    if (continuity_!=std::numeric_limits<std::uint64_t>::max()) ++continuity_;
-    else connected_=false;
+    ++continuity_;
 }
 bool UsbHidInput::connect(std::uint64_t g,std::uint64_t at) noexcept {
     if (!enabled() || !g || g<=generation_ || at<boundary_ ||

@@ -145,7 +145,7 @@ private:
     std::size_t responseCount_{};
     std::uint32_t droppedResponses_{};
     std::optional<TxToken> responseInFlight_{};
-    std::array<std::optional<CanFrame>,10> telemetry_{};
+    Can2Telemetry telemetry_{};
     std::optional<std::uint64_t> telemetryAtUs_{};
     std::array<Lease,10> leases_{};
     std::array<std::optional<std::uint64_t>,10> lastTelemetryTx_{};

@@ -12,8 +12,9 @@ ControlCycle::ControlCycle(StateEstimator& estimator, RobotSequence& sequence,
 {
 }
 
-ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
+void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result) noexcept
 {
+    result = {};
     using std::chrono::microseconds;
     const auto nowUs = input.observations.motors.sampledAtUs;
     auto observed = input.observedFaults;
@@ -50,7 +51,6 @@ ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
         previousUs_ = nowUs;
     }
 
-    ControlTickResult result{};
     const auto estimated = estimator_.update(input.observations, elapsed);
     if (const auto* snapshot = std::get_if<ControlSnapshot>(&estimated)) {
         result.estimate = *snapshot;
@@ -143,6 +143,12 @@ ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
         movingPositionM_.reset();
         result.appliedReference.reset();
     }
+}
+
+ControlTickResult ControlCycle::step(const ControlTickInput& input) noexcept
+{
+    ControlTickResult result{};
+    step(input, result);
     return result;
 }
 

@@ -153,8 +153,21 @@ public:
     { return odometry_.resettableGeneration(); }
 
 private:
+    struct CachedJointAngle {
+        std::uint64_t sampledAtUs{0};
+        std::uint64_t receivedAtUs{0};
+        float motorAngleRad{0.0f};
+        float jointAngleRad{0.0f};
+        bool valid{false};
+    };
+
     StateEstimatorConfig config_;
     WheelOdometry odometry_;
+    std::array<bool, 2> legCalibValid_{};
+    std::array<bool, 2> legGeomValid_{};
+    std::array<std::array<float, 2>, 2> legScale_{};
+    std::array<bool, 4> jointRangeValid_{};
+    std::array<CachedJointAngle, 4> lastJointCache_{};
 };
 
 } // namespace balancing

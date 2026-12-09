@@ -25,18 +25,27 @@ public:
     explicit CanClock(std::uint32_t cyclesPerUs) noexcept
         : cyclesPerUs_{cyclesPerUs},lastCycle_{DWT->CYCCNT} {}
     std::uint64_t sample() noexcept {
+        if (cyclesPerUs_ == 0u) return 0u;
         const auto mask=__get_PRIMASK();
         __disable_irq();
         const auto count=DWT->CYCCNT;
-        accumulated_+=static_cast<std::uint32_t>(count-lastCycle_);
+        const std::uint32_t delta=static_cast<std::uint32_t>(count-lastCycle_);
         lastCycle_=count;
-        const auto cycles=accumulated_;
+        const std::uint32_t q=delta/cyclesPerUs_;
+        const std::uint32_t r=delta%cyclesPerUs_;
+        remCycles_+=r;
+        std::uint64_t us=accumulatedUs_+q;
+        if (remCycles_>=cyclesPerUs_) {
+            remCycles_-=cyclesPerUs_;
+            ++us;
+        }
+        accumulatedUs_=us;
         __set_PRIMASK(mask);
-        return cycles/cyclesPerUs_;
+        return us;
     }
 private:
-    std::uint32_t cyclesPerUs_,lastCycle_;
-    std::uint64_t accumulated_{};
+    std::uint32_t cyclesPerUs_,lastCycle_,remCycles_{0};
+    std::uint64_t accumulatedUs_{0};
 };
 
 

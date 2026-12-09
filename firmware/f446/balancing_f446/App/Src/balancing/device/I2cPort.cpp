@@ -39,9 +39,12 @@ I2cState I2cPort::request(std::uint8_t reg, std::uint8_t length, bool write,
         ? HAL_I2C_Mem_Write_IT(&handle_, bnoAddress, reg, I2C_MEMADD_SIZE_8BIT, transfer_.bytes.data(), length)
         : HAL_I2C_Mem_Read_IT(&handle_, bnoAddress, reg, I2C_MEMADD_SIZE_8BIT, transfer_.bytes.data(), length);
     if (result != HAL_OK) {
+        const auto errMask = __get_PRIMASK();
+        __disable_irq();
         awaiting_ = false;
         // HALが転送を開始していない保証を置かず、失敗後はバッファ再利用禁止。
         state_ = I2cState::Error;
+        __set_PRIMASK(errMask);
     }
     return state_;
 }
@@ -79,13 +82,50 @@ bool I2cPort::recover() noexcept
     __DSB(); __ISB();
     awaiting_=false;
     irqResult_=0;
-    if (HAL_I2C_GetState(&handle_)!=HAL_I2C_STATE_READY ||
-        (handle_.Instance->SR2&I2C_SR2_BUSY))
+    const bool busBusy=(handle_.Instance->SR2&I2C_SR2_BUSY)!=0u;
+    if (HAL_I2C_GetState(&handle_)!=HAL_I2C_STATE_READY || busBusy)
         (void)HAL_I2C_Master_Abort_IT(&handle_,bnoAddress);
     // このポートはIT専用。DMA所有者はいない。旧転送を周辺リセットで終了させる。
     const bool deinit=HAL_I2C_DeInit(&handle_)==HAL_OK;
     __HAL_RCC_I2C1_FORCE_RESET();
     __HAL_RCC_I2C1_RELEASE_RESET();
+#ifdef __arm__
+    if (deinit && (busBusy || (handle_.Instance->SR2&I2C_SR2_BUSY)!=0u)) {
+        // I2C_SR2_BUSY固着時、9クロックSCL+STOPをオープンドレインGPIOで出力しスレーブを解放。
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+        GPIO_InitTypeDef gpio{};
+        gpio.Pin=GPIO_PIN_6|GPIO_PIN_7;
+        gpio.Mode=GPIO_MODE_OUTPUT_OD;
+        gpio.Pull=GPIO_NOPULL;
+        gpio.Speed=GPIO_SPEED_FREQ_VERY_HIGH;
+        HAL_GPIO_Init(GPIOB,&gpio);
+        HAL_GPIO_WritePin(GPIOB,GPIO_PIN_6|GPIO_PIN_7,GPIO_PIN_SET);
+        const auto delayHalfCycle=[](void) noexcept {
+            const std::uint32_t cycles=(SystemCoreClock>=200000u)?(SystemCoreClock/200000u):1u;
+            if ((DWT->CTRL&DWT_CTRL_CYCCNTENA_Msk)!=0u) {
+                const std::uint32_t start=DWT->CYCCNT;
+                while (static_cast<std::uint32_t>(DWT->CYCCNT-start)<cycles) {}
+            } else {
+                for (volatile std::uint32_t n=cycles;n>0u;--n) {}
+            }
+        };
+        delayHalfCycle();
+        for (int clk=0;clk<9;++clk) {
+            if (HAL_GPIO_ReadPin(GPIOB,GPIO_PIN_7)==GPIO_PIN_SET) break;
+            HAL_GPIO_WritePin(GPIOB,GPIO_PIN_6,GPIO_PIN_RESET);
+            delayHalfCycle();
+            HAL_GPIO_WritePin(GPIOB,GPIO_PIN_6,GPIO_PIN_SET);
+            delayHalfCycle();
+        }
+        // STOPコンディション: SCL=Hの状態でSDA L->H
+        HAL_GPIO_WritePin(GPIOB,GPIO_PIN_7,GPIO_PIN_RESET);
+        delayHalfCycle();
+        HAL_GPIO_WritePin(GPIOB,GPIO_PIN_6,GPIO_PIN_SET);
+        delayHalfCycle();
+        HAL_GPIO_WritePin(GPIOB,GPIO_PIN_7,GPIO_PIN_SET);
+        delayHalfCycle();
+    }
+#endif
     const bool init=deinit && HAL_I2C_Init(&handle_)==HAL_OK;
     HAL_NVIC_ClearPendingIRQ(I2C1_EV_IRQn);
     HAL_NVIC_ClearPendingIRQ(I2C1_ER_IRQn);

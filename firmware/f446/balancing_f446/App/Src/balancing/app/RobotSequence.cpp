@@ -91,8 +91,7 @@ RobotSequenceResult RobotSequence::update(const RobotSequenceInput& input,
         if (input.operations.arm && !input.operations.disarm && !input.rs06.stopPending &&
             ready && mechanism != MechanismSafety::Unsafe && timeout_.verified &&
             timeout_.durationUs != 0 &&
-            timeout_.durationUs <= std::numeric_limits<std::uint64_t>::max() - nowUs &&
-            armSession_ != std::numeric_limits<ArmSessionId>::max()) {
+            timeout_.durationUs <= std::numeric_limits<std::uint64_t>::max() - nowUs) {
             // 受理時点だけで期限と世代を決める。送信待ち・応答待ちでも同じ期限を使う。
             armDeadlineUs_ = nowUs + timeout_.durationUs;
             ++armSession_;

@@ -119,6 +119,12 @@ public:
     static LegSolveError forward(const LegFixtureGeometry& geometry,
                                  const LegJointState& joint, LegEstimate& out) noexcept;
 
+    /** @brief 構築時検査済みの幾何に対する順運動学（制御周期用）。
+     * @spec{CTRL-EST-001}
+     */
+    static LegSolveError forwardPrevalidated(const LegFixtureGeometry& geometry,
+                                             const LegJointState& joint, LegEstimate& out) noexcept;
+
     /** @brief 仮想仕事 J^T により軸力[N]と脚角トルク[Nm]を機構軸へ変換。
      * @spec{CTRL-EST-001}
      * @warning 摩擦・ガスシリンダ・モータ上限は別層。

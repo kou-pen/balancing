@@ -1,7 +1,6 @@
 #include "balancing/bench/MotorBench.hpp"
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace balancing {
 namespace {
@@ -92,7 +91,6 @@ void MotorBench::submitStop(std::uint64_t now) noexcept
         if (!zero) { stop(true); return; }
         raw=*zero;
     }
-    if (serial_==std::numeric_limits<std::uint64_t>::max()) { stop(true); return; }
     const TxToken token{++serial_,kBenchOrigin};
     // 停止は通常送信と独立した優先枠。失敗後は新トークンで再登録する。
     if (scheduler_.enqueueStop(0,raw,token)==StopEnqueueResult::Queued)
@@ -104,10 +102,7 @@ void MotorBench::submitStop(std::uint64_t now) noexcept
 void MotorBench::submitDrive(const CanFrame& raw,TxKind kind,
     std::optional<Rs06TxToken> rsToken,std::uint64_t now) noexcept
 {
-    if (pending_ || serial_==std::numeric_limits<std::uint64_t>::max()) {
-        if (!pending_) stop(true);
-        return;
-    }
+    if (pending_) return;
     const TxToken token{++serial_,kBenchOrigin};
     // 未受付の非ゼロは保存しない。次の周期に現在状態から作り直す。
     const auto result=scheduler_.trySubmit(raw,token,now);

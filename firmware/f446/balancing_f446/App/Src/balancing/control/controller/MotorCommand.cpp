@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 namespace balancing {
 namespace {
@@ -47,11 +46,21 @@ bool MotorCommand::valid(const C620CurrentConversion& axis) noexcept
 MotorCommand::MotorCommand(const MotorCommandConfig& config) noexcept
     : config_{config}, configValid_{true}
 {
-    for (const auto& axis : config_.rs06) {
-        configValid_ = configValid_ && valid(axis);
+    for (std::size_t i = 0; i < config_.rs06.size(); ++i) {
+        const auto& axis = config_.rs06[i];
+        if (valid(axis)) {
+            rs06Scale_[i] = axis.motorDirection / axis.motorRevsPerJointRev;
+        } else {
+            configValid_ = false;
+        }
     }
-    for (const auto& axis : config_.c620) {
-        configValid_ = configValid_ && valid(axis);
+    for (std::size_t i = 0; i < config_.c620.size(); ++i) {
+        const auto& axis = config_.c620[i];
+        if (valid(axis)) {
+            c620Scale_[i] = axis.currentDirection / axis.wheelTorqueNmPerAmp;
+        } else {
+            configValid_ = false;
+        }
     }
 }
 
@@ -86,50 +95,45 @@ MotorCommandPreview MotorCommand::evaluate(const BalanceControlOutput& input) co
 
     // 順運動学で q_joint = sign*q_motor / ratio のとき、
     // 仮想仕事の保存 τ_motor*dq_motor = τ_joint*dq_joint より
-    // τ_motor = sign*τ_joint / ratio。符号を二度反転しない。
+    // τ_motor = sign*τ_joint / ratio。構築時に逆数を乗算係数へ集約し、周期毎の除算を避ける。
     for (std::size_t axis = 0; axis < config_.rs06.size(); ++axis) {
         const auto& calibration = config_.rs06[axis];
-        const double requested =
-            static_cast<double>(input.jointTorqueNm[axis]) *
-            static_cast<double>(calibration.motorDirection) /
-            static_cast<double>(calibration.motorRevsPerJointRev);
-        if (!std::isfinite(requested) ||
-            std::abs(requested) > std::numeric_limits<float>::max()) {
-            // 先行軸の計算値を部分的に外へ出さない。
-            return failedPreview(CommandStatus::ConversionFailed);
+        const float scale = rs06Scale_[axis];
+        float requested = input.jointTorqueNm[axis] * scale;
+        if (!std::isfinite(requested)) {
+            // 極小denorm比で逆数が±infになった場合の0Nm入力だけ直接除算で救済。
+            if (!std::isfinite(scale)) {
+                requested = input.jointTorqueNm[axis] * calibration.motorDirection /
+                            calibration.motorRevsPerJointRev;
+            }
+            if (!std::isfinite(requested)) {
+                // 先行軸の計算値を部分的に外へ出さない。
+                return failedPreview(CommandStatus::ConversionFailed);
+            }
         }
-        const double limited = std::clamp(
-            requested,
-            -static_cast<double>(calibration.maxAbsMotorTorqueNm),
-            static_cast<double>(calibration.maxAbsMotorTorqueNm));
-        result.rs06[axis] = {
-            static_cast<float>(requested),
-            static_cast<float>(limited),
-            limited != requested
-        };
+        const float limit = calibration.maxAbsMotorTorqueNm;
+        const float limited = std::clamp(requested, -limit, limit);
+        result.rs06[axis] = {requested, limited, limited != requested};
     }
 
     // wheelTorqueNmPerAmpにはモータ定数・減速機・損失係数をまとめて含める。
     // この境界でギヤ比を別途乗除すると二重計上になる。
     for (std::size_t axis = 0; axis < config_.c620.size(); ++axis) {
         const auto& calibration = config_.c620[axis];
-        const double requested =
-            static_cast<double>(input.wheelTorqueNm[axis]) *
-            static_cast<double>(calibration.currentDirection) /
-            static_cast<double>(calibration.wheelTorqueNmPerAmp);
-        if (!std::isfinite(requested) ||
-            std::abs(requested) > std::numeric_limits<float>::max()) {
-            return failedPreview(CommandStatus::ConversionFailed);
+        const float scale = c620Scale_[axis];
+        float requested = input.wheelTorqueNm[axis] * scale;
+        if (!std::isfinite(requested)) {
+            if (!std::isfinite(scale)) {
+                requested = input.wheelTorqueNm[axis] * calibration.currentDirection /
+                            calibration.wheelTorqueNmPerAmp;
+            }
+            if (!std::isfinite(requested)) {
+                return failedPreview(CommandStatus::ConversionFailed);
+            }
         }
-        const double limited = std::clamp(
-            requested,
-            -static_cast<double>(calibration.maxAbsCurrentA),
-            static_cast<double>(calibration.maxAbsCurrentA));
-        result.c620[axis] = {
-            static_cast<float>(requested),
-            static_cast<float>(limited),
-            limited != requested
-        };
+        const float limit = calibration.maxAbsCurrentA;
+        const float limited = std::clamp(requested, -limit, limit);
+        result.c620[axis] = {requested, limited, limited != requested};
     }
 
     // 上流のYaw配分での飽和と、この層の各軸最終制限を混同しない。

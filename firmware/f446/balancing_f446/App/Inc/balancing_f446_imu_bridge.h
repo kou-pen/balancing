@@ -13,6 +13,14 @@ bool balancing_f446_imu_start(I2C_HandleTypeDef* handle);
  * @spec{BOARD-F446-001}
  */
 void balancing_f446_imu_poll(void);
+/** @brief C ABI経由でIMUの静止バイアス校正を要求する。
+ * @spec{CTRL-EST-001}
+ */
+bool balancing_f446_request_imu_calibration(void);
+/** @brief C ABI経由で進行中のIMU校正を中断する。
+ * @spec{CTRL-EST-001}
+ */
+void balancing_f446_cancel_imu_calibration(void);
 #ifdef __cplusplus
 }
 #include "balancing/app/F446RuntimeConfig.hpp"
