@@ -31,6 +31,8 @@ wall clockとsteady clockを採取し、入力stampとの差をusに切上げ、
 | status_max_age_ms | 500 | F303/F446状態の鮮度 |
 | observation_max_age_ms | 250 | 個別物理量の受理期限 |
 
+監視Launchの同名引数をCANノードとWeb表示の両方へ渡す。Webは独立した配信途絶期限1秒を引き続き適用する。`response_max_age_ms` も同じLaunch引数から試験用操作クライアントへ渡す。
+
 どちらも1〜60000 msの読取専用パラメータ。発行周期50 ms、上記期限、時計差20 msは今回の監視用実装判断で、実機保護の確定値ではない。実機制御・操作許可には未使用。下流は自らの受信期限も監視する必要がある。stampはROS発行時刻、sample_age_usはPi受信相当時刻からの経過。MCU側計測時刻や絶対単調時刻とは異なる。
 
 ## 検証
