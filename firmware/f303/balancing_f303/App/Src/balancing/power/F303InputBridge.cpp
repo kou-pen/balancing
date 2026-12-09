@@ -13,6 +13,18 @@ using balancing::power::CycleInput;
 
 // 実機設定はここに集約する。推定値・人工試験値を設定しない。
 constexpr balancing::power::F303RuntimeConfig productionConfig{};
+#ifdef BALANCING_F303_LOGIC_BENCH
+// 試験用ELFのみ。期限はビルド時の明示値で、製品設定へ転記しない。
+#ifndef BALANCING_F303_LOGIC_TX_DEADLINE_MS
+#error "logic bench requires an explicit CAN TX deadline"
+#endif
+static_assert(BALANCING_F303_LOGIC_TX_DEADLINE_MS >= 2 &&
+              BALANCING_F303_LOGIC_TX_DEADLINE_MS < 0x80000000u,
+              "invalid logic bench TX deadline");
+constexpr auto logicConfig=balancing::power::logicBenchConfig(BALANCING_F303_LOGIC_TX_DEADLINE_MS);
+static_assert(!logicConfig.application.powerPinsVerified && !logicConfig.watchdog.enabled,
+              "logic bench must never enable power or watchdog");
+#endif
 bool canEnabled{};
 std::optional<Application> application;
 balancing::power::F303BoardGpio boardGpio{};
@@ -98,7 +110,11 @@ extern "C" void balancing_f303_capture_reset_flags(void) {
 
 extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* timer,
                                      CAN_HandleTypeDef* can) {
+#ifdef BALANCING_F303_LOGIC_BENCH
+    return balancing::power::startF303Runtime(logicConfig,adc,timer,can);
+#else
     return balancing::power::startF303Runtime(productionConfig,adc,timer,can);
+#endif
 }
 
 bool balancing::power::startF303Runtime(const F303RuntimeConfig& config,ADC_HandleTypeDef* adc,

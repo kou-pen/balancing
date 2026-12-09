@@ -15,6 +15,17 @@ struct F303RuntimeConfig {
     std::optional<std::uint32_t> batteryResetFlags{}; ///< 実機で確認した電池接続時のPOR/PIN組合せ
 };
 
+/** @brief ロジック単体試験専用設定。CANのみ明示有効化し、電源・IWDGは無効のまま。
+ * @note 期限は呼出側が明示。未検証の校正値・電源保護値を使用しない。
+ * @spec{BOARD-F303-001}
+ */
+constexpr F303RuntimeConfig logicBenchConfig(std::uint32_t txDeadlineMs) noexcept {
+    F303RuntimeConfig config{};
+    config.canEnabled=true;
+    config.txDeadlineMs=txDeadlineMs;
+    return config;
+}
+
 /** @brief 起動済みHALハンドルからADC DMA、CAN、IWDG、TIM2を順序付きで開始。
  * @param config 起動固定設定。能動電源には検証済み電源設定・CAN・IWDGが必要。
  * @param adc ADC1ハンドル。

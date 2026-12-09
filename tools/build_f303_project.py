@@ -117,10 +117,11 @@ def verify_metadata():
     print("PASS generated .ioc / C++ metadata / OFF-only GPIO boundary / exception handlers", flush=True)
 
 
-def build(mode, toolchain):
+def build(mode, toolchain, logic_deadline=None):
     out = ROOT / "build/f303-cube-project" / mode
     out.mkdir(parents=True, exist_ok=True)
-    elf = out / "balancing_f303_DO_NOT_FLASH.elf"
+    elf = out / ("balancing_f303_logic_bench_DO_NOT_FLASH.elf" if mode == "LogicBench"
+                 else "balancing_f303_DO_NOT_FLASH.elf")
     elf.unlink(missing_ok=True)
     gcc, gxx = (toolchain / ("arm-none-eabi-" + name) for name in ("gcc", "g++"))
     drivers = PROJECT / "Drivers"
@@ -128,8 +129,12 @@ def build(mode, toolchain):
     flags = cpu + ["-DUSE_HAL_DRIVER", "-DSTM32F303xC", "-DHSE_VALUE=16000000U",
                    "-ffunction-sections", "-fdata-sections",
                    "-fno-math-errno", "-fsingle-precision-constant",
-                   "-g3" if mode == "Debug" else "-g0",
-                   "-Og" if mode == "Debug" else "-O2"]
+                   "-g3" if mode != "Release" else "-g0",
+                   "-Og" if mode != "Release" else "-O2"]
+    if mode == "LogicBench":
+        assert logic_deadline is not None and 2 <= logic_deadline < 0x80000000
+        flags += ["-DBALANCING_F303_LOGIC_BENCH",
+                  f"-DBALANCING_F303_LOGIC_TX_DEADLINE_MS={logic_deadline}"]
     if mode == "Release":
         flags.append("-DNDEBUG")
     for directory in (PROJECT / "Core/Inc", PROJECT / "App/Inc", SHARED / "Inc",
@@ -193,15 +198,23 @@ def build(mode, toolchain):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--configuration", choices=("Debug", "Release"), action="append")
+    parser.add_argument("--configuration", choices=("Debug", "Release", "LogicBench"), action="append")
+    parser.add_argument("--logic-tx-deadline-ms", type=int,
+                        help="explicit isolated logic-bench TX deadline, not a production setting")
     parser.add_argument("--toolchain", type=Path)
     args = parser.parse_args()
+    modes = args.configuration or ["Debug", "Release"]
+    if "LogicBench" in modes:
+        if args.logic_tx_deadline_ms is None or not 2 <= args.logic_tx_deadline_ms < 0x80000000:
+            parser.error("LogicBench requires an explicit TX deadline (2..2147483647 ms)")
+    elif args.logic_tx_deadline_ms is not None:
+        parser.error("logic deadline requires LogicBench")
     verify_metadata()
     compiler = shutil.which("arm-none-eabi-g++")
     toolchain = args.toolchain or (Path(compiler).parent if compiler else
                                  next(Path("/opt/st").rglob("arm-none-eabi-g++")).parent)
-    for mode in args.configuration or ("Debug", "Release"):
-        build(mode, toolchain)
+    for mode in modes:
+        build(mode, toolchain, args.logic_tx_deadline_ms)
 
 
 if __name__ == "__main__":
