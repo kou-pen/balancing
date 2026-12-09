@@ -102,10 +102,10 @@ int main() {
         CHECK(peer.snapshot(22).power->value.state==WirePowerState::Off);
         CHECK(!peer.acceptStatus(powerResult(PowerRequestKind::On,42,WirePowerState::On),23,23));
         CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,42),23,23));
-        // 応答完了後は同一番号や別番号の新規要求を再び追跡できる。
-        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,42),24));
-        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,43),24));
+        // 応答完了後も同一番号の再利用は拒否し、前進した新規番号のみ追跡する。
         CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,42),24));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,43),24));
+        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,43),24));
         auto rr=peer.acceptResponse(robotResult(RemoteRequestKind::Arm,42),25,25);
         CHECK(rr && std::get<RemoteResult>(*rr).state==WireRobotState::Arming);
         CHECK(peer.snapshot(25).robot->value.state==WireRobotState::Disarmed);
@@ -207,7 +207,15 @@ int main() {
         CHECK(peer.snapshot(11).powerPending);
         CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,65535),12,12));
         CHECK(peer.acceptResponse(powerResult(PowerRequestKind::Off,1,WirePowerState::Off),13,13));
-        CHECK(peer.trackSubmitted(*emergencyStop(),14));
+        // 直近の番号再利用・逆行は過去の遅延応答誤照合を防ぐため拒否する。
+        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,1),14));
+        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,65535),15));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,2),16));
+        peer.invalidate(17);
+        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,2),18));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,3),19));
+        CHECK(peer.acceptResponse(powerResult(PowerRequestKind::On,3),20,20));
+        CHECK(peer.trackSubmitted(*emergencyStop(),21));
     }
     {
         // uint64時刻上限でも差分方式で鮮度を評価できる。

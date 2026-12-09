@@ -117,6 +117,8 @@ HAL_StatusTypeDef HAL_CAN_AddTxMessage(CAN_HandleTypeDef*, const CAN_TxHeaderTyp
     unsigned index=0;
     while(pendingMask & (1u<<index)) ++index;
     CHECK(index<3);
+    // 実機STM32 bxCANではTXRQ=1書込み時に当該メールボックスのRQCP/TXOK/ALST/TERRがクリアされる。
+    tsr &= ~(0xffu << (index * 8));
     *mailbox=1u<<index; pendingMask|=*mailbox; --freeMailboxes; return HAL_OK;
 }
 namespace {
@@ -482,12 +484,13 @@ int main() {
         F303CanPort tx;
         CHECK(tx.configure(handle) && tx.start(5));
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
-        // F303-NEW-1: inspectTx()とHAL_CAN_AddTxMessage()間の通常TX完了競合は、
-        // EmergencyStop/Bus-Off回復を起こさず旧RQCPを回収して新規受付する。
+        // F303-NEW-1: inspectTx()とHAL_CAN_AddTxMessage()間の極小窓で前回TXが完了しても、
+        // EmergencyStop/Bus-Off回復を起こさず、かつ新規TXのRQCPを破壊しない。
+        // 旧スロットは未確認失敗扱い(failed/statusLost)として再送判断を安全側に倒す。
         completeDuringSubmit=true;
         CHECK(tx.submit(status)==CanTxSubmitResult::Accepted);
         CHECK(!tx.shutdownPending());
-        auto e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && e.completed==1 && !e.statusLost);
+        auto e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && e.failed==1 && e.statusLost);
         finishAll();
         e=tx.serviceTx(); CHECK(!e.recovering && !e.unusable && e.completed==1);
     }
