@@ -158,14 +158,14 @@ def run(directory, board_executable=None):
             assert launch.wait(timeout=20) == 0
             end = time.monotonic() + 5
             managed = {"socket_can_receiver", "socket_can_motion_sender", "socket_can_operation_sender",
-                       "balancing_can_receive", "balancing_web_monitor", "twist_mux", "manual_command_guard"}
+                       "balancing_can_receive", "balancing_web_monitor", "twist_mux"}
             while any(name in managed and namespace == ns
                       for name, namespace in node.get_node_names_and_namespaces()):
                 assert time.monotonic() < end, "managed graph remains"
                 rclpy.spin_once(node, timeout_sec=.05)
             with socket.socket() as sock:
                 assert sock.connect_ex(("127.0.0.1", port)) != 0
-            print("PASS integrated launch starts/stops all 3 SocketCAN lifecycle endpoints and Web/mux/guard", flush=True)
+            print("PASS integrated launch starts/stops all 3 SocketCAN lifecycle endpoints and Web/mux", flush=True)
 
         if board_executable is not None:
             from pi_three_peer_fixture import Boards, scenario
@@ -288,7 +288,7 @@ def run(directory, board_executable=None):
         post("/api/input-test/update", {**body,"session":session})
         drain(.2)
         assert len(frames) == 2 and len(candidates) == 2
-        print("PASS HTTP -> real mux/guard -> motion candidate -> real vcan; release/stale/no replay", flush=True)
+        print("PASS HTTP -> real mux -> motion candidate -> real vcan; release/stale/no replay", flush=True)
 
         shutdown_launch(deactivate_sender=True)
         print("PASS sender deactivation terminates entire isolated launch", flush=True)

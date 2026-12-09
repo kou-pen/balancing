@@ -52,8 +52,8 @@ def run(directory):
                 while time.monotonic() < end:
                     rclpy.spin_once(node, timeout_sec=0.01)
 
-            def call(op, source=0):
-                request = Operate.Request(operation=op, source=source, correlation_id="a"*32)
+            def call(op, source=0, correlation_id="req-01_ABC"):
+                request = Operate.Request(operation=op, source=source, correlation_id=correlation_id)
                 future = client.call_async(request)
                 until(future.done, "service response")
                 return future.result()
@@ -101,7 +101,7 @@ def run(directory):
                       "terminal result")
                 relevant = [m for m in results if m.operation == op and m.request_id == request_id]
                 assert len(relevant) == 1 and relevant[0].completion == completion, relevant
-                assert relevant[0].correlation_id == "a"*32
+                assert relevant[0].correlation_id == "req-01_ABC"
                 if wire is not None:
                     assert relevant[0].wire_result == wire
                 return relevant[0]
@@ -122,6 +122,7 @@ def run(directory):
             assert call(255).submission == response.REJECTED
             assert call(q.ARM, 1).submission == response.REJECTED
             assert call(q.SELECT_SOURCE, 2).submission == response.REJECTED
+            assert call(q.EMERGENCY_STOP, correlation_id="bad\nid").submission == response.REJECTED
             assert not candidates
             print("PASS unknown/stale/invalid rejection / ESTOP without consumer / no physical send topic", flush=True)
 
@@ -180,6 +181,10 @@ def run(directory):
 
             report(2, 3, 1)
             clear_id2 = accepted(q.CLEAR_FAULT, 0x0880C404)
+            # CAN_ERR_CRTL_ACTIVE単体の復帰フレームは無視し、照合や状態を失効しない。
+            send(0x04, b"\x00\x40\x00\x00\x00\x00\x00\x00", error=True)
+            drain(0.05)
+            assert latest["power"].fresh and latest["robot"].fresh
             send(0x40, error=True)
             completed(q.CLEAR_FAULT, clear_id2, OperationResult.CANCELLED)
             report(2, 0, 1)

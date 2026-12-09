@@ -102,8 +102,10 @@ int main() {
         CHECK(peer.snapshot(22).power->value.state==WirePowerState::Off);
         CHECK(!peer.acceptStatus(powerResult(PowerRequestKind::On,42,WirePowerState::On),23,23));
         CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,42),23,23));
-        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,42),24));
+        // 応答完了後は同一番号や別番号の新規要求を再び追跡できる。
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,42),24));
         CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,43),24));
+        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,42),24));
         auto rr=peer.acceptResponse(robotResult(RemoteRequestKind::Arm,42),25,25);
         CHECK(rr && std::get<RemoteResult>(*rr).state==WireRobotState::Arming);
         CHECK(peer.snapshot(25).robot->value.state==WireRobotState::Disarmed);
@@ -192,19 +194,20 @@ int main() {
         CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,1),11));
         CHECK(!peer.snapshot(11).powerPending);
         CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,1),12,12));
-        // 時刻逆行で登録を拒否した番号も再利用しない。
+        // 時刻逆行で登録を拒否した場合、時刻復帰後は同じ番号を再利用できる。
         CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,2),9));
-        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::On,2),13));
-        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,3),14));
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,2),13));
+        CHECK(peer.acceptResponse(powerResult(PowerRequestKind::On,2),14,14));
     }
     {
-        // 16bit要求番号を周回させない。停止送信自体の許否とは独立した照合器。
+        // 16bit要求番号は65535から1へ周回できる。停止要求で旧待ちは必ず破棄する。
         PeerState peer(timing);
         CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::On,65535),10));
-        CHECK(!peer.trackSubmitted(*powerRequest(PowerRequestKind::Off,0),11));
-        CHECK(!peer.snapshot(11).powerPending);
+        CHECK(peer.trackSubmitted(*powerRequest(PowerRequestKind::Off,1),11));
+        CHECK(peer.snapshot(11).powerPending);
         CHECK(!peer.acceptResponse(powerResult(PowerRequestKind::On,65535),12,12));
-        CHECK(peer.trackSubmitted(*emergencyStop(),12));
+        CHECK(peer.acceptResponse(powerResult(PowerRequestKind::Off,1,WirePowerState::Off),13,13));
+        CHECK(peer.trackSubmitted(*emergencyStop(),14));
     }
     {
         // uint64時刻上限でも差分方式で鮮度を評価できる。

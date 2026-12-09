@@ -26,6 +26,9 @@ def run():
     for path in ("/", "/api/state", "/api/recording", "/api/operation", "/api/input-test", "/static/monitor.js"):
         assert client.get(path, base_url=base, environ_overrides=external).status_code == 200
     assert client.get("/api/state", base_url="http://invalid.example", environ_overrides=external).status_code == 403
+    assert client.get("/api/state", base_url="http://balancing.local:8080", environ_overrides=external).status_code == 200
+    assert client.get("/api/state", base_url=base, headers={"Host": ".local:8080"}, environ_overrides=external).status_code == 403
+    assert client.get("/api/state", base_url="http://evil.local.example:8080", environ_overrides=external).status_code == 403
     assert client.get("/api/recording", base_url="http://localhost", environ_overrides=external).status_code == 403
     assert client.get("/api/operation", base_url=base, environ_overrides=external).json["token"] is None
     assert client.get("/api/input-test", base_url=base, environ_overrides=external).json["token"] is None
@@ -45,6 +48,7 @@ def run():
     local = create_app(MonitorState(), recorder).test_client()
     assert local.get("/api/state").status_code == 200
     assert local.get("/api/state", base_url=base, environ_overrides=external).status_code == 403
+    assert local.get("/api/state", base_url="http://balancing.local:8080", environ_overrides=external).status_code == 403
     for kwargs in ({"operation": object()}, {"manual_input": object()}):
         try:
             create_app(MonitorState(), recorder, allow_lan=True, **kwargs)

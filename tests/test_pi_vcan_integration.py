@@ -225,13 +225,14 @@ def run(directory):
         print("PASS no response / stale status / no automatic CAN retransmission", flush=True)
 
         # 速度候補はROSで観測するだけ。senderのremapは操作専用のまま。
-        def twist(speed=0.0, yaw=0.0, age_ns=0, frame_id="base_link"):
+        def twist(speed=0.0, yaw=0.0, age_ns=0, frame_id="base_link", other=0.0):
             m = TwistStamped()
             sec, ns = divmod(time.time_ns() - age_ns, 10**9)
             m.header.stamp.sec = sec
             m.header.stamp.nanosec = ns
             m.header.frame_id = frame_id
             m.twist.linear.x, m.twist.angular.z = float(speed), float(yaw)
+            m.twist.linear.y = float(other)
             return m
 
         def reject(m):
@@ -263,7 +264,9 @@ def run(directory):
         reject(sample)  # 同じ生成時刻の再送。
         reject(twist(0.5, 0, age_ns=200_000_000))
         report(2, 2, 1, 47)
+        accept(twist(0.25, 0.5, frame_id="", other=1e-9))
         reject(twist(0.5, 0, frame_id="map"))
+        reject(twist(0.5, 0, other=0.1))
         reject(twist(1.5, 0))
         reject(twist(float("nan"), 0))
         report(2, 0, 0, 48)

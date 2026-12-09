@@ -134,6 +134,30 @@ class StopQueueTest(unittest.TestCase):
         self.ops._tick()
         self.assertEqual(self.node.sent, [Request.ARM, Request.EMERGENCY_STOP])
 
+    def test_stop_never_expires_and_dedup_refreshes_at(self):
+        with patch("time.monotonic", return_value=10.0):
+            self.ops._tick()
+            arm = self.ops.submit(Request.ARM, 0)
+        with patch("time.monotonic", return_value=10.30):
+            self.ops._tick()
+        self.assertEqual(self.phase(arm), "cancelled_local")
+        self.assertEqual(self.node.sent, [])
+
+        with patch("time.monotonic", return_value=20.0):
+            self.ops._tick()
+            estop = self.ops.submit(Request.EMERGENCY_STOP, 0)
+            disarm = self.ops.submit(Request.DISARM, 0)
+            off = self.ops.submit(Request.POWER_OFF, 0)
+        with patch("time.monotonic", return_value=20.1):
+            self.assertEqual(self.ops.submit(Request.EMERGENCY_STOP, 0), estop)
+            self.assertEqual(self.ops._rows[estop]["at"], 20.1)
+        with patch("time.monotonic", return_value=25.0):
+            self.node.service_is_ready = lambda: False
+            self.ops._tick()
+        self.assertEqual(self.node.sent, [Request.EMERGENCY_STOP, Request.DISARM, Request.POWER_OFF])
+        for key in (estop, disarm, off):
+            self.assertEqual(self.phase(key), "calling")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

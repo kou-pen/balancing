@@ -79,11 +79,12 @@ def run(directory):
         start("balancing_web","monitor",["--port",str(p0),"--bag-dir",str(directory/"bags0"),*args,
               "-r","__node:=monitor_default"])
         start("balancing_web","monitor",["--port",str(p1),"--enable-operation-test",
+              "--status-max-age-ms","1200","--response-max-age-ms","1000",
               "--bag-dir",str(directory/"bags1"),*args,"-r","__node:=monitor_test"])
         disabled=until(lambda:get(url0),"default web")
         assert not disabled["enabled"]
         assert disabled["token"] is None
-        post(url0,"invalid",1,expected=403
+        post(url0,"invalid",1,expected=403)
         status=until(lambda:(s if (s:=get(url))["ready"] else None),"test service ready")
         token=status["token"]
         post(url,"invalid",1,expected=403)
