@@ -126,6 +126,8 @@ public:
      */
     void reset(bool recalibrate=false) noexcept;
     bool recoveryRequired() const noexcept { return recoveryRequired_; }
+    bool configured() const noexcept { return filter_.initialized; }
+    bool biasReady() const noexcept { return filter_.bias_ready; }
 private:
     AttitudeFilterState filter_{};
     bool recoveryRequired_{false};

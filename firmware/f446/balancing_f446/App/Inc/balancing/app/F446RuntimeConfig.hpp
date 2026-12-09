@@ -5,6 +5,18 @@
 #include "balancing/device/F446Watchdog.hpp"
 
 namespace balancing {
+/** @brief 独立した静止証明の取得先と校正セッション期限。
+ * @note callbackは指定区間全体の静止を証明する。単に現在の静止やDISARMEDを返さない。
+ * 主ループ専用・非ブロッキング。contextは起動後全期間有効。
+ * @spec{CTRL-EST-001}
+ */
+struct ImuCalibrationConfig {
+    void* context{};
+    bool (*stationaryThroughout)(void*,std::uint64_t fromUs,std::uint64_t toUs) noexcept{};
+    std::uint64_t sessionTimeoutUs{};
+    bool verified{};
+};
+
 /** @brief 通常FWのIMU固定設定。HALハンドルは別途起動時に借用する。
  * @spec{BOARD-F446-001}
  */
@@ -12,6 +24,7 @@ struct ImuRuntimeConfig {
     I2cPortConfig port{};
     Bno055Config sensor{};
     AttitudeFilterConfig filter{};
+    ImuCalibrationConfig calibration{};
 };
 
 /** @brief USB Hostの基板依存設定。HCDハンドル自体は生成mainから渡す。
@@ -70,6 +83,10 @@ inline bool validRuntimeConnections(const F446RuntimeConfig& c) noexcept
     if (c.imu.port.verified &&
         (!c.imu.port.timeoutUs || !c.imu.sensor.maxRequestWaitUs ||
          (c.imu.sensor.timingVerified && !c.imu.sensor.maxEvidenceWindowUs)))
+        return false;
+    if (c.imu.calibration.verified &&
+        (!c.imu.port.verified || !c.imu.sensor.timingVerified || !c.imu.filter.verified ||
+         !c.imu.calibration.stationaryThroughout || !c.imu.calibration.sessionTimeoutUs))
         return false;
     // IWDGの更新関数は実際の起動処理が所有する。設定から二重結合しない。
     if (c.application.watchdog.verified || c.application.watchdog.refresh) return false;
