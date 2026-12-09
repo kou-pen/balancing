@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handlers import OnProcessStart
 from launch.events import Shutdown, matches_action
@@ -22,6 +22,11 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     shutdown_requested = False
     test_mode = LaunchConfiguration("isolated_operation_test")
+    # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
+    age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
+    age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
+    age_args = [arg for name in age_names for arg in
+                ("--" + name.replace("_", "-"), LaunchConfiguration(name))]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -78,7 +83,7 @@ def generate_launch_description():
     ]
     test_web = Node(package="balancing_web", executable="monitor", namespace=namespace,
                     arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
-                               "--bag-dir", LaunchConfiguration("bag_dir"), "--enable-operation-test",
+                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, "--enable-operation-test",
                                "--enable-input-test", "--enable-input-ros-test"],
                     output="screen", sigterm_timeout="12", sigkill_timeout="3",
                     on_exit=[stop_all("Web test monitor exited")])
@@ -143,6 +148,10 @@ def generate_launch_description():
         DeclareLaunchArgument("bag_dir",
                               default_value=PathJoinSubstitution([EnvironmentVariable("HOME"), "balancing-bags"]),
                               description="Recording root on the host"),
+        *[DeclareLaunchArgument(name, default_value=value) for name, value in
+          zip(age_names, ("500", "250", "500"))],
+        UnsetEnvironmentVariable("ZENOH_SESSION_CONFIG_URI"),
+        UnsetEnvironmentVariable("ZENOH_ROUTER_CONFIG_URI"),
         SetEnvironmentVariable("RMW_IMPLEMENTATION", "rmw_zenoh_cpp"),
         SetEnvironmentVariable("ZENOH_ROUTER_CHECK_ATTEMPTS", "-1"),
         SetEnvironmentVariable("ZENOH_CONFIG_OVERRIDE",
@@ -152,6 +161,7 @@ def generate_launch_description():
         *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{
+                 **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
                  "enable_motion_test": ParameterValue(test_mode, value_type=bool),
                  # 人工試験用固定値。実機用上限ではない。
@@ -163,7 +173,7 @@ def generate_launch_description():
              condition=UnlessCondition(test_mode),
              arguments=["--host", LaunchConfiguration("web_host"),
                         "--port", LaunchConfiguration("web_port"),
-                        "--bag-dir", LaunchConfiguration("bag_dir")],
+                        "--bag-dir", LaunchConfiguration("bag_dir"), *age_args],
              output="screen", sigterm_timeout="12", sigkill_timeout="3",
              on_exit=[stop_all("Web monitor exited")]),
         Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,

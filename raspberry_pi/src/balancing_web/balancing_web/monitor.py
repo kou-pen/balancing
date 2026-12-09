@@ -176,6 +176,9 @@ def main():
     parser.add_argument("--enable-input-ros-test", action="store_true")
     parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--status-max-age-ms", type=int, default=500)
+    parser.add_argument("--observation-max-age-ms", type=int, default=250)
+    parser.add_argument("--response-max-age-ms", type=int, default=500)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
     # ROS引数はrclpyへ渡し、HTTP引数とは分離する。
     import sys
@@ -183,6 +186,9 @@ def main():
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
     if args.enable_input_ros_test and not args.enable_input_test:
         parser.error("ROS input test requires --enable-input-test")
+    if not all(1 <= value <= 60000 for value in (args.status_max_age_ms,
+               args.observation_max_age_ms, args.response_max_age_ms)):
+        parser.error("age limits must be 1..60000 ms")
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     try:
@@ -198,10 +204,11 @@ def main():
     worker = None
     recorder = None
     try:
-        state = MonitorState()
+        state = MonitorState(status_limit_us=args.status_max_age_ms * 1000,
+                             observation_limit_us=args.observation_max_age_ms * 1000)
         recorder = Recorder(args.bag_dir)
         node = MonitorNode(state, recorder)
-        operation = OperationTest(node) if args.enable_operation_test else None
+        operation = OperationTest(node, args.response_max_age_ms) if args.enable_operation_test else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
         if args.enable_input_ros_test:
