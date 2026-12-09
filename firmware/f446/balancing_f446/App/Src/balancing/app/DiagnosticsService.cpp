@@ -69,6 +69,17 @@ std::optional<DiagnosticPart> DiagnosticsService::nextPending() const noexcept
     if (!slot || slot->accepted) return std::nullopt;
     return DiagnosticPart{slot->event,slot->nextIndex};
 }
+bool DiagnosticsService::discardUnsentTransition(const DiagnosticPart& part) noexcept
+{
+    auto* slot=normal_.front();
+    if (!slot || slot->accepted || slot->event.kind!=DiagnosticKind::StateTransition ||
+        part.event.kind!=DiagnosticKind::StateTransition ||
+        part.event.sequence!=slot->event.sequence || part.frameIndex!=slot->nextIndex) return false;
+    normal_.head=(normal_.head+1)%normal_.capacity;
+    --normal_.count;
+    if (normal_.lost!=std::numeric_limits<std::uint32_t>::max()) ++normal_.lost;
+    return true;
+}
 bool DiagnosticsService::onAccepted(const DiagnosticPart& part,TxToken token) noexcept
 {
     const auto next=nextPending();

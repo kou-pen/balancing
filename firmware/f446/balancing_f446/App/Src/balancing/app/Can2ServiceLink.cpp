@@ -318,9 +318,14 @@ void Can2ServiceLink::submitPending(CanTxScheduler& tx,std::uint64_t nowUs) noex
     };
     // FAULTは最優先の背景データ。通常状態遷移のワイヤIDは未決定のため送らない。
     const auto part=diagnostics_.nextPending();
-    if (part) if (const auto frame=faultFrame(*part)) {
-        if (send(*frame,deadline(nowUs,config_.requestLifetimeUs))) (void)diagnostics_.onAccepted(*part,token);
-        return;
+    if (part) {
+        if (part->event.kind==DiagnosticKind::StateTransition) {
+            // 未割当イベントを送信成功に偽装しない。1周期1件だけ欠落として消費。
+            (void)diagnostics_.discardUnsentTransition(*part);
+        } else if (const auto frame=faultFrame(*part)) {
+            if (send(*frame,deadline(nowUs,config_.requestLifetimeUs))) (void)diagnostics_.onAccepted(*part,token);
+            return;
+        }
     }
     if (responseCount_) {
         if (send(responses_[0].frame,deadline(responses_[0].atUs,config_.requestLifetimeUs))) {

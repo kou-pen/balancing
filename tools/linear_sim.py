@@ -124,6 +124,14 @@ def write_csv(case: LinearCase, output: Path) -> tuple[float, ...]:
 
 
 @dataclass(frozen=True)
+class MotionReference:
+    """FWと同じ位置基準更新の人工速度スケジュール。"""
+    changes: tuple[tuple[int, float], ...]
+    max_position_error_m: float
+    return_time_s: float
+
+
+@dataclass(frozen=True)
 class LqrCase:
     """平衡点周りの連続数学モデル。実機用の設定ファイルではない。"""
 
@@ -141,6 +149,7 @@ class LqrCase:
     limits: tuple[float, ...]
     delay_ticks: tuple[int, int]
     ticks: int
+    motion_reference: MotionReference | None = None
 
 
 @dataclass(frozen=True)
@@ -152,6 +161,41 @@ class LqrDesign:
     gain: tuple[tuple[float, ...], ...]
     poles: tuple[complex, ...]
     residual: float
+
+
+def parse_motion_reference(data: object, ticks: int) -> MotionReference | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError("motion_referenceはオブジェクト")
+    limit, tau = _numbers([data.get("max_position_error_m"), data.get("return_time_s")], 2,
+                          "位置誤差上限・収束時定数")
+    if limit <= 0 or tau <= 0:
+        raise ValueError("位置誤差上限・収束時定数は正")
+    changes = data.get("changes")
+    if not isinstance(changes, list) or not changes:
+        raise ValueError("速度変更列が必要")
+    parsed = []
+    for row in changes:
+        if not isinstance(row, list) or len(row)!=2 or type(row[0]) is not int:
+            raise ValueError("速度変更は[開始tick,速度m/s]")
+        tick = row[0]
+        speed, = _numbers([row[1]],1,"目標速度")
+        if not 0<=tick<ticks or (parsed and tick<=parsed[-1][0]) or (not parsed and tick!=0):
+            raise ValueError("速度変更はtick 0から厳密な昇順")
+        parsed.append((tick,speed))
+    return MotionReference(tuple(parsed),limit,tau)
+
+
+def advance_position_reference(previous: float, measured: float, speed: float,
+                               dt: float, config: MotionReference) -> float:
+    """BalanceControl::advancePositionReferenceと同じ実数更新則。"""
+    error = previous-measured
+    next_error = (error*math.exp(-dt/config.return_time_s) if speed==0 else error+speed*dt)
+    result = measured+max(-config.max_position_error_m,min(config.max_position_error_m,next_error))
+    if not math.isfinite(next_error) or not math.isfinite(result):
+        raise ArithmeticError("位置基準が非有限値")
+    return result
 
 
 def parse_lqr_case(data: object) -> LqrCase:
@@ -198,6 +242,7 @@ def parse_lqr_case(data: object) -> LqrCase:
         limits,
         tuple(delay),
         ticks,
+        parse_motion_reference(data.get("motion_reference"),ticks),
     )
 
 
@@ -250,7 +295,7 @@ def design_lqr(case: LqrCase) -> LqrDesign:
     )
 
 
-def lqr_trajectory(case: LqrCase, design: LqrDesign, scenario: str):
+def lqr_trajectory(case: LqrCase, design: LqrDesign, scenario: str, *, with_reference=False):
     """状態と各区間の要求/適用入力を返す。最終時刻の入力は未適用のためNone。
 
     A/Bは平衡点からの偏差モデル。保持→飽和ではなく、
@@ -268,8 +313,17 @@ def lqr_trajectory(case: LqrCase, design: LqrDesign, scenario: str):
     model = LinearCase(
         case.name, case.dt_s, design.a, design.b, case.x0, case.equilibrium, case.ticks
     )
+    reference = list(case.reference)
+    motion = case.motion_reference
+    previous = state[2]
+    speed = 0.0
+    changes = dict(motion.changes) if motion is not None else {}
     for tick in range(case.ticks):
-        error = tuple(x - ref for x, ref in zip(state, case.reference))
+        if motion is not None:
+            speed = changes.get(tick,speed)
+            previous = advance_position_reference(previous,state[2],speed,case.dt_s,motion)
+            reference[2],reference[3] = previous,speed
+        error = tuple(x - ref for x, ref in zip(state, reference))
         requested = (
             case.equilibrium
             if scenario == "open-loop"
@@ -296,14 +350,16 @@ def lqr_trajectory(case: LqrCase, design: LqrDesign, scenario: str):
         for axis, queue in enumerate(queues):
             queue.append(held[axis])
             applied.append(queue.popleft())
-        yield tick, state, requested, tuple(held), tuple(applied), tuple(saturated)
+        row = (tick,state,requested,tuple(held),tuple(applied),tuple(saturated))
+        yield (*row,tuple(reference)) if with_reference else row
         # 制御目標x_refを変更しても、モデルの線形化点x_eqを移動させない。
         model_delta = tuple(x-eq for x,eq in zip(state,case.equilibrium_state))
         delta = step(model, model_delta, tuple(u - eq for u, eq in zip(applied, case.equilibrium)))
         state = tuple(x + eq for x, eq in zip(delta, case.equilibrium_state))
         if not all(math.isfinite(v) for v in state):
             raise ArithmeticError("状態が非有限値")
-    yield case.ticks, state, None, None, None, None
+    row = (case.ticks,state,None,None,None,None)
+    yield (*row,None) if with_reference else row
 
 
 def write_lqr_csv(case: LqrCase, design: LqrDesign, scenario: str, output: Path):
@@ -321,17 +377,19 @@ def write_lqr_csv(case: LqrCase, design: LqrDesign, scenario: str, output: Path)
                 *(f"applied_{x}" for x in INPUTS),
                 "wheel_limit_required",
                 "hip_limit_required",
+                *(f"reference_{x}" for x in STATES),
             )
         )
-        for tick, state, requested, held, applied, saturated in lqr_trajectory(
-            case, design, scenario
+        for tick, state, requested, held, applied, saturated, reference in lqr_trajectory(
+            case, design, scenario, with_reference=True
         ):
             values = (
                 [""] * 8
                 if requested is None
                 else [*requested, *held, *applied, *(int(v) for v in saturated)]
             )
-            writer.writerow((f"{tick * case.dt_s:.6f}", *state, *values))
+            writer.writerow((f"{tick * case.dt_s:.6f}", *state, *values,
+                             *(reference if reference is not None else [""]*6)))
             last = state
     return last
 
@@ -358,6 +416,10 @@ def write_lqr_report(case: LqrCase, design: LqrDesign, scenario: str, output: Pa
                 "initial_state": case.x0,
                 "x_ref": case.reference,
                 "x_eq": case.equilibrium_state,
+                "motion_reference": (None if case.motion_reference is None else
+                    {"changes":case.motion_reference.changes,
+                     "max_position_error_m":case.motion_reference.max_position_error_m,
+                     "return_time_s":case.motion_reference.return_time_s}),
                 "u_eq": case.equilibrium,
                 "torque_limits": case.limits,
                 "delay_ticks": case.delay_ticks,
