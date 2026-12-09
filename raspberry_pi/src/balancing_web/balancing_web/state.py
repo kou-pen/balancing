@@ -28,7 +28,13 @@ OBSERVATION_FIELDS = {
 class MonitorState:
     """単一ROS executorから更新、HTTPスレッドへ整合したコピーを渡す。"""
 
-    def __init__(self, wall=time.time_ns, steady=time.monotonic_ns):
+    def __init__(self, wall=time.time_ns, steady=time.monotonic_ns, *,
+                 status_limit_us=STATUS_LIMIT_US, observation_limit_us=OBSERVATION_LIMIT_US):
+        if not all(type(v) is int and 1000 <= v <= 60_000_000
+                   for v in (status_limit_us, observation_limit_us)):
+            raise ValueError("display age limits must be 1..60000 ms")
+        self._status_limit_us = status_limit_us
+        self._observation_limit_us = observation_limit_us
         self._wall = wall
         self._steady = steady
         self._lock = threading.Lock()
@@ -95,7 +101,7 @@ class MonitorState:
                     continue
                 elapsed_us = max(0, (now - sample["arrival_ns"] + 999) // 1000)
                 age_us = None if sample["age_us"] is None else sample["age_us"] + elapsed_us
-                limit = STATUS_LIMIT_US if key in STATUS_FIELDS else OBSERVATION_LIMIT_US
+                limit = self._status_limit_us if key in STATUS_FIELDS else self._observation_limit_us
                 stream_age_us = sample["transit_us"] + elapsed_us
                 if stream_age_us >= STREAM_LIMIT_US:
                     quality = "stale"

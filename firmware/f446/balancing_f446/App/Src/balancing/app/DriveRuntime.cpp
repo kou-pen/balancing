@@ -28,11 +28,6 @@ ControlTickResult step(ControlCycle& cycle,RobotSequence& sequence,RemoteControl
 {
     return runtime.step(cycle,sequence,remote,observation,input).control;
 }
-void finishCycle(RobotSequence& sequence,RemoteControlService& remote,
-                 ApplicationObservation& observation,std::uint64_t nowUs) noexcept
-{
-    runtime.finishCycle(sequence,remote,observation,nowUs);
-}
 void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLink& link,
           CanTxScheduler& can1,CanTxScheduler& can2,StopOutputConfig config) noexcept
 {

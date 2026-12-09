@@ -652,15 +652,15 @@ int main(int argc, char** argv)
                     powerResult=power.runCycle(in,apply,&outputs);
                     assert(powerResult.completed);
                     if (powerResult.tx.emergency) {
-                        rx(*powerResult.tx.emergency);
-                        deliverPi(*powerResult.tx.emergency,t);
+                        rx(powerResult.tx.emergency->frame());
+                        deliverPi(powerResult.tx.emergency->frame(),t);
                     }
                     if (powerResult.tx.status) {
-                        rx(*powerResult.tx.status);
-                        deliverPi(*powerResult.tx.status,t);
+                        rx(powerResult.tx.status->frame());
+                        deliverPi(powerResult.tx.status->frame(),t);
                     }
                     for (std::size_t i=0;i<powerResult.tx.replyCount;++i)
-                        deliverPi(powerResult.tx.replies[i],t+1);
+                        deliverPi(powerResult.tx.replies[i].frame(),t+1);
                 }
                 pre(at,running);
                 if (remoteRx) { rx(*remoteRx); remoteRx.reset(); }

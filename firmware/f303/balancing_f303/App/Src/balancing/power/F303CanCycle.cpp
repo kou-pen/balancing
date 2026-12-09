@@ -69,7 +69,7 @@ F303CanCycleResult runF303CanCycle(Application& application, F303CanPort& port,
         }
         // 緊急通知、最新状態、操作応答の順。各候補は一度だけ試み、
         // 満杯や失敗でも古い応答を蓄積しない。
-        const auto submit = [&](const CanFrame& frame) {
+        const auto submit = [&](const PowerTxCandidate& frame) {
             // IRQ禁止中でもCANハードウェアには次のフレームが到着し得る。
             // 未処理受信を検出したら残りの受付を止め、既存候補の取消を要求。
             if (port.blocksCommit() || !commit(context)) {

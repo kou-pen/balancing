@@ -17,15 +17,36 @@ struct PowerCanRx {
     bool lost{false};
 };
 
+/** @brief 内部codecで生成した送信候補。生フレームと終端分類を同時に確定する。
+ * @spec{PROTO-PWR-001}
+ */
+class PowerTxCandidate {
+public:
+    // 空の配列要素は送信できない。生成は下記の型付き入口に限定する。
+    PowerTxCandidate() noexcept = default;
+    static std::optional<PowerTxCandidate> status(protocol::PowerStatusPayload value) noexcept;
+    static std::optional<PowerTxCandidate> reply(protocol::PowerResult value) noexcept;
+    static std::optional<PowerTxCandidate> emergency() noexcept;
+    const CanFrame& frame() const noexcept { return frame_; }
+    bool isEmergency() const noexcept { return emergency_; }
+    bool isStatus() const noexcept { return status_; }
+    bool isSafeStatus() const noexcept { return safeStatus_; }
+private:
+    PowerTxCandidate(CanFrame frame, bool emergency, bool status, bool safeStatus) noexcept
+        : frame_{frame}, emergency_{emergency}, status_{status}, safeStatus_{safeStatus} {}
+    CanFrame frame_{};
+    bool emergency_{}, status_{}, safeStatus_{};
+};
+
 /** @brief 当該周期の論理出力と送信候補。送信完了を意味しない。
  * @warning GPIO適用と緊急遮断ラッチ照合後に送信する。古い候補を蓄積しない。
  * @spec{PROTO-PWR-001}
  */
 struct PowerCanOutput {
     PowerOutput power{};
-    std::optional<CanFrame> emergency{};
-    std::optional<CanFrame> status{};
-    std::array<CanFrame, PowerCanRx::capacity> replies{};
+    std::optional<PowerTxCandidate> emergency{};
+    std::optional<PowerTxCandidate> status{};
+    std::array<PowerTxCandidate, PowerCanRx::capacity> replies{};
     std::size_t replyCount{0};
 };
 

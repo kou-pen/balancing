@@ -430,6 +430,12 @@ void Error_Handler(void)
   if (__HAL_RCC_GPIOB_IS_CLK_ENABLED()) {
     HAL_GPIO_WritePin(GPIOB, MCU_PRECHARGE_EN_Pin|MCU_MAIN_EN_Pin, GPIO_PIN_RESET);
   }
+  /* 常時点灯は正常ONの表示。致命的起動異常をONと誤認させない。
+     IRQ禁止後はHAL tickで点滅できないため、設定済みLEDを消灯する。 */
+  if (__HAL_RCC_GPIOA_IS_CLK_ENABLED() &&
+      (GPIOA->MODER & (3u << (2u * 8u))) == (1u << (2u * 8u))) {
+    HAL_GPIO_WritePin(LED_STATUS_GPIO_Port, LED_STATUS_Pin, GPIO_PIN_RESET);
+  }
   while (1)
   {
   }

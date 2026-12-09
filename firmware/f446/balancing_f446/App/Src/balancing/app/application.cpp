@@ -393,8 +393,6 @@ public:
             control_->remote,observation_,input);
         control_->can2.completeCycle(observation_.cycle->sequence,nowUs);
         observation_.fault = control_->sequence.currentFault();
-        // 現在状態で操作目標を評価するが、位置基準やARMは未接続。
-        drive_runtime::finishCycle(control_->sequence,control_->remote,observation_,nowUs);
         control_->diagnostics.updateStatus({nowUs,control_->sequence.state(),observation_.fault});
         observation_.diagnostics = control_->diagnostics.summary();
         observation_.can2 = control_->can2.summary();
@@ -471,27 +469,27 @@ private:
             const auto bits=observation_.fault
                 ? static_cast<std::uint16_t>(observation_.fault->triggerFlags |
                                              observation_.fault->subsequentFlags) : std::uint16_t{0};
-            frames[0]=encodeDiagnostic(RobotStatusPayload{state,
-                static_cast<WireInputSource>(*source),0,bits,0});
+            frames.robot=RobotStatusPayload{state,
+                static_cast<WireInputSource>(*source),0,bits,0};
         }
         const auto& imu=observation_.imu;
         if (imu.valid && imu.fresh) {
-            frames[1]=encodeDiagnostic(AttitudeAngle{imu.pitchRad,imu.rollRad});
-            frames[2]=encodeDiagnostic(AttitudeRate{imu.pitchRateRadS,imu.rollRateRadS});
-            frames[3]=encodeDiagnostic(YawRate{imu.yawRateRadS});
+            frames.attitude=AttitudeAngle{imu.pitchRad,imu.rollRad};
+            frames.attitudeRate=AttitudeRate{imu.pitchRateRadS,imu.rollRateRadS};
+            frames.yawRate=YawRate{imu.yawRateRadS};
         }
         const auto& estimated=observation_.cycle->estimate;
         if (estimated && !estimated->fixtureOnly) {
-            frames[4]=encodeDiagnostic(protocol::ChassisState{estimated->chassis.positionM,
-                                                               estimated->chassis.velocityMps});
-            frames[6]=encodeDiagnostic(LeftLegState{estimated->legs[0].mechanism.lengthM,
-                                                   estimated->legs[0].mechanism.thetaBodyRad});
-            frames[7]=encodeDiagnostic(RightLegState{estimated->legs[1].mechanism.lengthM,
-                                                    estimated->legs[1].mechanism.thetaBodyRad});
+            frames.chassis=protocol::ChassisState{estimated->chassis.positionM,
+                                                 estimated->chassis.velocityMps};
+            frames.leftLeg=LeftLegState{estimated->legs[0].mechanism.lengthM,
+                                       estimated->legs[0].mechanism.thetaBodyRad};
+            frames.rightLeg=RightLegState{estimated->legs[1].mechanism.lengthM,
+                                         estimated->legs[1].mechanism.thetaBodyRad};
         }
         if (observation_.operatorTarget) {
             const auto& target=*observation_.operatorTarget;
-            frames[8]=encodeDiagnostic(ControlTarget{target.speed_m_s,target.yaw_rate_rad_s});
+            frames.target=ControlTarget{target.speed_m_s,target.yaw_rate_rad_s};
         }
         // 車輪角速度換算、周期超過累計の取得は未接続。0で代用しない。
         control_->can2.publishTelemetry(frames,nowUs);

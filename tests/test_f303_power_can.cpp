@@ -28,13 +28,13 @@ PowerCanRx batch(std::initializer_list<CanFrame> fs) {
 void reply(const PowerCanOutput& o, std::size_t i, NodeId dst,
            PowerRequestKind kind, std::uint16_t id, ResultCode code, WirePowerState state) {
     CHECK(i<o.replyCount);
-    auto r=decodePowerResult(o.replies[i]); CHECK(r);
+    auto r=decodePowerResult(o.replies[i].frame()); CHECK(r);
     CHECK(r->destination==dst && r->kind==kind && r->requestId==id &&
           r->result==code && r->state==state);
 }
 void report(const PowerCanOutput& o, WirePowerState state, std::uint16_t sequence) {
     CHECK(o.status);
-    auto s=decodePowerStatus(*o.status); CHECK(s);
+    auto s=decodePowerStatus(o.status->frame()); CHECK(s);
     CHECK(s->state==state && s->sequence==sequence && s->flags==0 && s->faultBits==0);
 }
 int main() {
@@ -43,13 +43,13 @@ int main() {
         PowerController controller(cfg); PowerCan can; PowerBoardService f446;
         auto o=can.step(controller,input(0,0),{},0);
         report(o,WirePowerState::Fault,0);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,0,0));
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,o.status->frame(),0,0));
         CHECK(!f446.snapshot(0).ready && f446.snapshot(0).faultObserved);
         f446.takeObservedFaults(0);
         o=can.step(controller,input(1000,0),batch({request(NodeId::F446,PowerRequestKind::On,0x1234)}),1000);
         reply(o,0,NodeId::F446,PowerRequestKind::On,0x1234,ResultCode::Accepted,WirePowerState::Precharge);
         report(o,WirePowerState::Precharge,1);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,1000,1000));
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,o.status->frame(),1000,1000));
         CHECK(!f446.snapshot(1000).ready);
         for(std::uint64_t t=2000;t<=4000;t+=1000) {
             o=can.step(controller,input(t),{},t);
@@ -64,7 +64,7 @@ int main() {
         }
         o=can.step(controller,input(8000),{},8000);
         report(o,WirePowerState::On,2);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,8000,8000));
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,o.status->frame(),8000,8000));
         CHECK(f446.snapshot(8000).ready);
         o=can.step(controller,input(9000),batch({request(NodeId::Pi,PowerRequestKind::On,7)}),9000);
         reply(o,0,NodeId::Pi,PowerRequestKind::On,7,ResultCode::AlreadyInState,WirePowerState::On);
@@ -73,12 +73,12 @@ int main() {
         }
         o=can.step(controller,input(108000),{},108000);
         report(o,WirePowerState::On,3);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,108000,108000));
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,o.status->frame(),108000,108000));
         CHECK(f446.snapshot(607999).ready && !f446.snapshot(608000).ready);
         o=can.step(controller,input(109000),batch({*encodeEmergencyStop(NodeId::F446)}),109000);
         CHECK(!o.emergency && !o.power.mainRequested && !o.power.prechargeRequested);
         report(o,WirePowerState::Fault,4);
-        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,*o.status,109000,109000));
+        CHECK(f446.acceptCanStatus(CanBus::Can2,CanRxTarget::PowerStatus,o.status->frame(),109000,109000));
         CHECK(f446.snapshot(109000).faultObserved && !f446.snapshot(109000).ready);
     }
     for(bool reverse:{false,true}) {
@@ -117,7 +117,7 @@ int main() {
         reply(o,1,NodeId::F446,PowerRequestKind::On,9,ResultCode::Busy,WirePowerState::Precharge);
         auto estop=input(5000); estop.estopOk=false;
         o=can.step(c,estop,{},5000);
-        CHECK(o.emergency && decodeEmergencyStop(*o.emergency)==NodeId::F303);
+        CHECK(o.emergency && decodeEmergencyStop(o.emergency->frame())==NodeId::F303);
         CHECK(o.power.state==State::Off && !o.power.mainRequested && !o.power.prechargeRequested);
         estop.observedAtUs=6000;
         CHECK(!can.step(c,estop,{},6000).emergency);

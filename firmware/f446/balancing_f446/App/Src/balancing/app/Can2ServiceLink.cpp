@@ -242,15 +242,18 @@ void Can2ServiceLink::publishTelemetry(const Can2Telemetry& frames,std::uint64_t
 {
     using namespace protocol;
     if (!enabled_ || (telemetryAtUs_ && nowUs<*telemetryAtUs_)) return;
-    telemetry_={};
     telemetryAtUs_=nowUs;
-    for (std::size_t i=0;i<frames.size();++i) {
-        if (!frames[i]) continue;
-        const auto id=decodeId(frames[i]->id);
-        if (id && id->source==NodeId::F446 && id->destination==NodeId::Pi &&
-            id->type==DataType::Diagnostics && id->reg==i+1 && decodeDiagnostic(*frames[i]))
-            telemetry_[i]=frames[i];
-    }
+    // 内部観測は型からIDを固定し、codecで値を検査して一度だけ符号化する。
+    // 生フレームを受け付けないため、送信直前の自己再デコードは不要。
+    // 空欄・非有限値も含め毎回置換し、前周期の有効値を残さない。
+    const auto encode=[](const auto& value)->std::optional<CanFrame> {
+        return value ? encodeDiagnostic(*value) : std::nullopt;
+    };
+    telemetry_={encode(frames.robot),encode(frames.attitude),
+        encode(frames.attitudeRate),encode(frames.yawRate),
+        encode(frames.chassis),encode(frames.wheels),
+        encode(frames.leftLeg),encode(frames.rightLeg),
+        encode(frames.target),encode(frames.timing)};
 }
 bool Can2ServiceLink::requestMockPower(protocol::PowerRequestKind kind,std::uint16_t id,
                                        std::uint64_t nowUs) noexcept

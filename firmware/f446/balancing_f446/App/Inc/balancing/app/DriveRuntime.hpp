@@ -56,11 +56,6 @@ bool handlesInvalidTiming() noexcept;
  */
 ControlTickResult step(ControlCycle&,RobotSequence&,RemoteControlService&,
                        ApplicationObservation&,ControlTickInput) noexcept;
-/** @brief 制御後の操作量を確定する。状態・時刻は同周期のもの。
- * @spec{BOARD-F446-001}
- */
-void finishCycle(RobotSequence&,RemoteControlService&,ApplicationObservation&,
-                 std::uint64_t nowUs) noexcept;
 /** @brief CAN開始前に停止専用設定と内部トークンの衝突を検査する。
  * @spec{BOARD-F446-001}
  */

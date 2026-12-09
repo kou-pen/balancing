@@ -308,6 +308,21 @@ CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
     const bool emergency = decodeEmergencyStop(frame) == NodeId::F303;
     if (!frame.validForTransmit() || !frame.extended ||
         !(status || decodePowerResult(frame) || emergency)) return CanTxSubmitResult::Invalid;
+    return submitValidated(frame, emergency, status.has_value(),
+        status && (status->state==WirePowerState::Off || status->state==WirePowerState::Fault));
+}
+
+CanTxSubmitResult F303CanPort::submit(const PowerTxCandidate& candidate) noexcept {
+    if (!can_ || !deadlineMs_ || can_->State != HAL_CAN_STATE_LISTENING)
+        return CanTxSubmitResult::NotReady;
+    const auto& frame=candidate.frame();
+    // 空の配列要素を拒否。非空の候補は型付きcodec以外から生成できない。
+    if (!frame.validForTransmit() || !frame.extended) return CanTxSubmitResult::Invalid;
+    return submitValidated(frame,candidate.isEmergency(),candidate.isStatus(),candidate.isSafeStatus());
+}
+
+CanTxSubmitResult F303CanPort::submitValidated(const CanFrame& frame, bool emergency,
+                                               bool status, bool safeStatus) noexcept {
     inspectTx();
     if (txUnusable_ || recovering_) return CanTxSubmitResult::NotReady;
     // 取消は非同期。終端を観測するまでは他の空きにも新規送信しない。
@@ -333,9 +348,7 @@ CanTxSubmitResult F303CanPort::submit(const CanFrame& frame) noexcept {
         beginRecovery();
         return CanTxSubmitResult::NotReady;
     }
-    tx_[index] = {true, false, acceptedMs, 0, emergency,
-                  status.has_value(), status && (status->state == WirePowerState::Off ||
-                                                  status->state == WirePowerState::Fault)};
+    tx_[index] = {true, false, acceptedMs, 0, emergency, status, safeStatus};
     return CanTxSubmitResult::Accepted;
 }
 } // namespace balancing::power

@@ -103,6 +103,10 @@ public:
      * @spec{PROTO-PWR-001}
      */
     CanTxSubmitResult submit(const CanFrame& frame) noexcept;
+    /** @brief 内部codecで生成済みの候補を再デコードせず受付ける。
+     * @spec{PROTO-PWR-001}
+     */
+    CanTxSubmitResult submit(const PowerTxCandidate& candidate) noexcept;
 
 private:
     CAN_HandleTypeDef* can_{nullptr};
@@ -122,6 +126,7 @@ private:
     bool txUnusable_{false};
     bool recovering_{};
     std::uint32_t recoveryAtMs_{};
+    CanTxSubmitResult submitValidated(const CanFrame& frame, bool emergency, bool status, bool safeStatus) noexcept;
     void beginRecovery() noexcept;
     bool finishRecovery() noexcept;
     void inspectTx() noexcept;

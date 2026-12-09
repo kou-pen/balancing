@@ -367,7 +367,12 @@ int main() {
     // 出力は受付結果のみ。未許可ID・満杯・HAL失敗を再送しない。
     CHECK(port.submit(on)==CanTxSubmitResult::Invalid);
     CHECK(port.submit(stop)==CanTxSubmitResult::Invalid);
-    CHECK(port.submit(status)==CanTxSubmitResult::Accepted);
+    // 内部候補は生フレームを再デコードせず、同じワイヤ値を送信する。
+    CHECK(port.submit(PowerTxCandidate{})==CanTxSubmitResult::Invalid);
+    CHECK(!PowerTxCandidate::status({static_cast<WirePowerState>(4),0,0,42}));
+    const auto typed=PowerTxCandidate::status({WirePowerState::Off,0,0,42});
+    CHECK(typed && typed->isStatus() && typed->isSafeStatus() && !typed->isEmergency());
+    CHECK(port.submit(*typed)==CanTxSubmitResult::Accepted);
     CHECK(sent.size()==1 && decodePowerStatus(sent[0])->sequence==42);
     auto result=*encodePowerResult({NodeId::F446,PowerRequestKind::Off,8,ResultCode::Accepted,WirePowerState::Off});
     CHECK(port.submit(result)==CanTxSubmitResult::Accepted);

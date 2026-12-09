@@ -294,6 +294,7 @@ function releaseInput() {
 }
 async function sendInput(generation,session,token) {
   if (!inputHeld || generation !== inputGeneration || document.hidden) return;
+  const started = performance.now();
   try {
     await inputPost("update",{session,sequence:++inputSequence,
       forward:Number(inputForward.value),turn:Number(inputTurn.value)},token);
@@ -302,7 +303,8 @@ async function sendInput(generation,session,token) {
     return;
   }
   if (inputHeld && generation === inputGeneration) {
-    setTimeout(()=>sendInput(generation,session,token),60);
+    // RTTを毎回60msに加算しない。要求の重複送信も行わない。
+    setTimeout(()=>sendInput(generation,session,token),Math.max(0,60-(performance.now()-started)));
   }
 }
 async function beginInput() {
