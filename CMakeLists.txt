@@ -603,3 +603,7 @@ add_test(NAME balancing_pi_manual_input_test_tests
 # Webの停止受付順・ESTOP優先順位をROSなしで検証する。
 add_test(NAME balancing_pi_operation_queue_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_operation_queue.py)
+
+# 単軸の受信ログ解析を人工CANフレームだけで検証する。
+add_test(NAME balancing_motor_bench_log_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_motor_bench.py)

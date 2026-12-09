@@ -16,6 +16,7 @@
 | [Pi・ROS 2環境構築](development/pi-ros-setup.md) | Ubuntu 24.04 / Jazzy、依存導入・ビルド |
 | [Pi監視・記録の起動](development/pi-monitor-launch.md) | routerなしLaunch、監視・記録 |
 | [PiのLAN接続](development/pi-remote-monitor.md) | IPアドレスからWeb UIを開く |
+| [機体完成前の試験準備](development/preassembly-bench.md) | 単軸CANログ、24 V・ロジック試験、物理パラメータ収集 |
 | [ai/](ai/context.md) | AI専用の参照順 |
 | `assets/` | DoxygenとMermaidの表示設定 |
 
