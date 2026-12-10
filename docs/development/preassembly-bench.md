@@ -45,7 +45,7 @@ CSVには対象軸の受信時刻差、各生値、換算できる量を出力�
 
 ## 4. 物理パラメータ収集票（記入用）
 
-実機パラメータは [収集票](../design/physical-parameter-survey.md) を複製して記入する。CAD出力と実測・メーカー値を区別し、単位、座標、出典を必ず残す。人工fixtureの値は転記しない。
+実機パラメータは [収集票](../design/physical-parameter-survey.md) を複製して記入する。CAD出力と実測・メーカー値を区別し、単位、座標、出典を必ず残す。人工fixtureの値は転記しない。[過去設計の物理パラメータ・機械部品質量](../design/historical-physical-parameters.md) は旧CAD・BOMとの照合用資料として使用する。
 
 ## 5. ホスト検証記録（2026-12-09）
 
