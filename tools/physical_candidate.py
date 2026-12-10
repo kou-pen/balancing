@@ -2,6 +2,7 @@
 import math
 import numpy as np
 from linear_sim import STATES, INPUTS, parse_lqr_case, design_lqr, lqr_trajectory
+from sixbar_candidate import spring_length_and_derivative
 
 # CAD/ユーザー報告と未測定の仮定を別項目にする。SI単位。
 DEFAULTS = {
@@ -128,10 +129,10 @@ def derive(changes):
         R=np.diag([p["r_wheel"],p["r_hip"]]).tolist(),x_eq=eq,x_ref=eq,u_eq=[0.,0.],initial_state=initial,
         torque_limits=[p["wheel_limit"],p["hip_limit"]],delay_ticks=[int(p["wheel_delay"]),int(p["hip_delay"])])
     # ばねは一定脚長で共通回転に仕事をしない。伸縮方向の力を別計算。
-    l=g["spring_length"]
+    # 穴中心の幾何式を解析微分する。端点でも片側差分を必要としない。
+    l,dl=spring_length_and_derivative(p["length"])
     compression=(p["spring_max_length"]-l)/p["spring_stroke"]
     force=p["spring_force"]*(1+p["spring_progression"]*compression) if 0<=compression<=1 else None
-    dl=(geometry(p["length"]+1e-5)["spring_length"]-geometry(p["length"]-1e-5)["spring_length"])/2e-5 if .2<p["length"]-1e-5 and p["length"]+1e-5<.4 else None
     return p,model,{"body_mass":body,"total_mass":sum(m for m,_,_ in positions),
                     "unclassified_leg_mass_each":remaining,"mass_matrix":M.tolist(),
                     "spring_length":l,"spring_force":force,"spring_support":None if force is None or dl is None else force*dl,
