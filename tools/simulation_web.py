@@ -5,6 +5,7 @@ import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from physical_candidate import DEFAULTS, calculate
+from gain_schedule import DEFAULT_SCHEDULE, calculate_schedule
 
 PAGE=Path(__file__).with_name("simulation_web.html")
 class Handler(BaseHTTPRequestHandler):
@@ -21,9 +22,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/": self.send(200,PAGE.read_bytes(),"text/html; charset=utf-8")
         elif self.path=="/api/defaults": self.json(200,DEFAULTS)
+        elif self.path=="/api/schedule-defaults": self.json(200,DEFAULT_SCHEDULE)
         else: self.json(404,{"error":"not found"})
     def do_POST(self):
-        if self.path!="/api/calculate":
+        if self.path not in ("/api/calculate","/api/schedule"):
             self.json(404,{"error":"not found"}); return
         # 外部ページからのフォーム送信や大きな入力を受けない。CORSは許可しない。
         if self.headers.get("Content-Type","").split(";")[0]!="application/json":
@@ -32,7 +34,12 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=16384: raise ValueError("入力サイズ範囲外")
             data=json.loads(self.rfile.read(n))
-            result=calculate(data)
+            if self.path=="/api/schedule":
+                if not isinstance(data,dict) or set(data)!={"parameters","schedule"}:
+                    raise ValueError("parameters と schedule が必要")
+                result=calculate_schedule(data["parameters"],data["schedule"])
+            else:
+                result=calculate(data)
             self.json(200,result)
         except (ValueError,ArithmeticError,RuntimeError,TypeError) as exc:
             self.json(400,{"error":str(exc)})
