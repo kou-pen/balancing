@@ -1,6 +1,7 @@
-"""ローカル専用設計Web。実機CAN/ROS/FWへの接続なし。"""
+"""設計Web（既定はループバック、明示指定でプライベートIPv4）。実機CAN/ROS/FWへの接続なし。"""
 import argparse
 import json
+import ipaddress
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from physical_candidate import DEFAULTS, calculate
@@ -39,9 +40,18 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=8768)
+    parser.add_argument("--host",default="127.0.0.1",help="待受IPv4アドレス（ループバックまたはプライベートIPを明示）")
     args=parser.parse_args()
-    with HTTPServer(("127.0.0.1",args.port),Handler) as server:
-        print(f"http://127.0.0.1:{args.port}",flush=True)
+    try:
+        address=ipaddress.IPv4Address(args.host)
+    except ValueError:
+        parser.error("--host は具体的なIPv4アドレスを指定")
+    # 外部公開を避け、VMの使用するインターフェースだけを明示的に選択する。
+    private=any(address in ipaddress.IPv4Network(net) for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))
+    if not (address.is_loopback or private):
+        parser.error("--host はループバックまたはRFC1918プライベートIPv4のみ")
+    with HTTPServer((str(address),args.port),Handler) as server:
+        print(f"http://{address}:{args.port}",flush=True)
         server.serve_forever()
 
 if __name__=="__main__":

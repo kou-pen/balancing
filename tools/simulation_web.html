@@ -8,7 +8,7 @@
 <div class="panel"><h2>六節リンクの基準姿勢</h2><svg id="mechanism" viewBox="0 0 500 300" role="img" aria-label="リンクとガススプリングの模式図"></svg><p class="sub">青：リンク1〜6、緑：ガススプリング。固定脚長での投影。干渉・機械限界の検証ではありません。</p></div>
 <div class="panel"><h2>6秒間の線形応答</h2><div class="legend"><span><i class="dot" style="background:#b97525"></i>無制御</span><span><i class="dot" style="background:#3268a8"></i>理想LQR</span><span><i class="dot" style="background:#13836e"></i>制限・保持・遅延</span></div><div class="charts"><div><h3>脚角偏差 [deg]</h3><canvas id="theta"></canvas></div><div><h3>Pitch偏差 [deg]</h3><canvas id="pitch"></canvas></div><div><h3>車輪エンコーダ位置 [m]</h3><canvas id="position"></canvas></div><div><h3>車輪入力 [N·m]</h3><canvas id="wheel"></canvas></div><div><h3>脚入力 [N·m]</h3><canvas id="hip"></canvas></div></div><table><thead><tr><th>条件</th><th>結果</th><th>制限要求tick</th></tr></thead><tbody id="results"></tbody></table><p class="sub">偏差30°を超えたら線形近似範囲外として打ち切る。収束は実機安定性の証明ではない。</p></div>
 <div class="panel"><h2>線形化行列・LQRゲイン</h2><div class="sub">状態順：脚角、脚角速度、車輪位置、速度、Pitch、Pitch速度。入力順：左右合計車輪・仮想脚トルク。</div><details open><summary>K（未認定候補）</summary><pre id="K"></pre></details><details><summary>A / B</summary><pre id="AB"></pre></details><details><summary>質量行列 M</summary><pre id="M"></pre></details></div></section></main>
-<footer>Balancing offline engineering tool · 500 Hz model / 500 Hz wheel / 250 Hz hip · localhost only</footer>
+<footer>Balancing offline engineering tool · 500 Hz model / 500 Hz wheel / 250 Hz hip · trusted local network only</footer>
 <script>
 "use strict";
 const groups=[
