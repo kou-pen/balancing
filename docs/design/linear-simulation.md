@@ -36,6 +36,8 @@ python3 tools/linear_sim.py candidate.json --allow-physical-candidate --scenario
 
 明示許可なしでは候補の入力を拒否する。既存5条件の比較に使用できる。出力JSONは model_kind=physical_candidate、physical_verified=false、K_unverified_candidate とする。K_300・FW用設定・書込み機能は出力しない。物理モデルの妥当性、実機安定性、個別モータ制限・遅延・非線形機構は別途確認する。
 
+CADに基づく固定脚長の候補をパラメーター編集から再導出する [Web設計シミュレーター](simulation-web.md) も利用できる。
+
 ## 移動位置基準（人工モデル）
 
 例えば `"motion_reference": {"changes": [[0, 1.0], [1000, 0.0]], "max_position_error_m": 0.2, "return_time_s": 0.25}` は、最初の2秒を1 m/s、その後を停止目標とする。変更tickは0から厳密昇順、最後の速度は保持する。初期基準は初期実測位置。FWの `BalanceControl::advancePositionReference` と同じ更新則で、非ゼロ速度時は前回基準と実測位置の差へ速度×dtを加え、ゼロ速度時は前回基準と実測位置の差を保持する（#177で停止位置保持へ変更、return_time_sは設定互換用）。毎周期その差を±max_position_error_mへクリップして実測位置へ加える。制御目標変更でモデル線形化点は動かさない。速度指令のランプ、操作入力経路、非線形力学は模擬しない。各数値は人工例であり実機設定ではない。
