@@ -2,7 +2,7 @@
 
 関連：CTRL-LQR-001、T-CTRL-06/07、Issue #8。[状態推定](../specs/control/state_estimation.md)、[LQR/VMC](../specs/control/balance_vmc.md)。
 
-**数学fixtureのみ。実機CADから導出した力学モデル、K_300、実機安定性は未検証。** 既存の一定入力モードとCSVの形式は維持する。
+**数学fixtureと未認定の実機由来候補をオフライン比較できる。実機CADから導出した力学モデル、K_300、実機安定性は未検証。** 既存の一定入力モードとCSVの形式は維持する。
 
 ## 数学モデルと入力形式
 
@@ -12,18 +12,29 @@
 
 | JSONキー | 意味 |
 |---|---|
-| mode / model_kind | lqr / math_fixture固定 |
-| name / provenance | モデル名と出典、人工モデルである根拠 |
+| mode / model_kind | lqr / math_fixture または physical_candidate（明示許可） |
+| physical_verified | 候補は false 必須。認定済みの入力を受け付けない |
+| name / provenance | モデル名と出典。人工モデルである根拠、またはCAD版・物理パラメータ・線形化の出典と仮定 |
 | state_order / input_order | 単位付きの固定順序 |
 | A / B | 平衡点周りの連続偏差系、6×6 / 6×2 |
 | Q / R | 離散LQRの対称半正定値6×6 / 正定値2×2 |
-| x_eq / x_ref / u_eq / initial_state | モデル平衡状態、固定制御目標、平衡入力、初期状態（旧形式ではx_eq=x_ref） |
-| torque_limits | 2入力それぞれの人工絶対値上限 |
+| x_eq / x_ref / u_eq / initial_state | モデル平衡状態、固定制御目標、平衡入力、初期状態（旧fixtureではx_eq=x_ref、候補ではx_eq明示必須） |
+| torque_limits | シミュレーション用の2入力絶対値上限。実機保護設定とは別 |
 | delay_ticks | 2入力それぞれの整数tick遅延、1 tick=2 ms |
 | dt_s / ticks | 0.002 s / 1〜100000 |
 | motion_reference（任意） | changes（開始tickと速度m/sの組の列）、max_position_error_m、return_time_s |
 
 平衡点周りの偏差をZOH（零次保持）の拡大行列指数で離散化し、SciPyの離散代数リカッチ方程式からKを計算する。x_refは固定制御目標、x_eqはモデル線形化点であり区別する。u_eq - K(x - x_ref)を要求し、状態更新はx_eq + A_d(x-x_eq) + B_d(u-u_eq)で計算する。motion_reference指定時は位置・速度目標を各周期更新する。未指定なら従来の固定目標。対称性、重みの定値性、有限値、正規化DARE残差、理想閉ループ固有値の絶対値1未満を検査する。
+
+## 実機由来候補の取り込み（未認定）
+
+CAD・実測値から連続モデルA/Bを導出した後、上表と同じ6状態・2入力のJSONを作成する。人工fixtureの数値は転用しない。model_kindをphysical_candidate、physical_verifiedをfalseとし、x_eqとu_eqを明示する。出典はCAD版・物理パラメータ収集票・線形化手順・Q/R・上限と遅延の根拠を記録する。文字列の出典が実際に正しいことはプログラムでは認定しない。
+
+~~~bash
+python3 tools/linear_sim.py candidate.json --allow-physical-candidate --scenario delayed --output build/lqr-results/candidate.csv
+~~~
+
+明示許可なしでは候補の入力を拒否する。既存5条件の比較に使用できる。出力JSONは model_kind=physical_candidate、physical_verified=false、K_unverified_candidate とする。K_300・FW用設定・書込み機能は出力しない。物理モデルの妥当性、実機安定性、個別モータ制限・遅延・非線形機構は別途確認する。
 
 ## 移動位置基準（人工モデル）
 
@@ -58,7 +69,7 @@ done
 python3 tools/linear_sim.py tests/fixtures/math_linear_model.json --output build/lqr-results/legacy.csv
 ```
 
-CSVと同名の.lqr.jsonに入力行列・出典・数学用K・理想閉ループ極・残差を保存する。physical_verified=false固定。依存なし環境では旧7試験と入力2試験を実行、数値7試験は明示skip。LQR検証時は専用venvで16/16（skipなし）を確認する。
+CSVと同名の.lqr.jsonに入力行列・出典・数学用Kまたは未認定候補K・理想閉ループ極・残差を保存する。physical_verified=false固定。依存なし環境では旧7試験と入力2試験を実行、数値7試験は明示skip。LQR検証時は専用venvで16/16（skipなし）を確認する。
 
 ## 実測した数学結果（2026-11-27）
 
@@ -73,6 +84,10 @@ CSVと同名の.lqr.jsonに入力行列・出典・数学用K・理想閉ルー�
 | delayed | -8.35506e-8 | -2.95119e-5 | 131 |
 
 理想閉ループ最大固有値絶対値0.9976634748188532、正規化DARE残差9.60597261125959e-16。16/16数値/入力/旧モード回帰PASS、Ruffチェック・整形PASS、CLI全5比較＋旧モード実行PASS。旧モードの位置積分は2秒後1 m。出力はVM build/lqr-results/。人工モデルの発散値は線形数学モデルの範囲内の計算値にすぎない。制限・保持・遅延下の安定性は固有値では保証せず、この初期値の軌道比較のみ。
+
+## 実機由来候補形式の検証（2026-12-10）
+
+基準 master 6a4dd59。人工行列で候補形式の明示許可・平衡点必須・認定フラグ拒否・出力区分・CLI拒否/許可を確認。Python数値試験22/22（2b3391e985b7468b、skipなし）、CTest110/110（4655ba0be2054581）、仕様720参照・文書リンク PASS。実機由来のA/B・ゲイン算出・実機制御は未実施。製品FW/ROS変更なし。
 
 ## 実機物理モデルの残件
 
