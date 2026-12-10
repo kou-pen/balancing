@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -97,6 +98,26 @@ class LqrInputTests(unittest.TestCase):
         self.assertEqual(case.delay_ticks, (2, 3))
         self.assertEqual(case.dt_s, 0.002)
         self.assertEqual(len(case.a), 6)
+
+    def test_physical_candidate_requires_explicit_opt_in_and_equilibrium(self):
+        # 人工行列を使い、候補の入力契約だけを検査する。物理モデルではない。
+        data = lqr_fixture()
+        data.update(model_kind="physical_candidate", physical_verified=False,
+                    x_eq=data["x_ref"], provenance="人工データによる候補形式試験")
+        with self.assertRaises(ValueError):
+            parse_lqr_case(data)
+        self.assertEqual(parse_lqr_case(data, allow_physical_candidate=True).model_kind,
+                         "physical_candidate")
+        for key in ("physical_verified", "x_eq"):
+            incomplete = dict(data)
+            del incomplete[key]
+            with self.assertRaises(ValueError):
+                parse_lqr_case(incomplete, allow_physical_candidate=True)
+        for value in (True, 0, "false", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                parse_lqr_case({**data, "physical_verified": value}, allow_physical_candidate=True)
+        with self.assertRaises(ValueError):
+            parse_lqr_case({**data, "provenance": ""}, allow_physical_candidate=True)
 
     def test_invalid_motion_reference(self):
         valid={"changes":[[0,1.0],[10,0]],"max_position_error_m":0.2,"return_time_s":0.25}
@@ -282,6 +303,46 @@ class LqrNumericalTests(unittest.TestCase):
             self.assertAlmostEqual(float(csv_rows[999]["reference_position_m"]),measured+0.2)
             self.assertEqual(csv_rows[-1]["reference_position_m"],"")
             self.assertEqual(json.loads(report.read_text())["motion_reference"],data["motion_reference"])
+
+    def test_physical_candidate_report_separation(self):
+        # 計算自体は同じ人工行列。候補を認定済みK_300として出力しない。
+        data = lqr_fixture()
+        data.update(model_kind="physical_candidate", physical_verified=False,
+                    x_eq=data["x_ref"], provenance="人工行列による出力区分試験", ticks=4)
+        case = parse_lqr_case(data, allow_physical_candidate=True)
+        design = design_lqr(case)
+        self.assertEqual(design.gain, self.design.gain)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = Path(tmp) / "candidate.json"
+            write_lqr_report(case, design, "held", report)
+            metadata = json.loads(report.read_text())
+            self.assertEqual(metadata["model_kind"], "physical_candidate")
+            self.assertIs(metadata["physical_verified"], False)
+            self.assertEqual(metadata["provenance"], data["provenance"])
+            self.assertEqual(metadata["x_eq"], data["x_eq"])
+            self.assertEqual(metadata["K_unverified_candidate"], [list(row) for row in design.gain])
+            self.assertNotIn("K_math_fixture", metadata)
+            self.assertNotIn("K_300", metadata)
+
+    def test_physical_candidate_cli_opt_in(self):
+        data = lqr_fixture()
+        data.update(model_kind="physical_candidate", physical_verified=False,
+                    x_eq=data["x_ref"], provenance="人工行列 CLI 試験", ticks=2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            model, output = root / "input.json", root / "result.csv"
+            model.write_text(json.dumps(data), encoding="utf-8")
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / "tools/linear_sim.py"),
+                       str(model), "--output", str(output)]
+            denied = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertFalse(output.exists())
+            subprocess.run([*command, "--allow-physical-candidate"], check=True,
+                           capture_output=True, text=True, timeout=30)
+            self.assertTrue(output.exists())
+            report = json.loads(output.with_suffix(".lqr.json").read_text())
+            self.assertIs(report["physical_verified"], False)
+            self.assertIn("K_unverified_candidate", report)
 
     def test_csv_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
