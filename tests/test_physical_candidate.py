@@ -34,6 +34,9 @@ class CandidateTests(unittest.TestCase):
     def test_mass_and_inertia(self):
         p,model,info=derive({})
         self.assertAlmostEqual(info["total_mass"],13.98535)
+        # ブラウザ側へ渡す質点もLQR導出と同じ総質量を維持する。
+        self.assertEqual(len(info["mass_terms"]),10)
+        self.assertAlmostEqual(sum(row[0] for row in info["mass_terms"]),info["total_mass"])
         self.assertGreater(min(np.linalg.eigvalsh(info["mass_matrix"])),0)
         self.assertAlmostEqual(derive({"leg1_mass":.2})[2]["total_mass"],14.18535)
         self.assertAlmostEqual(derive({"hardware":1.})[2]["total_mass"],14.48535)
@@ -66,7 +69,12 @@ class WebTests(unittest.TestCase):
             try:
                 url=f"http://127.0.0.1:{s.server_port}"
                 with urlopen(url+"/",timeout=5) as r:
-                    self.assertIn("Balancing",r.read().decode())
+                    self.assertIn("/realtime",r.read().decode())
+                with urlopen(url+"/realtime",timeout=5) as r:
+                    self.assertIn("Realtime Lab",r.read().decode())
+                with urlopen(url+"/realtime_balance.js",timeout=5) as r:
+                    self.assertEqual(r.headers.get_content_type(),"text/javascript")
+                    self.assertIn("class Simulation",r.read().decode())
                 with urlopen(url+"/api/defaults",timeout=5) as r:
                     self.assertEqual(json.load(r)["length"],.3)
                 def post(p):
