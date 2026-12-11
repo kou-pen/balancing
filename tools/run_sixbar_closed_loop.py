@@ -33,10 +33,9 @@ def main():
     extra=[]
     test=ROOT/"tests/test_sixbar_closed_loop.cpp"
     if args.cycle:
-        extra=["-DBALANCING_SIXBAR_HOST_SIL",ROOT/"tools/sixbar_estimator_sil.cpp",
-               *[app/"Src/balancing"/name for name in (
+        extra=[app/"Src/balancing"/name for name in (
                    "control/estimator/StateEstimator.cpp","control/estimator/WheelOdometry.cpp",
-                   "app/ControlCycle.cpp","app/RobotSequence.cpp","device/C620Motor.cpp")]]
+                   "app/ControlCycle.cpp","app/RobotSequence.cpp","device/C620Motor.cpp")]
         test=ROOT/"tests/test_sixbar_control_cycle.cpp"
     run(["g++","-std=c++17","-O2","-ffp-contract=off","-Wall","-Wextra","-Werror",*flags,
          "-I",BUILD,"-I",ROOT/"tools","-I",app/"Inc",

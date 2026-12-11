@@ -21,7 +21,8 @@ StateEstimatorConfig estimatorConfig(){
     for(unsigned side=0;side<2;++side){
         const float dir=side?-1.f:1.f;
         c.legs[side].motor={{.1f,-.2f},{0,0},{dir,dir},16,24,true};
-        // 旧幾何は未設定。候補が失敗しても旧幾何へfallbackしない。
+        // 通常のモデル選択で候補を指定する。旧幾何にはfallbackしない。
+        c.legs[side].model=LegGeometryModel::CadSixbarCandidate;
         c.wheels[side]={float(radius),float(ratio),dir,true};
     }
     return c;

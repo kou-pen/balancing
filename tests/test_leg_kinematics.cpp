@@ -298,8 +298,54 @@ static void test_jacobian_grid_and_extreme_inputs(void)
     assert(!LegKinematics::motorToJoint(bad_map,finite_angles,rates,joint));
 }
 
+static void test_cad_candidate_model()
+{
+    LegKinematicsConfig cfg{};
+    cfg.model=LegGeometryModel::CadSixbarCandidate;
+    cfg.motor={{0,0},{0,0},{1,1},1,1,true};
+    // 独立な倍精度ベクトル式。角の平均を使わず、足先からL/θ/Jを算出する。
+    assert(LegKinematics::validMathGeometry(cfg));
+    for(int i=0;i<=200;++i)for(int j=0;j<=120;++j){
+        const double length=.200001+(.399999-.200001)*i/200.;
+        const double d=std::acos(length/.44), t=-1.5+3.*j/120.;
+        const LegJointState q{{float(t+d),float(t-d)},{.7f,-.4f}};
+        const double a=q.angleRad[0], b=q.angleRad[1];
+        const double x=.22*(std::sin(a)+std::sin(b)), y=-.22*(std::cos(a)+std::cos(b));
+        const double l=std::hypot(x,y);
+        LegEstimate p{};
+        assert(LegKinematics::forwardConfiguredPrevalidated(cfg,q,p)==LegSolveError::None);
+        near(p.lengthM,float(l),5e-7f);
+        near(p.footXM,float(x),5e-7f);near(p.footYM,float(y),5e-7f);
+        near(p.thetaBodyRad,float(std::atan2(x,-y)),5e-7f);
+        const double dx[2]={.22*std::cos(a),.22*std::cos(b)},dy[2]={.22*std::sin(a),.22*std::sin(b)};
+        for(unsigned k=0;k<2;++k){
+            near(p.lengthJacobianM[k],float((x*dx[k]+y*dy[k])/l),2e-7f);
+            near(p.thetaJacobian[k],float((x*dy[k]-y*dx[k])/(l*l)),2e-7f);
+        }
+        near(p.lengthRateMps,p.lengthJacobianM[0]*q.velocityRadS[0]+p.lengthJacobianM[1]*q.velocityRadS[1],1e-7f);
+        near(p.thetaRateRadS,.15f,1e-7f);
+        std::array<float,2> torque{};
+        assert(LegKinematics::virtualToJointTorque(p,100.f,3.f,torque));
+        near(torque[0]*q.velocityRadS[0]+torque[1]*q.velocityRadS[1],100.f*p.lengthRateMps+3.f*p.thetaRateRadS,1e-5f);
+    }
+    // 有効な旧fixtureが残っていても候補の分岐外からfallbackしない。
+    cfg.fixture=fixture();
+    for(const auto& angles:std::array<std::array<float,2>,4>{{{-.8f,.8f},{0,0},{4,0},{NAN,0}}}){
+        LegEstimate p{};p.lengthM=1;
+        assert(LegKinematics::forwardConfiguredPrevalidated(cfg,{angles,{0,0}},p)!=LegSolveError::None);
+        assert(p.lengthM==0);
+        assert(!LegKinematics::solve(cfg,angles,{0,0}).state);
+    }
+    assert(LegKinematics::solve(cfg,{.8f,-.8f},{0,0}).state);
+    cfg.model=static_cast<LegGeometryModel>(255);
+    assert(!LegKinematics::validMathGeometry(cfg));
+    assert(!LegKinematics::solve(cfg,{.8f,-.8f},{0,0}).state);
+    puts("PASS: CAD candidate 24321 poses, velocity, virtual work and no fallback");
+}
+
 int main()
 {
+    test_cad_candidate_model();
     test_motor_mapping();
     test_forward_and_branch();
     test_jacobian_against_central_difference();
