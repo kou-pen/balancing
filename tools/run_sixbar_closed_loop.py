@@ -11,7 +11,9 @@ def main():
     parser.add_argument("--ubsan",action="store_true")
     parser.add_argument("--cycle",action="store_true",help="StateEstimator・ControlCycleの数学検証")
     parser.add_argument("--fixed-motion",action="store_true",help="固定K_300による前後走行・停止の数学検証")
+    parser.add_argument("--tuned-motion",action="store_true",help="Q/R探索選定候補によるホスト走行検証")
     args=parser.parse_args()
+    if args.tuned_motion: args.fixed_motion=True
     if args.fixed_motion: args.cycle=True
     # 共通テーブル生成・既存の単体試験を先に実施。
     run(["python3",ROOT/"tools/build_sixbar_integration_bench.py"])
@@ -33,7 +35,15 @@ def main():
     _,model,_=derive({"length":.3})
     nominal=parse_lqr_case(model,allow_physical_candidate=True)
     fixed=design_lqr(nominal)
-    (BUILD/"sixbar_fixed_gain.inc").write_text("constexpr float fixedGain[13]={"+",".join(f(v) for v in (*fixed.gain[0],*fixed.gain[1],nominal.equilibrium_state[0]))+"};\n")
+    gain=fixed.gain
+    if args.tuned_motion:
+        from tune_fixed_gain import tune
+        tuning=tune()
+        if tuning["selected"] is None or tuning["physical_verified"]:
+            raise RuntimeError("未認定の改善候補なし")
+        gain=tuning["selected_gain"]
+        print("TUNED SIL weights",tuning["candidates"][tuning["selected"]]["weights"],flush=True)
+    (BUILD/"sixbar_fixed_gain.inc").write_text("constexpr float fixedGain[13]={"+",".join(f(v) for v in (*gain[0],*gain[1],nominal.equilibrium_state[0]))+"};\n")
     app=ROOT/"firmware/f446/balancing_f446/App"
     exe=BUILD/(("cycle" if args.cycle else "closed_loop")+("_ubsan" if args.ubsan else "_host"))
     flags=["-fsanitize=undefined","-fno-sanitize-recover=all"] if args.ubsan else []
@@ -51,5 +61,5 @@ def main():
          app/"Src/balancing/control/controller/BalanceControl.cpp",
          app/"Src/balancing/control/controller/MotorCommand.cpp",
          *extra,test,"-o",exe])
-    run([exe,*(["--fixed-motion"] if args.fixed_motion else [])])
+    run([exe,*(["--tuned-motion"] if args.tuned_motion else ["--fixed-motion"] if args.fixed_motion else [])])
 if __name__=="__main__":main()

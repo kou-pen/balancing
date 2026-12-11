@@ -84,7 +84,7 @@ float motionSpeed(unsigned tick,unsigned holdSeconds){
     if(t<12.f+2*extension)return -.25f*(12.f+2*extension-t);
     return 0;
 }
-void simulate(const Plant& p,unsigned failure,unsigned holdSeconds=0){
+void simulate(const Plant& p,unsigned failure,unsigned holdSeconds=0,bool tuned=false){
     const bool fixedMotion=holdSeconds!=0;
     X x{p.eq+3*rad,0,0,0,3*rad,0};
     Sensor sensor; StateEstimator estimator{estimatorConfig()};
@@ -169,7 +169,8 @@ void simulate(const Plant& p,unsigned failure,unsigned holdSeconds=0){
         const bool tracking=std::abs(forwardMean-.25)<.025&&std::abs(reverseMean+.25)<.025;
         std::printf("MOTION %.0fmm hold=%us tracking=%s forward %.6f reverse %.6f final_v %.6f peak %.5f deg pos %.6f forward_distance %.6f reverse_distance %.6f release_drift %.6f last1s_drift %.6f ref_error %.6f sat %u final_angles %.6f/%.6f deg\n",p.length*1000,holdSeconds,tracking?"PASS":"FAIL",forwardMean,reverseMean,x[3],peak,x[2],firstStop-forwardStart,reverseEnd-reverseStart,reverseStart-firstStop,x[2]-stopPosition,maxRefError,sat,(x[0]-p.eq)/rad,x[4]/rad);
         // 2秒の応答は性能評価結果を報告し、FAILを隠さない。5秒保持の定常追従は回帰条件。
-        if(holdSeconds==5)check(tracking,"long hold velocity tracking");
+        if(holdSeconds==5||tuned)check(tracking,"velocity tracking");
+        if(tuned)check(std::abs(reverseStart-firstStop)<.06,"tuned release drift");
         check(std::abs(x[3])<.01&&std::abs(x[2]-stopPosition)<.01,"stopped");
         check(firstStop-forwardStart>.4&&reverseEnd-reverseStart<-.4,"travel direction");
         check(std::abs(reverseStart-firstStop)<.1&&maxRefError<=.200001,"stop and bounded reference");
@@ -194,6 +195,7 @@ void simulate(const Plant& p,unsigned failure,unsigned holdSeconds=0){
 }
 }
 int main(int argc,char** argv){
-    const bool motion=argc==2&&std::string_view(argv[1])=="--fixed-motion";
-    for(unsigned i=0;i<3;++i){if(motion){simulate(cases[i],i,2);simulate(cases[i],i,5);}else simulate(cases[i],i);}
+    const bool tuned=argc==2&&std::string_view(argv[1])=="--tuned-motion";
+    const bool motion=tuned||(argc==2&&std::string_view(argv[1])=="--fixed-motion");
+    for(unsigned i=0;i<3;++i){if(motion){simulate(cases[i],i,2,tuned);simulate(cases[i],i,5,tuned);}else simulate(cases[i],i);}
 }
