@@ -10,7 +10,7 @@ from urllib.error import HTTPError
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from gain_schedule import calculate_schedule, evaluate, lifted_radius, schedule_options
+from gain_schedule import calculate_schedule, evaluate, lifted_radius, schedule_options, preserves_margin
 from simulation_web import Handler
 
 class ScheduleTests(unittest.TestCase):
@@ -56,6 +56,11 @@ class ScheduleTests(unittest.TestCase):
         a[1:,1:]=np.eye(5)*.1
         self.assertAlmostEqual(lifted_radius(a,b,k,(1,0)),expected)
 
+    def test_pointwise_margin(self):
+        # 全域の最大値だけなら通るが、200mmで余裕の70%を失う。
+        self.assertFalse(preserves_margin([.997,.99764],[.990,.99764]))
+        self.assertTrue(preserves_margin([.9909,.99764],[.990,.99764]))
+
     def test_no_candidate_and_invalid(self):
         self.assertIsNone(calculate_schedule({},{"gain_error_pct":1e-9})["recommended"])
         for p in ({"step_mm":0},{"step_mm":7},{"min_mm":180},{"max_mm":200},
@@ -84,7 +89,9 @@ class ScheduleWebTests(unittest.TestCase):
                     return urlopen(Request(url+"/api/schedule",data=json.dumps(data).encode(),headers={"Content-Type":"application/json"}),timeout=10)
                 with post({"parameters":{},"schedule":{"min_mm":280,"max_mm":320,"step_mm":10}}) as res:
                     self.assertFalse(json.load(res)["physical_verified"])
-                for data in ({},{"parameters":{},"schedule":{"step_mm":0}}):
+                for data in ({},{"parameters":{},"schedule":{"step_mm":0}},
+                             {"parameters":{"wheel_delay":20,"hip_delay":20},"schedule":{"step_mm":1}},
+                             {"parameters":{"wheel_delay":20,"hip_delay":20},"schedule":{"step_mm":5}}):
                     with self.assertRaises(HTTPError) as err:post(data)
                     self.assertEqual(err.exception.code,400);err.exception.close()
             finally:

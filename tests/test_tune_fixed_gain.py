@@ -29,6 +29,11 @@ class TuneFixedGainTests(unittest.TestCase):
         self.assertEqual(selected["metrics"]["saturated"],0)
         self.assertEqual(r["validation"]["selected"]["cases"],96)
         self.assertEqual(r["validation"]["selected"]["stable"],96)
+        for group in ("robustness","holdout"):
+            cases=r["worst_motion"][group]
+            self.assertEqual(len(cases),5)
+            self.assertTrue(all(not c["motion"]["outside"] for c in cases))
+            self.assertEqual(cases[0]["radius"],max(c["radius"] for c in cases))
         self.assertTrue(all(m["tracking_error_pct"]<1 and not m["outside"] and m["saturation_ticks"]==0
                             for m in r["long_motion"][1]))
 
