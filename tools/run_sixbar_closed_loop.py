@@ -9,6 +9,7 @@ from build_sixbar_bench import ROOT, BUILD, run
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ubsan",action="store_true")
+    parser.add_argument("--cycle",action="store_true",help="StateEstimator・ControlCycleのホスト専用経路")
     args=parser.parse_args()
     # 共通テーブル生成・既存の単体試験を先に実施。
     run(["python3",ROOT/"tools/build_sixbar_integration_bench.py"])
@@ -27,14 +28,22 @@ def main():
                                   arr(d.a),arr(d.b),f(info["total_mass"]*9.80665/2)])+"}")
     (BUILD/"sixbar_closed_loop_cases.inc").write_text("constexpr Plant cases[]={"+",\n".join(cases)+"};\n")
     app=ROOT/"firmware/f446/balancing_f446/App"
-    exe=BUILD/("closed_loop_ubsan" if args.ubsan else "closed_loop_host")
+    exe=BUILD/(("cycle" if args.cycle else "closed_loop")+("_ubsan" if args.ubsan else "_host"))
     flags=["-fsanitize=undefined","-fno-sanitize-recover=all"] if args.ubsan else []
+    extra=[]
+    test=ROOT/"tests/test_sixbar_closed_loop.cpp"
+    if args.cycle:
+        extra=["-DBALANCING_SIXBAR_HOST_SIL",ROOT/"tools/sixbar_estimator_sil.cpp",
+               *[app/"Src/balancing"/name for name in (
+                   "control/estimator/StateEstimator.cpp","control/estimator/WheelOdometry.cpp",
+                   "app/ControlCycle.cpp","app/RobotSequence.cpp","device/C620Motor.cpp")]]
+        test=ROOT/"tests/test_sixbar_control_cycle.cpp"
     run(["g++","-std=c++17","-O2","-ffp-contract=off","-Wall","-Wextra","-Werror",*flags,
          "-I",BUILD,"-I",ROOT/"tools","-I",app/"Inc",
          ROOT/"tools/sixbar_bench.cpp",ROOT/"tools/sixbar_integration_bench.cpp",
          app/"Src/balancing/control/estimator/LegKinematics.cpp",
          app/"Src/balancing/control/controller/BalanceControl.cpp",
          app/"Src/balancing/control/controller/MotorCommand.cpp",
-         ROOT/"tests/test_sixbar_closed_loop.cpp","-o",exe])
+         *extra,test,"-o",exe])
     run([exe])
 if __name__=="__main__":main()
