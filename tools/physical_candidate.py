@@ -138,7 +138,9 @@ def derive(changes):
                     "spring_length":l,"spring_force":force,"spring_support":None if force is None or dl is None else force*dl,
                     "equilibrium_theta_deg":math.degrees(theta),
                     "points":{k:v.tolist() for k,v in g["points"].items()},
-                    "spring_points":[g["spring_a"].tolist(),g["spring_b"].tolist()]}
+                    "spring_points":[g["spring_a"].tolist(),g["spring_b"].tolist()],
+                    # リアルタイム非線形モデルでも同じ質量配分を使用する。
+                    "mass_terms":[[float(m),float(pos[0]),float(pos[1]),float(j)] for m,pos,j in positions]}
 
 def calculate(changes):
     p,model,info=derive(changes)
