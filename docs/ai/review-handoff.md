@@ -17,6 +17,8 @@ CAD六節リンク候補、LQR設計Web、ゲイン補間、ガスばね補償�
 | [軽量化方針](../design/f446-computation-optimization.md) | 幾何式、LUT精度、計測と推定の区別 |
 | [統合候補と最新試験](../design/sixbar-integration-candidate.md) | 通常LegKinematics/StateEstimatorでの明示モデル選択、fixtureOnly維持、ARM診断、閉ループSIL、DWT独立ELF |
 
+設定・校正の実施順、設定先、記録欄、数値設定だけでは解決しない残件は[実機設定・校正の作業順](../development/physical-calibration-plan.md)に集約した。実機の各欄は未測定。
+
 以下の初回レビュー時点の記録と区別する。候補の数値試験は物理認定ではない。特に車輪エンコーダの相対角と一般化座標、左右合計トルクの符号、車体重心・慣性の仮定、ばね支持力と実軸飽和の整合、固定脚長拘束、試験における人工verifiedの分離を独立照合すること。現時点では通常実機起動設定に候補を採用しておらず、校正・実機K_300・物理安全・通常非ゼロ出力・可変脚長は未完。
 
 ## 読む順序と正本
