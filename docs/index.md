@@ -17,6 +17,7 @@
 | [Pi監視・記録の起動](development/pi-monitor-launch.md) | routerなしLaunch、監視・記録 |
 | [PiのLAN接続](development/pi-remote-monitor.md) | IPアドレスからWeb UIを開く |
 | [物理モデル・LQR設計](design/simulation-web.md) | CAD候補、設計Web、ゲインと検証（PR #182レビュー版） |
+| [リアルタイム倒立・走行Web](design/realtime-balance-web.md) | 六節リンク非線形モデル、操作・外力・可視化 |
 | [実機設定・校正](development/physical-calibration-plan.md) | 測定の順序、記録欄、設定先、未認定の境界 |
 | [機体完成前の試験準備](development/preassembly-bench.md) | 単軸CANログ、24 V・ロジック試験、物理パラメータ収集 |
 | [単軸モータ監視](development/motor-bench-monitor.md) | 選択した1軸の受信値・表示履歴・記録 |

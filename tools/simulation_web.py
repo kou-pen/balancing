@@ -21,6 +21,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(code,json.dumps(body,allow_nan=False).encode(),"application/json; charset=utf-8")
     def do_GET(self):
         if self.path=="/": self.send(200,PAGE.read_bytes(),"text/html; charset=utf-8")
+        elif self.path=="/realtime": self.send(200,PAGE.with_name("realtime_balance.html").read_bytes(),"text/html; charset=utf-8")
+        elif self.path=="/realtime_balance.js": self.send(200,PAGE.with_name("realtime_balance.js").read_bytes(),"text/javascript; charset=utf-8")
         elif self.path=="/api/defaults": self.json(200,DEFAULTS)
         elif self.path=="/api/schedule-defaults": self.json(200,DEFAULT_SCHEDULE)
         else: self.json(404,{"error":"not found"})
