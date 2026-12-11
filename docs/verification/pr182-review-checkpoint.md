@@ -1,6 +1,6 @@
 # PR #182 レビュー前の再検証（2026-12-11）
 
-Balancing VM、`/home/dev-admin/chatgpt-workspace/balancing-bench-operation`、コード対象 `955f7ba5ab1a0037f79325dddfc79ecbbeef5a0d`、比較基準 `6a4dd59f0f37dec6fd3db9df29260c6e605caa5a`。対象のソース・試験を変更せず、レビュー入口・索引・本証拠を追記する。PR #182 は未マージ。独立レビューは未実施。[レビュー依頼](../ai/pr182-review.md)と併用する。
+Balancing VM、`/home/dev-admin/chatgpt-workspace/balancing-bench-operation`、コード対象 `955f7ba5ab1a0037f79325dddfc79ecbbeef5a0d`、比較基準 `6a4dd59f0f37dec6fd3db9df29260c6e605caa5a`。対象のソース・試験を変更せず、レビュー入口・索引・本証拠を追記する。PR #182 は未マージ。このチェックポイント時点では独立レビューは未実施。後続の[Gemini指摘対応と再検証](pr182-gemini-followup.md)を参照。[レビュー依頼](../ai/pr182-review.md)と併用する。
 
 | 今回の実行 | 結果 | 証拠 |
 |---|---|---|
