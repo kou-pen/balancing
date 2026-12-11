@@ -2,13 +2,6 @@
 
 #include <cmath>
 
-#if defined(BALANCING_SIXBAR_HOST_SIL)
-// 候補幾何を試すホスト専用ビルド。製品ARMへの混入をコンパイル時に拒否。
-#if defined(__arm__) || defined(__thumb__)
-#error BALANCING_SIXBAR_HOST_SIL is host-only
-#endif
-#include "sixbar_estimator_sil.hpp"
-#endif
 
 namespace balancing {
 namespace {
@@ -33,12 +26,8 @@ StateEstimator::StateEstimator(const StateEstimatorConfig& config) noexcept
     for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
         const auto& motor = config_.legs[leg].motor;
         legCalibValid_[leg] = LegKinematics::validCalibration(motor);
-        #if defined(BALANCING_SIXBAR_HOST_SIL)
-        // この専用SILではCAD候補の固定幾何のみを使う。旧fixtureには戻さない。
-        legGeomValid_[leg] = true;
-        #else
-        legGeomValid_[leg] = LegKinematics::validFixtureGeometry(config_.legs[leg].fixture);
-        #endif
+        // モデル選択は構築時に固定し、周期内で別の幾何へ切り替えない。
+        legGeomValid_[leg] = LegKinematics::validMathGeometry(config_.legs[leg]);
         if (legCalibValid_[leg]) {
             const float ratio = motor.drivingTeeth / motor.drivenTeeth;
             for (unsigned joint = 0; joint < 2; ++joint) {
@@ -130,11 +119,7 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
                             : StateEstimateError::RightLegUnsolved;
         }
         LegEstimate estimate{};
-        #if defined(BALANCING_SIXBAR_HOST_SIL)
-        const auto solved = sixbar_estimator_sil::forward(jointState, estimate);
-        #else
-        const auto solved = LegKinematics::forwardPrevalidated(config_.legs[leg].fixture, jointState, estimate);
-        #endif
+        const auto solved = LegKinematics::forwardConfiguredPrevalidated(config_.legs[leg], jointState, estimate);
         if (solved != LegSolveError::None) {
             return leg == 0 ? StateEstimateError::LeftLegUnsolved
                             : StateEstimateError::RightLegUnsolved;

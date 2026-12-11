@@ -4,8 +4,8 @@
 
 namespace balancing {
 /*
- * これは実機六節リンクの確定モデルではなく、閉リンク演算の数学fixture。
- * CADと関節の接続・出力点・原点が一致するまで実機トルク指令へ使わない。
+ * 旧円交点fixtureとCAD六節リンク候補を分離して計算する。
+ * 実物の接続・出力点・原点が確認されるまで実機トルク指令へ使わない。
  */
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
@@ -221,6 +221,40 @@ LegSolveError forwardCore(const LegFixtureGeometry& g,
     return LegSolveError::None;
 }
 
+// CAD候補の同軸・二つの平行四辺形拘束。0.22mの二ベクトルの和から
+// 脚長=0.44cosδ、脚角=平均角、Jはその解析微分。原点・符号・分岐は要校正。
+// 200〜400mm相当の差角範囲は評価域であり、物理安全限界ではない。
+LegSolveError forwardCadCandidate(const LegJointState& joint, LegEstimate& out) noexcept
+{
+    out = {};
+    if (!finitePair(joint.angleRad) || !finitePair(joint.velocityRadS))
+        return LegSolveError::InvalidGeometry;
+    const float a=joint.angleRad[0], b=joint.angleRad[1];
+    // 多回転や別組立分岐を周期正規化で同一視しない。
+    if (std::fabs(a)>kPi || std::fabs(b)>kPi)
+        return LegSolveError::Unreachable;
+    const float delta=0.5f*(a-b);
+    constexpr float minDelta=0.4296996661514246f; // acos(400/440)
+    constexpr float maxDelta=1.0989344895152547f; // acos(200/440)
+    if (delta<minDelta || delta>maxDelta)
+        return LegSolveError::Unreachable;
+    LegEstimate value{};
+    value.thetaBodyRad=0.5f*(a+b);
+    value.lengthM=0.44f*std::cos(delta);
+    const float dl=0.22f*std::sin(delta);
+    value.lengthJacobianM={-dl,dl};
+    value.thetaJacobian={0.5f,0.5f};
+    // 同じJを速度とVMCに用いる。有限差分や円交点は不要。
+    value.lengthRateMps=-dl*joint.velocityRadS[0]+dl*joint.velocityRadS[1];
+    value.thetaRateRadS=0.5f*joint.velocityRadS[0]+0.5f*joint.velocityRadS[1];
+    value.footXM=value.lengthM*std::sin(value.thetaBodyRad);
+    value.footYM=-value.lengthM*std::cos(value.thetaBodyRad);
+    if (!std::isfinite(value.lengthRateMps) || !std::isfinite(value.thetaRateRadS))
+        return LegSolveError::InvalidGeometry;
+    out=value;
+    return LegSolveError::None;
+}
+
 } // namespace
 
 bool LegKinematics::validCalibration(const LegMotorTransform& map) noexcept
@@ -277,6 +311,26 @@ bool LegKinematics::motorToJoint(const LegMotorTransform& map,
 bool LegKinematics::validFixtureGeometry(const LegFixtureGeometry& g) noexcept
 {
     return validGeometry(g) && (g.branch == -1 || g.branch == 1);
+}
+
+bool LegKinematics::validMathGeometry(const LegKinematicsConfig& config) noexcept
+{
+    switch (config.model) {
+    case LegGeometryModel::Fixture: return validFixtureGeometry(config.fixture);
+    case LegGeometryModel::CadSixbarCandidate: return true; // 固定候補の数学形式のみ
+    }
+    return false;
+}
+
+LegSolveError LegKinematics::forwardConfiguredPrevalidated(const LegKinematicsConfig& config,
+    const LegJointState& joint, LegEstimate& out) noexcept
+{
+    switch (config.model) {
+    case LegGeometryModel::Fixture: return forwardCore(config.fixture,joint,out);
+    case LegGeometryModel::CadSixbarCandidate: return forwardCadCandidate(joint,out);
+    }
+    out={};
+    return LegSolveError::InvalidGeometry;
 }
 
 LegSolveError LegKinematics::forward(const LegFixtureGeometry& g,
@@ -351,7 +405,8 @@ LegSolveResult LegKinematics::solve(const LegKinematicsConfig& config,
         return {std::nullopt, LegSolveError::InvalidCalibration};
     }
     LegEstimate result{};
-    const auto error = forward(config.fixture, joint, result);
+    if (!validMathGeometry(config)) return {std::nullopt, LegSolveError::InvalidGeometry};
+    const auto error = forwardConfiguredPrevalidated(config, joint, result);
     if (error != LegSolveError::None) return {std::nullopt, error};
     return {result, LegSolveError::None};
 }

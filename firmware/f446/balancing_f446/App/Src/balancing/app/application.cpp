@@ -37,7 +37,9 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
     for (unsigned i=0;i<2;++i) {
         require(issues,LegKinematics::validCalibration(cfg.estimator.legs[i].motor),
                 i==0?Issue::LeftLegCalibration:Issue::RightLegCalibration);
-        require(issues,LegKinematics::validFixtureGeometry(cfg.estimator.legs[i].fixture),
+        // CAD候補は数学的に解けても未認定。旧fixtureの形式合格で代用しない。
+        require(issues,cfg.estimator.legs[i].model==LegGeometryModel::Fixture &&
+                LegKinematics::validFixtureGeometry(cfg.estimator.legs[i].fixture),
                 i==0?Issue::LeftLegGeometry:Issue::RightLegGeometry);
         require(issues,WheelOdometry::validConfig(cfg.estimator.wheels[i]),
                 i==0?Issue::LeftWheelCalibration:Issue::RightWheelCalibration);
