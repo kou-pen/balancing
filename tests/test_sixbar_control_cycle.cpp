@@ -1,4 +1,4 @@
-// CAD候補をホスト専用StateEstimator経路に接続し、既存ControlCycleを閉ループで通す。
+// CAD候補を通常StateEstimator経路に接続し、ホストで既存ControlCycleを閉ループ検証する。
 #include "sixbar_integration_bench.hpp"
 #include "balancing/app/ControlCycle.hpp"
 #include <algorithm>
@@ -7,11 +7,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <string_view>
 using namespace balancing;
 using namespace std::chrono_literals;
 namespace {
 struct Plant {float length;double eq;double a[6][6],b[6][2];float support;};
 #include "sixbar_closed_loop_cases.inc"
+#include "sixbar_fixed_gain.inc"
 using X=std::array<double,6>;
 constexpr double pi=3.14159265358979323846,rad=pi/180.;
 constexpr double radius=.05, ratio=19.2; // 人工の減速比。実機値の確定ではない。
@@ -67,11 +69,28 @@ bool assist(const ControlSnapshot& s,std::array<float,4>& out) noexcept {
     }
     return true;
 }
-void simulate(const Plant& p,unsigned failure){
+// 加減速制限済みの速度目標を模擬する。実PS5/RemoteControlServiceは本試験の対象外。
+// 0→前進→停止→後退→停止。傾斜・姿勢目標は固定K_300の設計値を維持。
+float motionSpeed(unsigned tick,unsigned holdSeconds){
+    const float extension=float(holdSeconds)-2.f;
+    const float t=tick*.002f;
+    if(t<1.f)return 0;
+    if(t<2.f)return .25f*(t-1.f);
+    if(t<4.f+extension)return .25f;
+    if(t<5.f+extension)return .25f*(5.f+extension-t);
+    if(t<8.f+extension)return 0;
+    if(t<9.f+extension)return -.25f*(t-8.f-extension);
+    if(t<11.f+2*extension)return -.25f;
+    if(t<12.f+2*extension)return -.25f*(12.f+2*extension-t);
+    return 0;
+}
+void simulate(const Plant& p,unsigned failure,unsigned holdSeconds=0){
+    const bool fixedMotion=holdSeconds!=0;
     X x{p.eq+3*rad,0,0,0,3*rad,0};
     Sensor sensor; StateEstimator estimator{estimatorConfig()};
     sixbar_bench::Scheduled g{};
-    check(sixbar_bench::schedule(p.length,p.length,g),"gain");
+    if(fixedMotion)std::copy(std::begin(fixedGain),std::end(fixedGain),g.value);
+    else check(sixbar_bench::schedule(p.length,p.length,g),"gain");
     BalanceControlConfig cfg{};
     cfg.lqr.verified=true;cfg.lqr.max_position_error_m=.2f;cfg.lqr.equilibrium_theta_rad=g.value[12];
     for(unsigned i=0;i<2;++i)for(unsigned j=0;j<6;++j)cfg.lqr.gain[i][j]=g.value[i*6+j];
@@ -104,11 +123,28 @@ void simulate(const Plant& p,unsigned failure){
     std::deque<double> wheel(2,0.),hip(3,0.);
     double held=0.,peak=0.,position_error=0.,velocity_error=0.;
     unsigned sat=0;
-    for(unsigned tick=0;tick<3000;++tick){
+    double forwardMean=0.,reverseMean=0.,maxRefError=0.,stopPosition=0.,forwardStart=0.,reverseStart=0.,firstStop=0.,reverseEnd=0.;
+    const unsigned extension=fixedMotion?(holdSeconds-2)*500:0;
+    const unsigned ticks=fixedMotion?8000+2*extension:3000;
+    for(unsigned tick=0;tick<ticks;++tick){
+        if(fixedMotion){OperatorTarget target{};target.speed_m_s=motionSpeed(tick,holdSeconds);in.movingTarget=target;}
         us+=2000;in.observations=sensor.sample(p,x,us);result=cycle.step(in);
         check(result.sequence.state==RobotState::Balancing&&result.estimate&&result.motorCommandPreview,"cycle");
         const auto& s=*result.estimate;const auto& v=*result.motorCommandPreview;
         check(s.fixtureOnly&&v.fixtureOnly&&s.elapsed==2000us,"fixture boundary");
+        if(fixedMotion){
+            check(result.appliedReference.has_value(),"moving reference");
+            const auto& ref=*result.appliedReference;
+            check(ref.forwardVelocityMps==motionSpeed(tick,holdSeconds),"speed reference");
+            maxRefError=std::max(maxRefError,std::abs(double(ref.positionM)-s.chassis.positionM));
+            if(tick==500)forwardStart=x[2];
+            if(tick>=1750+extension&&tick<2000+extension)forwardMean+=x[3]/250.;
+            if(tick==2500+extension)firstStop=x[2];
+            if(tick==4000+extension)reverseStart=x[2];
+            if(tick>=5250+2*extension&&tick<5500+2*extension)reverseMean+=x[3]/250.;
+            if(tick==6000+2*extension)reverseEnd=x[2];
+            if(tick==ticks-500)stopPosition=x[2];
+        }
         check(std::abs(s.legs[0].thetaVerticalRad-x[0])<2e-6&&std::abs(s.legs[0].thetaVerticalRateRadS-x[1])<2e-6,"coordinate");
         position_error=std::max(position_error,std::abs(s.chassis.positionM-x[2]));
         velocity_error=std::max(velocity_error,std::abs(s.chassis.velocityMps-x[3]));
@@ -129,7 +165,15 @@ void simulate(const Plant& p,unsigned failure){
         peak=std::max({peak,std::abs(x[0]-p.eq)/rad,std::abs(x[4])/rad});
         check(std::isfinite(peak)&&peak<30,"linear domain");
     }
-    check(std::abs(x[0]-p.eq)/rad<.02&&std::abs(x[4])/rad<.02,"terminal");
+    if(fixedMotion){
+        const bool tracking=std::abs(forwardMean-.25)<.025&&std::abs(reverseMean+.25)<.025;
+        std::printf("MOTION %.0fmm hold=%us tracking=%s forward %.6f reverse %.6f final_v %.6f peak %.5f deg pos %.6f forward_distance %.6f reverse_distance %.6f release_drift %.6f last1s_drift %.6f ref_error %.6f sat %u final_angles %.6f/%.6f deg\n",p.length*1000,holdSeconds,tracking?"PASS":"FAIL",forwardMean,reverseMean,x[3],peak,x[2],firstStop-forwardStart,reverseEnd-reverseStart,reverseStart-firstStop,x[2]-stopPosition,maxRefError,sat,(x[0]-p.eq)/rad,x[4]/rad);
+        // 2秒の応答は性能評価結果を報告し、FAILを隠さない。5秒保持の定常追従は回帰条件。
+        if(holdSeconds==5)check(tracking,"long hold velocity tracking");
+        check(std::abs(x[3])<.01&&std::abs(x[2]-stopPosition)<.01,"stopped");
+        check(firstStop-forwardStart>.4&&reverseEnd-reverseStart<-.4,"travel direction");
+        check(std::abs(reverseStart-firstStop)<.1&&maxRefError<=.200001,"stop and bounded reference");
+    }else check(std::abs(x[0]-p.eq)/rad<.02&&std::abs(x[4])/rad<.02,"terminal");
     check(position_error<2e-6&&velocity_error<.0002,"quantization");
     check(sat==0,"artificial limit");
     // 各脚長で異なる故障を注入。復旧しても自動ARMしない。
@@ -145,8 +189,11 @@ void simulate(const Plant& p,unsigned failure){
     check(cause==(failure==2?FaultFlags::ControlTiming:FaultFlags::InterlockLost),"fault cause");
     us+=2000;in.observations=sensor.sample(p,x,us);
     check(cycle.step(in).sequence.state==RobotState::Fault,"no auto recovery");
-    std::printf("PASS %.0fmm: peak %.5f deg final %.6f / %.6f deg poserr %.3g m velerr %.3g m/s sat %u fault %u\n",
+    std::printf("PASS control/fault invariants %.0fmm: peak %.5f deg final %.6f / %.6f deg poserr %.3g m velerr %.3g m/s sat %u fault %u\n",
                 p.length*1000,peak,(x[0]-p.eq)/rad,x[4]/rad,position_error,velocity_error,sat,unsigned(cause));
 }
 }
-int main(){for(unsigned i=0;i<3;++i)simulate(cases[i],i);}
+int main(int argc,char** argv){
+    const bool motion=argc==2&&std::string_view(argv[1])=="--fixed-motion";
+    for(unsigned i=0;i<3;++i){if(motion){simulate(cases[i],i,2);simulate(cases[i],i,5);}else simulate(cases[i],i);}
+}

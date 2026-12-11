@@ -9,8 +9,10 @@ from build_sixbar_bench import ROOT, BUILD, run
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ubsan",action="store_true")
-    parser.add_argument("--cycle",action="store_true",help="StateEstimator・ControlCycleのホスト専用経路")
+    parser.add_argument("--cycle",action="store_true",help="StateEstimator・ControlCycleの数学検証")
+    parser.add_argument("--fixed-motion",action="store_true",help="固定K_300による前後走行・停止の数学検証")
     args=parser.parse_args()
+    if args.fixed_motion: args.cycle=True
     # 共通テーブル生成・既存の単体試験を先に実施。
     run(["python3",ROOT/"tools/build_sixbar_integration_bench.py"])
     report=calculate_schedule({})
@@ -27,6 +29,11 @@ def main():
         cases.append("{"+",".join([f(length),float(case.equilibrium_state[0]).hex(),
                                   arr(d.a),arr(d.b),f(info["total_mass"]*9.80665/2)])+"}")
     (BUILD/"sixbar_closed_loop_cases.inc").write_text("constexpr Plant cases[]={"+",\n".join(cases)+"};\n")
+    # 実装相当のfloat32固定ゲイン。走行試験では脚長別のゲインを使わない。
+    _,model,_=derive({"length":.3})
+    nominal=parse_lqr_case(model,allow_physical_candidate=True)
+    fixed=design_lqr(nominal)
+    (BUILD/"sixbar_fixed_gain.inc").write_text("constexpr float fixedGain[13]={"+",".join(f(v) for v in (*fixed.gain[0],*fixed.gain[1],nominal.equilibrium_state[0]))+"};\n")
     app=ROOT/"firmware/f446/balancing_f446/App"
     exe=BUILD/(("cycle" if args.cycle else "closed_loop")+("_ubsan" if args.ubsan else "_host"))
     flags=["-fsanitize=undefined","-fno-sanitize-recover=all"] if args.ubsan else []
@@ -44,5 +51,5 @@ def main():
          app/"Src/balancing/control/controller/BalanceControl.cpp",
          app/"Src/balancing/control/controller/MotorCommand.cpp",
          *extra,test,"-o",exe])
-    run([exe])
+    run([exe,*(["--fixed-motion"] if args.fixed_motion else [])])
 if __name__=="__main__":main()
