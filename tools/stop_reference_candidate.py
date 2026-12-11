@@ -11,10 +11,18 @@ def profile(t, speed, ramp, hold):
         return speed*max(0.,min((t-s)/ramp,1.,(s+2*ramp+hold-t)/ramp))
     return pulse(start)-pulse(reverse),end,final
 
-def reference_step(previous, measured, speed, last_speed, capture, cap, limit=.2, dt=.002):
+MIN_CAPTURE_TRAVEL_M=.01  # 人工比較用。実機の不感帯・閾値ではない。
+STOP_STEP_LIMIT_NM=(.2,.1)  # 車輪/脚の暫定比較上限。実機認定ではない。
+
+def next_travel(travel,speed,last_speed,dt=.002):
+    """停止または方向反転で連続走行の積算をリセットする。"""
+    return travel+abs(speed*dt) if speed!=0 and speed*last_speed>=0 else abs(speed*dt)
+
+def reference_step(previous, measured, speed, last_speed, capture, cap, travel, limit=.2, dt=.002):
     """ゼロへの遷移時だけ位置基準を補間。その後は固定保持（誤差制限を除く）。"""
     error=previous-measured
-    if speed==0 and last_speed!=0:
+    # 停止前の連続指令移動量が小さい場合、再捕捉しない。
+    if speed==0 and last_speed!=0 and travel>=MIN_CAPTURE_TRAVEL_M:
         error-=np.clip(error*capture,-cap,cap)
     return measured+np.clip(error+speed*dt,-limit,limit)
 
@@ -26,7 +34,7 @@ def simulate(k, plants, policies, speed, ramp, hold, push=False):
     x=np.tile(np.array([p[0].x0 for p in plants]),(n,1))
     # 設計脚長300mmの平衡角を全試験で共用。
     theta=float(np.float32(plant({})[0].equilibrium_state[0]))
-    previous=x[:,2].copy();last_speed=0.
+    previous=x[:,2].copy();last_speed=0.;travel=0.
     fraction=np.repeat([p[0] for p in policies],m)
     cap=np.repeat([p[1] for p in policies],m)
     held=np.zeros((n*m,2));queue=np.zeros((n*m,2,3))
@@ -60,7 +68,8 @@ def simulate(k, plants, policies, speed, ramp, hold, push=False):
         # 浮動小数の境界残差で遷移を見落とさない。
         if abs(v)<1e-12:v=0.
         transition=v==0 and last_speed!=0
-        nextref=reference_step(previous,x[:,2],v,last_speed,fraction,cap)
+        nextref=reference_step(previous,x[:,2],v,last_speed,fraction,cap,travel)
+        travel=next_travel(travel,v,last_speed)
         if transition:maxjump=np.maximum(maxjump,abs(nextref-previous))
         previous=nextref;last_speed=v
         if push and tick>=tick_final+2000:push_error=np.maximum(push_error,abs(previous-frozen))
@@ -86,6 +95,9 @@ def simulate(k, plants, policies, speed, ramp, hold, push=False):
             final_speed=float(x[i,3]),outside=bool(failed[i]),
             hold_reference_change_m=float(push_error[i]),hold_final_error_m=float(abs(x[i,2]-prepush[i])) if push else None))
     return [result[i*m:(i+1)*m] for i in range(n)]
+
+def stop_step_allowed(steps):
+    return all(0<=v<=limit for v,limit in zip(steps,STOP_STEP_LIMIT_NM,strict=True))
 
 def compare():
     report=tune()
@@ -114,7 +126,7 @@ def compare():
             and m["angle"]<=base["angle"]+.25 and m["final_speed"]<.01
             and all(v<=max(b*1.1,b+.05) for v,b in zip(m["torque"],base["torque"])))
         # 不連続な位置基準の変更は暫定20mm以下に限定。採用判断ではなく比較条件。
-        accepted=accepted and m["jump"]<=.020001
+        accepted=accepted and m["jump"]<=.020001 and stop_step_allowed(m["stop_request_step"])
         candidates.append(dict(capture=c,cap_m=cap,metrics=m,accepted=accepted))
     good=[i for i,c in enumerate(candidates) if c["accepted"]]
     selected=min(good,key=lambda i:(candidates[i]["metrics"]["excursion"],candidates[i]["metrics"]["net"])) if good else None

@@ -17,8 +17,9 @@ def schedule_options(changes):
     lo,hi,step=(p[k] for k in ("min_mm","max_mm","step_mm"))
     if any(v!=int(v) for v in (lo,hi,step)) or not 200<=lo<hi<=400 or not 1<=step<=50 or (hi-lo)%step:
         raise ValueError("脚長200〜400 mm、整数刻み1〜50 mm、範囲を刻みで割り切る")
-    if (hi-lo)//step<4:
-        raise ValueError("少なくとも5個の計算点が必要")
+    count=int((hi-lo)//step)+1
+    if not 5<=count<=81:
+        raise ValueError("計算点は5〜81点")
     if not 0<p["gain_error_pct"]<=5 or not 0<p["equilibrium_error_deg"]<=1:
         raise ValueError("許容誤差は正値（ゲイン5%、平衡角1°以下）")
     return p
@@ -74,6 +75,10 @@ def evaluate(candidate,length_mm):
     f=np.float32(t-np.float32(idx))
     return table[idx]+f*(table[idx+1]-table[idx])
 
+def preserves_margin(candidate,reference):
+    """各脚長の安定余裕を90%以上保持する。別の脚長の極で劣化を隠さない。"""
+    return all(r<1 and v<=r+.1*(1-r) for v,r in zip(candidate,reference,strict=True))
+
 def calculate_schedule(changes,options=None):
     """直接DAREの参照値と独立した中間点を比較する。固定長の点検であり、
     脚長変化中・飽和・実機の安定性を証明するものではない。
@@ -86,6 +91,9 @@ def calculate_schedule(changes,options=None):
     if max(delays)>20:
         raise ValueError("スケジュールの遅延評価は各20 tick以下")
     count=int((hi-lo)//step)+1
+    # 拡大状態の次元と密サンプル数の積も制限し、長遅延の同期計算を抑える。
+    if (4*(count-1)+1)*(7+sum(delays))**2>161*32**2:
+        raise ValueError("計算量上限: 計算点または遅延を減らしてください")
     lengths=np.linspace(lo,hi,count)
     dense=np.linspace(lo,hi,4*(count-1)+1)
     samples=[]
@@ -139,7 +147,8 @@ def calculate_schedule(changes,options=None):
         ip,dp=max(ideal),max(delayed)
         accepted=bool(base_ideal<1 and base_delayed<1 and
             max(maxerr)<=o["gain_error_pct"] and max(eqerr)<=o["equilibrium_error_deg"] and
-            ip<=base_ideal+.1*(1-base_ideal) and dp<=base_delayed+.1*(1-base_delayed))
+            preserves_margin(ideal,[s[3] for s in samples]) and
+            preserves_margin(delayed,[s[4] for s in samples]))
         cand.update({"max_gain_error_pct":float(max(maxerr)),
             "per_gain_error_pct":maxerr.tolist(),"max_abs_gain_error":np.max(err,axis=0).tolist(),
             "max_equilibrium_error_deg":float(max(eqerr)),

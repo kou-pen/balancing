@@ -20,7 +20,7 @@ def motion_speed(t,hold):
     return (.25*max(0,min(t-1,1,5+extra-t))
             -.25*max(0,min(t-8-extra,1,12+2*extra-t)))
 
-def motion_metrics(gains,plants,hold):
+def motion_metrics(gains,plants,hold,delays=None):
     """複数ゲイン×固定長プラントを同時評価。既存位置基準、保持、遅延、
     合計入力制限を再現。理想観測の比較であり軸別飽和はC++ SILで確認する。
     """
@@ -30,9 +30,12 @@ def motion_metrics(gains,plants,hold):
     b=np.tile(np.array([p[2] for p in plants]),(n,1,1))
     eq=np.tile(np.array([p[0].equilibrium_state for p in plants]),(n,1))
     x=np.tile(np.array([p[0].x0 for p in plants]),(n,1))
-    theta=float(np.float32(plants[1][0].equilibrium_state[0]))
+    theta=float(np.float32(plant({})[0].equilibrium_state[0]))
+    # 摂動時も名目300mmの平衡基準を固定し、条件ごとの遅延を再現する。
+    delays=np.tile(np.array([(2,3)]*m if delays is None else delays,dtype=int),(n,1))
     previous=x[:,2].copy()
-    held=np.zeros((n*m,2));queue=np.zeros((n*m,2,3))
+    held=np.zeros((n*m,2));queue=np.zeros((n*m,2,int(delays.max())))
+    groups=[(axis,d,np.flatnonzero(delays[:,axis]==d)) for axis in range(2) for d in np.unique(delays[:,axis])]
     peak=np.zeros(n*m);maxu=np.zeros((n*m,2));sat=np.zeros(n*m,dtype=int)
     failed=np.zeros(n*m,dtype=bool)
     fwd=np.zeros(n*m);rev=np.zeros(n*m);stop=np.zeros(n*m);drift=np.zeros(n*m)
@@ -52,9 +55,12 @@ def motion_metrics(gains,plants,hold):
         limited=np.clip(req,[-6,-12],[6,12])
         held[:,0]=limited[:,0]
         if tick%2==0:held[:,1]=limited[:,1]
-        u=queue[:,:,0].copy()
-        queue[:,0,0]=queue[:,0,1];queue[:,0,1]=held[:,0]
-        queue[:,1,:2]=queue[:,1,1:];queue[:,1,2]=held[:,1]
+        u=held.copy()
+        for axis,d,idx in groups:
+            if d:
+                u[idx,axis]=queue[idx,axis,0]
+                queue[idx,axis,:d-1]=queue[idx,axis,1:d]
+                queue[idx,axis,d-1]=held[idx,axis]
         if 1750+extra<=tick<2000+extra:fwd+=x[:,3]/250
         if 5250+2*extra<=tick<5500+2*extra:rev+=x[:,3]/250
         if tick==2500+extra:stop=x[:,2].copy()
@@ -99,9 +105,9 @@ def tune():
     for L,m,h,s in product(range(200,401,50),(13.,mass,15.),(-.1,-.05,0.),(.7,1.,1.3)):
         p=plant({"length":L/1000,"electrical":3+m-mass,"body_height":h,"body_inertia":.22*s})
         for delay in ((0,0),(2,3),(5,5)):
-            robustness.append((L,p[1],p[2],delay))
+            robustness.append((L,p,delay,dict(length_mm=L,mass_kg=m,body_height_m=h,body_inertia_scale=s)))
     def stability(k):
-        values=[(L,lifted_radius(a,b,k,d)) for L,a,b,d in robustness]
+        values=[(L,lifted_radius(p[1],p[2],k,d)) for L,p,d,_ in robustness]
         return dict(stable=sum(v<1 for _,v in values),worst=max(v for _,v in values),
                     worst_near=max(v for L,v in values if L>=250))
     bs=stability(gains[0])
@@ -125,15 +131,24 @@ def tune():
     for L,m,h,s in product((225,275,325,375),(13.5,14.5),(-.075,-.025),(.85,1.15)):
         p=plant({"length":L/1000,"electrical":3+m-mass,"body_height":h,"body_inertia":.22*s})
         for delay in ((1,4),(4,2),(5,3)):
-            holdout.append((p[1],p[2],delay))
+            holdout.append((L,p,delay,dict(length_mm=L,mass_kg=m,body_height_m=h,body_inertia_scale=s)))
     def holdout_stats(k):
-        radii=[lifted_radius(a,b,k,d) for a,b,d in holdout]
+        radii=[lifted_radius(p[1],p[2],k,d) for _,p,d,_ in holdout]
         return dict(cases=len(radii),stable=sum(v<1 for v in radii),worst=max(radii))
     validation={"baseline":holdout_stats(gains[0]),
                 "selected":None if selected is None else holdout_stats(gains[selected])}
     # 5秒定速の退行も別途比較する。選定指標には使用しない。
     long_motion=None if selected is None else motion_metrics([gains[0],gains[selected]],plants,5)
-    return dict(physical_verified=False,candidates=rows,selected=selected,validation=validation,long_motion=long_motion,
+    # 極半径の上位5条件ずつを、同じ遅延・飽和付き走行で追加評価する。
+    # 選定後の独立評価であり、不合格を隠すための再選定はしない。
+    worst_motion={}
+    if selected is not None:
+        k=gains[selected]
+        for label,cases in (("robustness",robustness),("holdout",holdout)):
+            ranked=sorted(cases,key=lambda c:lifted_radius(c[1][1],c[1][2],k,c[2]),reverse=True)[:5]
+            motion=motion_metrics([k],[c[1] for c in ranked],2,[c[2] for c in ranked])[0]
+            worst_motion[label]=[dict(parameters=c[3],delays=list(c[2]),radius=lifted_radius(c[1][1],c[1][2],k,c[2]),motion=row) for c,row in zip(ranked,motion)]
+    return dict(physical_verified=False,candidates=rows,selected=selected,validation=validation,long_motion=long_motion,worst_motion=worst_motion,
                 selected_gain=None if selected is None else gains[selected].tolist(),
                 warning="固定脚長・人工モデルの比較。製品ゲインではない。")
 

@@ -78,7 +78,7 @@ def parameters(changes):
 
 def derive(changes):
     """固定Lの運動エネルギー・位置エネルギーを平衡点で線形化する。
-    q=[θ, x_b, φ]。x_bは筐体相対の車輪エンコーダ距離、地面位置=x_b-rθ。
+    q=[θ, x_b, φ]。x_bは脚相対（固定脚長リンク基準）の車輪エンコーダ距離、地面位置=x_b-rθ。
     正Pitchは前傾、脚の車体相対角=θ+φ。入力は左右合計。
     """
     p=parameters(changes)
@@ -108,7 +108,7 @@ def derive(changes):
         M+=m*J.T@J
         M[0,0]+=j
     M[2,2]+=p["body_inertia"]
-    # 車輪絶対回転と筐体相対回転は区別。未取得の反映ロータ慣性を含めない。
+    # 車輪絶対回転と脚相対回転は区別。未取得の反映ロータ慣性を含めない。
     spin=np.array([-1.,1./r,0.])
     M+=2*p["wheel_inertia"]*np.outer(spin,spin)
     if min(np.linalg.eigvalsh(M))<=0: raise ValueError("質量行列が正定値でない")
