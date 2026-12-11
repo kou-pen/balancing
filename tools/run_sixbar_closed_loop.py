@@ -1,0 +1,40 @@
+"""固定脚長のCAD候補プラントと既存F446制御器をホストで閉ループ接続する。"""
+import argparse
+from gain_schedule import calculate_schedule
+from physical_candidate import derive
+from linear_sim import design_lqr, parse_lqr_case
+from build_sixbar_integration_bench import f
+from build_sixbar_bench import ROOT, BUILD, run
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ubsan",action="store_true")
+    args=parser.parse_args()
+    # 共通テーブル生成・既存の単体試験を先に実施。
+    run(["python3",ROOT/"tools/build_sixbar_integration_bench.py"])
+    report=calculate_schedule({})
+    if report["recommended"]!="linear_delta" or report["physical_verified"]:
+        raise RuntimeError("未認定候補の前提が変化")
+    cases=[]
+    for length in (.25,.30,.35):
+        _,model,info=derive({"length":length})
+        case=parse_lqr_case(model,allow_physical_candidate=True)
+        d=design_lqr(case)
+        # プラントはdoubleを保ち、C++側の制御器だけfloat32で評価。
+        def arr(matrix):
+            return "{"+",".join("{"+",".join(float(v).hex() for v in row)+"}" for row in matrix)+"}"
+        cases.append("{"+",".join([f(length),float(case.equilibrium_state[0]).hex(),
+                                  arr(d.a),arr(d.b),f(info["total_mass"]*9.80665/2)])+"}")
+    (BUILD/"sixbar_closed_loop_cases.inc").write_text("constexpr Plant cases[]={"+",\n".join(cases)+"};\n")
+    app=ROOT/"firmware/f446/balancing_f446/App"
+    exe=BUILD/("closed_loop_ubsan" if args.ubsan else "closed_loop_host")
+    flags=["-fsanitize=undefined","-fno-sanitize-recover=all"] if args.ubsan else []
+    run(["g++","-std=c++17","-O2","-ffp-contract=off","-Wall","-Wextra","-Werror",*flags,
+         "-I",BUILD,"-I",ROOT/"tools","-I",app/"Inc",
+         ROOT/"tools/sixbar_bench.cpp",ROOT/"tools/sixbar_integration_bench.cpp",
+         app/"Src/balancing/control/estimator/LegKinematics.cpp",
+         app/"Src/balancing/control/controller/BalanceControl.cpp",
+         app/"Src/balancing/control/controller/MotorCommand.cpp",
+         ROOT/"tests/test_sixbar_closed_loop.cpp","-o",exe])
+    run([exe])
+if __name__=="__main__":main()
