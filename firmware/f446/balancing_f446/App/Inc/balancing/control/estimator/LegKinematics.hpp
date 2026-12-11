@@ -33,9 +33,15 @@ struct LegFixtureGeometry {
     int branch{0}; // -1 or +1。組立分岐は計算中に自動変更しない。
 };
 
+/** @brief 起動時に固定する数学モデル。CAD候補は物理認定とは別。
+ * @spec{CTRL-EST-001}
+ */
+enum class LegGeometryModel : std::uint8_t { Fixture, CadSixbarCandidate };
+
 struct LegKinematicsConfig {
     LegMotorTransform motor{};
     LegFixtureGeometry fixture{};
+    LegGeometryModel model{LegGeometryModel::Fixture}; ///< 既存動作を既定に維持
 };
 
 struct LegEstimate {
@@ -69,8 +75,8 @@ struct LegJointState {
 };
 
 /** @brief 二つのRS06軸角から閉リンクの脚長・角度・ヤコビアンを解く数学境界。
- *  @warning 現段階では人工幾何を使用。実機のリンク構成・原点・符号
- *           がCADと照合されるまで、制御出力を許可するモデルではない。
+ *  @warning 人工幾何とCAD候補を選択できるが、実機のリンク構成・原点・符号
+ *           が照合されるまで、制御出力を許可するモデルではない。
  *  @spec{CTRL-EST-001}
  */
 class LegKinematics final {
@@ -94,6 +100,22 @@ public:
      * @spec{CTRL-EST-001}
      */
     static bool validFixtureGeometry(const LegFixtureGeometry&) noexcept;
+
+    /** @brief 選択された数学モデルの形式検査。物理認定・ARM許可ではない。
+     * @spec{CTRL-EST-001}
+     */
+    static bool validMathGeometry(const LegKinematicsConfig&) noexcept;
+
+    /** @brief 構築時検査済みのモデルで脚長・角度・速度・Jを計算。
+     * @pre validMathGeometry()が成功し、設定が固定されている。
+     * @param config 選択モデル。CAD候補の入力角は下向き0、連続した正の差角分岐。
+     * @param joint 機構軸角・速度 [rad, rad/s]。
+     * @param out 結果。失敗時ゼロ。別モデルへのfallbackなし。
+     * @warning どのモデルも数学fixtureであり、実機駆動を許可しない。
+     * @spec{CTRL-EST-001}
+     */
+    static LegSolveError forwardConfiguredPrevalidated(const LegKinematicsConfig& config,
+                                const LegJointState& joint, LegEstimate& out) noexcept;
 
     /** @brief 校正済み機構入力角を単軸で求める（速度や相方の観測は不要）。
      * @param map 片脚の校正設定。両軸設定の形式検査を維持する。

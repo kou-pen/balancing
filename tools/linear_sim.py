@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """6状態・2入力の数学シミュレータ。
 
-一定入力と人工モデルの離散LQRを検証する。実機のゲイン認定・ARM・CAN指令は行わない。
+一定入力・人工モデルと未認定の実機由来候補モデルの離散LQRを検証する。実機のゲイン認定・ARM・CAN指令は行わない。
 """
 
 from __future__ import annotations
@@ -150,6 +150,7 @@ class LqrCase:
     delay_ticks: tuple[int, int]
     ticks: int
     motion_reference: MotionReference | None = None
+    model_kind: str = "math_fixture"
 
 
 @dataclass(frozen=True)
@@ -198,12 +199,21 @@ def advance_position_reference(previous: float, measured: float, speed: float,
     return result
 
 
-def parse_lqr_case(data: object) -> LqrCase:
-    """単位・出典・次元の明示された人工モデルだけを受け入れる。"""
+def parse_lqr_case(data: object, *, allow_physical_candidate: bool = False) -> LqrCase:
+    """人工モデル、または明示許可した未認定候補を数学評価に限り受け入れる。"""
     if not isinstance(data, dict) or data.get("mode") != "lqr":
         raise ValueError("mode=lqr が必要")
-    if data.get("model_kind") != "math_fixture":
-        raise ValueError("実機モデルは認定対象外。model_kind=math_fixture が必要")
+    model_kind = data.get("model_kind")
+    if model_kind == "physical_candidate":
+        # 出典と線形化点を省略した候補を人工fixtureの既定値で補わない。
+        if not allow_physical_candidate:
+            raise ValueError("実機由来候補の数学評価には明示許可が必要")
+        if data.get("physical_verified") is not False or "x_eq" not in data:
+            raise ValueError("physical_candidate は physical_verified=false と x_eq が必須")
+    elif model_kind != "math_fixture":
+        raise ValueError("model_kind は math_fixture または未認定の physical_candidate")
+    if "physical_verified" in data and data["physical_verified"] is not False:
+        raise ValueError("実機認定済みの入力は扱わない")
     name, provenance = data.get("name"), data.get("provenance")
     if not all(isinstance(v, str) and v.strip() for v in (name, provenance)):
         raise ValueError("モデル名と出典が必要")
@@ -216,7 +226,7 @@ def parse_lqr_case(data: object) -> LqrCase:
         raise ValueError("制御周期は2 ms")
     if isinstance(ticks, bool) or not isinstance(ticks, int) or not 1 <= ticks <= 100000:
         raise ValueError("ticks は1〜100000の整数")
-    limits = _numbers(data.get("torque_limits"), 2, "人工トルク上限")
+    limits = _numbers(data.get("torque_limits"), 2, "シミュレーション用トルク上限")
     equilibrium = _numbers(data.get("u_eq"), 2, "平衡入力")
     if any(limit <= 0 or abs(eq) > limit for limit, eq in zip(limits, equilibrium)):
         raise ValueError("トルク上限は正、平衡入力は上限内")
@@ -243,6 +253,7 @@ def parse_lqr_case(data: object) -> LqrCase:
         tuple(delay),
         ticks,
         parse_motion_reference(data.get("motion_reference"),ticks),
+        model_kind,
     )
 
 
@@ -400,7 +411,7 @@ def write_lqr_report(case: LqrCase, design: LqrDesign, scenario: str, output: Pa
     output.write_text(
         json.dumps(
             {
-                "model_kind": "math_fixture",
+                "model_kind": case.model_kind,
                 "physical_verified": False,
                 "name": case.name,
                 "provenance": case.provenance,
@@ -425,7 +436,8 @@ def write_lqr_report(case: LqrCase, design: LqrDesign, scenario: str, output: Pa
                 "delay_ticks": case.delay_ticks,
                 "A_d": design.a,
                 "B_d": design.b,
-                "K_math_fixture": design.gain,
+                # 候補ゲインは実機採用値 K_300 と異なる名前でのみ保存する。
+                ("K_math_fixture" if case.model_kind == "math_fixture" else "K_unverified_candidate"): design.gain,
                 "ideal_closed_loop_poles": [[p.real, p.imag] for p in design.poles],
                 "normalized_dare_residual": design.residual,
             },
@@ -439,7 +451,7 @@ def write_lqr_report(case: LqrCase, design: LqrDesign, scenario: str, output: Pa
 
 
 def main() -> int:
-    """既存の一定入力モードと人工LQR比較モードを実行する。"""
+    """一定入力・人工LQR・未認定候補LQRをオフライン実行する。"""
     parser = argparse.ArgumentParser(description="6状態離散モデルの数学的シミュレーション")
     parser.add_argument("model", type=Path, help="A_d、B_d等を含むJSON")
     parser.add_argument(
@@ -450,10 +462,12 @@ def main() -> int:
     )
     parser.add_argument("--scenario", choices=SCENARIOS, default=None)
     parser.add_argument("--report", type=Path, help="LQR数学結果JSON")
+    parser.add_argument("--allow-physical-candidate", action="store_true",
+                        help="未認定の実機由来モデルを数学比較する。実機採用・認定はしない")
     args = parser.parse_args()
     data = json.loads(args.model.read_text(encoding="utf-8"))
     if isinstance(data, dict) and data.get("mode") == "lqr":
-        case = parse_lqr_case(data)
+        case = parse_lqr_case(data, allow_physical_candidate=args.allow_physical_candidate)
         design = design_lqr(case)
         scenario = args.scenario or "delayed"
         report = args.report or args.output.with_suffix(".lqr.json")
@@ -461,9 +475,9 @@ def main() -> int:
             parser.error("入力・CSV・JSONは別ファイルにする")
         final = write_lqr_csv(case, design, scenario, args.output)
         write_lqr_report(case, design, scenario, report)
-        print(f"数学fixture LQR: {scenario}、最終状態={final}、CSV={args.output}、JSON={report}")
+        print(f"{case.model_kind} LQR（実機未認定）: {scenario}、最終状態={final}、CSV={args.output}、JSON={report}")
         return 0
-    if args.scenario or args.report:
+    if args.scenario or args.report or args.allow_physical_candidate:
         parser.error("LQRモード専用の引数です")
     case = parse_case(data)
     final = write_csv(case, args.output)

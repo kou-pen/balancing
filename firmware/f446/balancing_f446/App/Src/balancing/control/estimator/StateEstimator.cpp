@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+
 namespace balancing {
 namespace {
 bool finiteAttitude(const ImuAttitude& imu) noexcept
@@ -25,7 +26,8 @@ StateEstimator::StateEstimator(const StateEstimatorConfig& config) noexcept
     for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
         const auto& motor = config_.legs[leg].motor;
         legCalibValid_[leg] = LegKinematics::validCalibration(motor);
-        legGeomValid_[leg] = LegKinematics::validFixtureGeometry(config_.legs[leg].fixture);
+        // モデル選択は構築時に固定し、周期内で別の幾何へ切り替えない。
+        legGeomValid_[leg] = LegKinematics::validMathGeometry(config_.legs[leg]);
         if (legCalibValid_[leg]) {
             const float ratio = motor.drivingTeeth / motor.drivenTeeth;
             for (unsigned joint = 0; joint < 2; ++joint) {
@@ -117,8 +119,8 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
                             : StateEstimateError::RightLegUnsolved;
         }
         LegEstimate estimate{};
-        if (LegKinematics::forwardPrevalidated(config_.legs[leg].fixture, jointState, estimate) !=
-            LegSolveError::None) {
+        const auto solved = LegKinematics::forwardConfiguredPrevalidated(config_.legs[leg], jointState, estimate);
+        if (solved != LegSolveError::None) {
             return leg == 0 ? StateEstimateError::LeftLegUnsolved
                             : StateEstimateError::RightLegUnsolved;
         }

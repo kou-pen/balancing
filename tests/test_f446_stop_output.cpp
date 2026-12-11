@@ -176,6 +176,9 @@ int main(int argc,char** argv){
             check(bad,i?I::RightLegCalibration:I::LeftLegCalibration);
             bad=cfg;bad.estimator.legs[i].fixture.branch=0;
             check(bad,i?I::RightLegGeometry:I::LeftLegGeometry);
+            // 候補の数学形式は有効でも、実機幾何の認定にはならない。
+            bad=cfg;bad.estimator.legs[i].model=LegGeometryModel::CadSixbarCandidate;
+            check(bad,i?I::RightLegGeometry:I::LeftLegGeometry);
             bad=cfg;bad.estimator.wheels[i].wheelRadiusM=0;
             check(bad,i?I::RightWheelCalibration:I::LeftWheelCalibration);
             bad=cfg;bad.converter.c620[i].maxAbsCurrentA=21;

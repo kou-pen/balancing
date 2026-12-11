@@ -15,6 +15,8 @@
 
 根拠: [検証一覧](../verification/index.md)。未確定の機体定数を数学fixtureで代用しない。
 
+2026-12-11、PR #182の候補モデル・通常推定コード・統合SIL・ゲイン近似の記録は[六節リンク統合候補](../design/sixbar-integration-candidate.md)、実機測定と設定は[校正作業順](../development/physical-calibration-plan.md)を参照。以下の実機完了条件は変更しない。
+
 ## P0：固定脚長の基本バランシング（MOTOR-213）
 
 - [ ] **T-CTRL-01** 六節リンクのCAD幾何・組立分岐・RS06入力軸方向を照合。**完了：** 標準姿勢の脚長と脚角度がCADと一致。

@@ -28,6 +28,11 @@ routing:
     - docs/specs/behavior/robot_operation.md
     - docs/software-core.md
     - docs/design/leg-kinematics.md
+    - docs/design/simulation-web.md
+    - docs/design/gain-scheduling-web.md
+    - docs/design/sixbar-integration-candidate.md
+    - docs/development/physical-calibration-plan.md
+    - docs/ai/review-handoff.md
     - docs/verification/f446-leg-math-cpp.md
     - docs/design/observation-snapshot.md
     - docs/design/operator-input.md
