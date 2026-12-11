@@ -3,27 +3,30 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#101923;color:#e7eff8;font:14px/1.5 system-ui,sans-serif}header{padding:20px 4vw;border-bottom:1px solid #324353;display:flex;align-items:center;justify-content:space-between;gap:12px}h1{font-size:23px;margin:0}h2{font-size:16px;margin:0 0 12px}a{color:#98c8ff}.muted{color:#a8bbce;font-size:12px}.layout{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:16px;padding:20px 4vw;max-width:1600px;margin:auto}.panel{background:#172431;border:1px solid #344858;border-radius:12px;padding:16px;margin-bottom:14px}label{display:block;margin:10px 0 4px;color:#a8bbce}input[type=range]{width:100%;accent-color:#65c3dc}input[type=number]{width:100%;background:#101923;border:1px solid #536879;color:inherit;border-radius:5px;padding:8px}button{background:#243b4e;border:1px solid #4b657b;border-radius:7px;padding:9px 12px;color:inherit;font:inherit;cursor:pointer}button:hover{background:#34556b}button:disabled{opacity:.5;cursor:not-allowed}button.primary{background:#126987;border-color:#3290ac}button.active{background:#126987}.buttons{display:flex;gap:7px;flex-wrap:wrap}canvas{display:block;width:100%;background:#0d1720;border-radius:8px}#scene{height:460px}#plot{height:220px}.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:12px 0}.stat{background:#101923;border-radius:7px;padding:10px}.stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.warn{background:#332b20;border-left:3px solid #d4a55b;padding:10px;color:#f0d3a1;font-size:12px}.err{color:#ffb4ab}.row{display:flex;justify-content:space-between;gap:12px;align-items:center}.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:#a8bbce}.legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c);margin-right:5px}#status{font-variant-numeric:tabular-nums;color:#83d9c1}@media(max-width:760px){.layout{grid-template-columns:1fr;padding:12px}#scene{height:350px}header{padding:14px}h1{font-size:18px}}
 </style></head><body>
-<header><div><h1>Balancing / Realtime Lab</h1><div class="muted">六節リンク · 固定脚長非線形前後運動 · 500 Hz</div></div><a href="/">設計・LQR計算へ</a></header>
+<header><div><h1>Balancing / Realtime Lab</h1><div class="muted">六節リンク · 可変脚長非線形前後運動 · 500 Hz</div></div><a href="/">設計・LQR計算へ</a></header>
 <main class="layout"><aside>
 <div class="panel"><h2>機体と初期条件</h2>
-<label for="length">脚長 <b id="lengthValue">300</b> mm</label><input id="length" type="range" min="200" max="400" step="5" value="300">
+<label for="length">初期脚長 <b id="lengthValue">300</b> mm</label><input id="length" type="range" min="200" max="400" step="5" value="300">
 <label for="theta">初期脚角偏差 [deg]</label><input id="theta" type="number" min="-15" max="15" step="1" value="3">
 <label for="pitch">初期Pitch [deg]</label><input id="pitch" type="number" min="-15" max="15" step="1" value="3">
 <div class="buttons" style="margin-top:12px"><button class="primary" id="apply">モデル更新・リセット</button><button id="reset">初期姿勢</button></div>
-<p class="muted">脚長変更時はモデル・LQRを再計算し、初期状態から再開。運転中の伸縮ではありません。</p></div>
+<p class="muted">初期条件の更新はリセット。走行中の伸縮は下の目標脚長で操作します。</p></div>
 <div class="panel"><h2>操作</h2>
 <div class="buttons"><button id="run" class="primary">開始</button><button id="control" class="active" aria-pressed="true">LQR ON</button><button id="rate">1×</button></div>
 <label for="speed">速度指令 <b id="speedValue">0.00</b> m/s</label><input id="speed" type="range" min="-.5" max=".5" step=".025" value="0">
 <div class="buttons"><button data-speed="-.3">後退</button><button data-speed="0">停止</button><button data-speed=".3">前進</button></div>
+<label for="targetLength">目標脚長 <b id="targetValue">300</b> mm</label><input id="targetLength" type="range" min="200" max="400" step="5" value="300">
+<div class="buttons"><button data-length="200">縮む</button><button data-length="300">中間</button><button data-length="400">伸びる</button></div>
+<p class="muted">最大80 mm/sの仮想伸縮。途中で変更した目標は現在の伸縮区間が終わってから反映。</p>
 <label for="force">外力 <b id="forceValue">15</b> N / 200 ms</label><input id="force" type="range" min="0" max="40" step="1" value="15">
 <div class="buttons"><button data-push="-1">← 押す</button><button data-push="1">押す →</button></div>
 <p class="muted">キーボード A/D：後退/前進、S：停止、Space：一時停止</p></div>
-<div class="warn">実機未認定のCAD候補。左右対称・固定脚長・剛体・滑りなし。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
+<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定し、実モータの伸縮力・飽和・接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
 </aside><section>
 <div class="panel"><div class="row"><h2>側面ライブビュー</h2><span id="status" role="status">モデル準備中</span></div>
 <canvas id="scene" aria-label="六節リンク機体の側面ライブビュー"></canvas>
 <div class="legend" style="margin-top:8px"><span style="--c:#5cb9e5">リンク1・4</span><span style="--c:#73a7cb">リンク2・3・5・6</span><span style="--c:#f3b96f">ガススプリング</span><span style="--c:#70d7b5">車体重心</span></div>
-<div class="stats"><div class="stat"><small>時間 [s]</small><b id="time">—</b></div><div class="stat"><small>Pitch [deg]</small><b id="pitchStat">—</b></div><div class="stat"><small>脚角偏差 [deg]</small><b id="thetaStat">—</b></div><div class="stat"><small>地面速度 [m/s]</small><b id="velStat">—</b></div><div class="stat"><small>地面位置 [m]</small><b id="posStat">—</b></div><div class="stat"><small>合計トルク [Nm]</small><b id="torqueStat" style="font-size:16px">—</b></div></div>
+<div class="stats"><div class="stat"><small>現在脚長 [mm]</small><b id="lengthStat">—</b></div><div class="stat"><small>伸縮速度 [mm/s]</small><b id="lengthVelStat">—</b></div><div class="stat"><small>時間 [s]</small><b id="time">—</b></div><div class="stat"><small>Pitch [deg]</small><b id="pitchStat">—</b></div><div class="stat"><small>脚角偏差 [deg]</small><b id="thetaStat">—</b></div><div class="stat"><small>地面速度 [m/s]</small><b id="velStat">—</b></div><div class="stat"><small>地面位置 [m]</small><b id="posStat">—</b></div><div class="stat"><small>合計トルク [Nm]</small><b id="torqueStat" style="font-size:16px">—</b></div></div>
 <div class="muted" id="modelInfo"></div></div>
 <div class="panel"><h2>姿勢履歴（直近10秒）</h2><canvas id="plot" aria-label="Pitchと脚角偏差の時系列"></canvas><div class="legend"><span style="--c:#70d7b5">Pitch</span><span style="--c:#5cb9e5">脚角偏差</span><span style="--c:#f3b96f">速度指令・実速度は上の数値</span></div></div>
 </section></main>
@@ -35,8 +38,9 @@ let sim=null,running=false,control=true,rate=1,history=[],last=0,acc=0,loading=f
 function canvas(id){const c=$(id),dpr=Math.min(devicePixelRatio||1,2),w=c.clientWidth,h=c.clientHeight;if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);}const ctx=c.getContext("2d");ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);return [ctx,w,h];}
 function setRunning(v){running=v&&!!sim&&!sim.fallen&&!loading;acc=0;last=0;$("run").textContent=running?"一時停止":"開始";}
 function setSpeed(v){$("speed").value=v;$("speedValue").textContent=Number(v).toFixed(2);}
+function setLength(v){$("targetLength").value=v;$("targetValue").textContent=v;if(sim)sim.setLength(Number(v)/1000);}
 function angles(){const t=Number($("theta").value),p=Number($("pitch").value);if(!Number.isFinite(t)||!Number.isFinite(p)||Math.abs(t)>15||Math.abs(p)>15)throw Error("初期角度は±15°以内");return [t,p];}
-function reset(){if(!sim||loading)return;try{setRunning(false);sim.reset(...angles());history=[];setSpeed(0);draw();}catch(e){$("status").textContent=e.message;}}
+function reset(){if(!sim||loading)return;try{setRunning(false);sim.reset(...angles());history=[];setSpeed(0);setLength(Math.round(sim.length*1000));draw();}catch(e){$("status").textContent=e.message;}}
 async function load(){
   setRunning(false);loading=true;$("apply").disabled=true;$("run").disabled=true;const token=++version;
   $("status").textContent="モデルとLQRを計算中";
@@ -45,15 +49,18 @@ async function load(){
     // 既存のCAD・LQR計算を利用。PR182固定ゲイン調整のQ/Rを初期値とする。
     const response=await fetch("/api/calculate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({length:Number($("length").value)/1000,theta_error_deg:theta,pitch_error_deg:pitch,q_position:300,r_wheel:4,r_hip:4})});
     const data=await response.json();if(!response.ok)throw Error(data.error||"モデル計算に失敗");
+    $("status").textContent="脚長別ゲインを計算中";
+    const sr=await fetch("/api/schedule",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parameters:data.parameters,schedule:{step_mm:10}})});
+    const schedule=await sr.json();if(!sr.ok)throw Error(schedule.error||"ゲインスケジュール計算に失敗");
     if(token!==version)return;
-    sim=new BalanceRealtime.Simulation(data);sim.reset(theta,pitch);history=[];setSpeed(0);
-    $("modelInfo").textContent="脚長 "+Math.round(data.parameters.length*1000)+" mm / 質量 "+data.info.total_mass.toFixed(2)+" kg / LQR理想極半径 "+data.pole_radius.toFixed(6)+" / 固定長・未認定候補";
+    sim=new BalanceRealtime.Simulation(data,schedule);sim.reset(theta,pitch);history=[];setSpeed(0);setLength(Math.round(sim.length*1000));
+    $("modelInfo").textContent="脚長 "+Math.round(data.parameters.length*1000)+" mm / 質量 "+data.info.total_mass.toFixed(2)+" kg / LQR理想極半径 "+data.pole_radius.toFixed(6)+" / 脚長別LQR・未認定候補";
   }catch(e){sim=null;$("status").textContent=e.message;}
   finally{loading=false;$("apply").disabled=false;$("run").disabled=!sim;draw();}
 }
 function draw(){
   if(!sim)return;
-  const s=sim.s,p=sim.data.parameters,g=sim.data.info,theta=s[0],phi=s[4],x=s[2]-p.radius*theta;
+  const s=sim.s,p=sim.data.parameters,g=sim.geometry,theta=s[0],phi=s[4],x=s[2]-p.radius*theta;
   const [ctx,w,h]=canvas("scene"), scale=Math.min(w/.9,(h-90)/.62), floor=h-45, cx=w*.5;
   function line(a,b,col,width=2){ctx.strokeStyle=col;ctx.lineWidth=width;ctx.lineCap="round";ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke();}
   function circle(a,r,fill,stroke){ctx.beginPath();ctx.arc(a[0],a[1],r,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}}
@@ -73,7 +80,8 @@ function draw(){
   if(sim.pushTicks>0){const a=sim.force>0?1:-1;line([pts.A[0]-a*70,pts.A[1]],[pts.A[0]-a*14,pts.A[1]],"#ffbd69",4);line([pts.A[0]-a*14,pts.A[1]],[pts.A[0]-a*26,pts.A[1]-8],"#ffbd69",3);line([pts.A[0]-a*14,pts.A[1]],[pts.A[0]-a*26,pts.A[1]+8],"#ffbd69",3);}
   ctx.fillStyle="#a8bbce";ctx.font="12px system-ui";ctx.fillText("側面 / 地面追従カメラ",12,20);
   if(sim.fallen){ctx.fillStyle="#ffb4ab";ctx.font="bold 20px system-ui";ctx.fillText("転倒判定 / 計算停止",12,48);}
-  const t=sim.tick*.002,th=(theta-sim.data.model.x_eq[0])*rad;
+  const t=sim.tick*.002,th=(theta-sim.equilibrium)*rad;
+  $("lengthStat").textContent=(sim.length*1000).toFixed(1);$("lengthVelStat").textContent=(sim.lengthAt().velocity*1000).toFixed(1);
   $("time").textContent=t.toFixed(2);$("pitchStat").textContent=(phi*rad).toFixed(2);$("thetaStat").textContent=th.toFixed(2);
   $("velStat").textContent=(s[3]-p.radius*s[1]).toFixed(3);$("posStat").textContent=x.toFixed(3);
   $("torqueStat").textContent=sim.applied.map(x=>x.toFixed(2)).join(" / ");
@@ -97,6 +105,8 @@ $("apply").onclick=load;$("reset").onclick=reset;$("run").onclick=()=>setRunning
 $("control").onclick=()=>{control=!control;$("control").textContent="LQR "+(control?"ON":"OFF");$("control").classList.toggle("active",control);$("control").setAttribute("aria-pressed",control);};
 $("rate").onclick=()=>{rate=rate===1?.25:rate===.25?.5:1;$("rate").textContent=rate+"×";};
 $("length").oninput=()=>{$("lengthValue").textContent=$("length").value;};
+$("targetLength").oninput=()=>setLength($("targetLength").value);
+document.querySelectorAll("[data-length]").forEach(b=>b.onclick=()=>setLength(b.dataset.length));
 $("speed").oninput=()=>setSpeed($("speed").value);$("force").oninput=()=>{$("forceValue").textContent=$("force").value;};
 document.querySelectorAll("[data-speed]").forEach(b=>b.onclick=()=>setSpeed(b.dataset.speed));
 document.querySelectorAll("[data-push]").forEach(b=>b.onclick=()=>{if(running)sim.push(Number(b.dataset.push)*Number($("force").value));});
