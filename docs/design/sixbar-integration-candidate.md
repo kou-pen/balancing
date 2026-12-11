@@ -52,5 +52,37 @@ python3 tools/run_sixbar_closed_loop.py
 python3 tools/run_sixbar_closed_loop.py --ubsan
 ```
 
-この試験は既存の制御器とモータ換算の数学経路を通すが、StateEstimator本体の鮮度・WheelOdometry・ControlCycle状態機械の実行経路とはまだ未接続（既存の数学fixtureでの試験は維持）。脚長と左右差動をプラントで拘束しているため、脚長PDやばね補償の実物支持能力、可変脚長、非対称動力学を検証したとはみなさない。ばね有無で前後応答が近いのは、共通回転の仮想仕事がゼロというモデルの性質による。製品FW・ARM・安全条件・実機書込みに変更なし。次の実機非依存作業は、非駆動計測用の呼出し・結果取得手順とStateEstimatorの候補接続境界の整理。実際のDWT計測は基板接続後。
+この試験は既存の制御器とモータ換算の数学経路を通すが、StateEstimator本体の鮮度・WheelOdometry・ControlCycle状態機械の実行経路とはまだ未接続（既存の数学fixtureでの試験は維持）。脚長と左右差動をプラントで拘束しているため、脚長PDやばね補償の実物支持能力、可変脚長、非対称動力学を検証したとはみなさない。ばね有無で前後応答が近いのは、共通回転の仮想仕事がゼロというモデルの性質による。製品FW・ARM・安全条件・実機書込みに変更なし。
+
+## StateEstimator / ControlCycle 接続SILと非駆動DWTリンク検証（2026-12-11）
+
+`StateEstimator.cpp` の専用ホストビルド `BALANCING_SIXBAR_HOST_SIL` では、旧円交点fixtureの箇所だけを `tools/sixbar_estimator_sil.cpp` の六節リンクLUT解析式へ切り替える。通常の製品ビルドでは従来経路を維持し、ARMで同マクロを定義するとコンパイルエラーとなる。既存の校正、観測鮮度、関節範囲キャッシュ、WheelOdometry、世界鉛直角変換、RobotSequence、ControlCycle、BalanceControl、MotorCommandはそのまま使用する。候補幾何の失敗時は旧fixtureに戻さない。実機設定や安全状態機械の変更なし。
+
+```sh
+python3 tools/run_sixbar_closed_loop.py --cycle
+python3 tools/run_sixbar_closed_loop.py --cycle --ubsan
+```
+
+前後線形候補の理想IMU、RS06復号済み角/速度と、C620の整数生カウント・整数RPMを入力。C620Motor本体で折返し/連続性、WheelOdometryで換算する。仮定車輪半径50mm、人工減速比19.2、左右符号反転、RS06の人工原点/符号と16:24伝達比。CANの物理送信とIMUフィルタそのものは未接続。既存ControlCycleの2ms周期、ARMセッション、軸別トルク/電流数学プレビューを通す。脚長は250/300/350mm固定、LUT、ばね補償あり、初期角度各3°、各3000tick。ゲインは固定長ごとに開始前に選択。軸別上限は従来SILと同じ人工値。実機ではない。
+
+| 脚長 | 最大角偏差 [deg] | 6秒後脚角偏差 [deg] | 6秒後Pitch [deg] | 軸飽和 | 故障注入 |
+|---|---:|---:|---:|---:|---|
+| 250mm | 3.01059 | 0.000510 | 0.000217 | 0 | RS06欠測 |
+| 300mm | 3.00932 | 0.000068 | 0.000207 | 0 | 候補組立分岐外 |
+| 350mm | 3.00823 | -0.000626 | 0.000180 | 0 | 制御周期6ms停止 |
+
+全3条件で初期modelVerified=falseのARM拒否、数学試験用のARMING→BALANCING、同周期FAULT/StopAll/プレビュー破棄、観測復旧後の自動再ARMなしを確認。6ms試験は制御停止と車輪受信途絶の混同を避け、中間CAN報告は継続する（初回は両方の異常を同時注入して意図しない主原因を検出したため試験入力を修正）。最大車輪位置量子化誤差9.99e-7m、速度誤差1.36e-4m/s。通常259c0ca40b1f439d、UBSan17ae7aabeddf4e97。通常ARMコンパイル/専用マクロ拒否5fe51ee940ce4aa0。既存ホストCTest110/110（6d6d4256d08b48bb）、UBSan CTest110/110（7bdd8e87ae6242a6）。脚長の動力学、実機校正、通信ジッタ、現物の安全認定は別。
+
+### 非駆動DWT計測の準備
+
+```sh
+python3 tools/build_f446_math_timing_probe.py
+```
+
+生成先 `build/sixbar-bench/timing-probe/f446_math_timing_DO_NOT_FLASH.elf`。独立リンク検証用で、製品FWではない。F446 CMSIS startup/SystemInitを使い、PLL・GPIO・CAN・I2C・USB等を初期化せず、DWTを有効にして128入力ずつ測定する。結果はRAM上のvolatile `probe_result` に格納する。最小・最大・合計サイクル、件数、HCLKを記録。運動学4種類（配列順: 標準XYなし/LUT XYなし/標準XYあり/LUT XYあり）、補間、ばね、既存BalanceControl＋MotorCommandの数学演算を測る。制御器試験は人工snapshot、ばねなし・固定ゲインで、全製品処理や状態推定を計測するものではない。計測区間に出力消費・一部入力生成を含む。
+
+リンク検査ca30de374d79478e合格。text20652/data84/bss120 B、ベクタ初期SP0x20020000、Thumb reset0x08000a31。静的シンボル検査でMotorService、CAN/GPIO HAL、状態機械、推定器をリンクしていないことを確認。専用リンカは8KiBの最低スタック余裕を検査するが、実行時最大スタックは未測定。
+
+基板接続時は別途明示承認の後、駆動電源・モータを切り離した非駆動状態で測定する。デバッガから `probe_result.state` が100なら全測定完了、2〜6は失敗（各部位はソース参照）。各統計のcount=128を確認し、total/countを平均、maximumを観測最大とする。core_hzから実時間へ換算する。リセット時HSI（通常16MHz）を使用するため、168MHzでのFlash待機・ART・割込み干渉を再現しない。製品条件のWCET検証とは区別する。実機への書込み・実行は未実施。後続は製品候補の採用審査、実測校正と非駆動計測。
+
 
