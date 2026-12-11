@@ -47,4 +47,4 @@ flowchart TB
 
 解析結果は、中央有限差分、左右鏡像、角度周期、2分岐、到達不能、特異姿勢、仮想仕事の保存で検証します。詳細は [ホスト検証記録](../verification/issue7-kinematics-host.md) を参照してください。
 
-**CAD候補の次の仕事：** 解析式のC++候補と実物の原点・組立・可動範囲を検証すること。この数学fixtureをそのままVMCの実機指令へ接続しません。正本は [状態推定仕様](../specs/control/state_estimation.md) です。
+**CAD候補の現在地：** 通常コードで `LegGeometryModel::CadSixbarCandidate` を明示選択できる数学経路を追加し、ホスト閉ループ試験を通した。既定は旧fixture。詳細は[統合候補の最新記録](sixbar-integration-candidate.md)。実物の原点・組立・可動範囲の認定は残る。この数学fixtureをそのままVMCの実機指令へ接続しません。正本は [状態推定仕様](../specs/control/state_estimation.md) です。

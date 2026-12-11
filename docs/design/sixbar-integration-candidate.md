@@ -84,5 +84,19 @@ python3 tools/build_f446_math_timing_probe.py
 リンク検査ca30de374d79478e合格。text20652/data84/bss120 B、ベクタ初期SP0x20020000、Thumb reset0x08000a31。静的シンボル検査でMotorService、CAN/GPIO HAL、状態機械、推定器をリンクしていないことを確認。専用リンカは8KiBの最低スタック余裕を検査するが、実行時最大スタックは未測定。
 
 基板接続時は別途明示承認の後、駆動電源・モータを切り離した非駆動状態で測定する。デバッガから `probe_result.state` が100なら全測定完了、2〜6は失敗（各部位はソース参照）。各統計のcount=128を確認し、total/countを平均、maximumを観測最大とする。core_hzから実時間へ換算する。リセット時HSI（通常16MHz）を使用するため、168MHzでのFlash待機・ART・割込み干渉を再現しない。製品条件のWCET検証とは区別する。実機への書込み・実行は未実施。後続は製品候補の採用審査、実測校正と非駆動計測。
+## 通常コードでの明示モデル選択（2026-12-11、先行SIL方式を更新）
+
+前節の専用マクロ方式は当時の検証履歴。今回、`LegKinematicsConfig::model`（既定Fixture）と `LegGeometryModel::CadSixbarCandidate` を追加し、通常のLegKinematics/StateEstimatorから明示選択できるようにした。専用マクロとtools/sixbar_estimator_sil.*は廃止。新規ソースをCubeMX生成プロジェクトへ追加する必要はない。CAD候補は標準float32 sin/cosを採用し、XY座標を含めてL/θ/J/速度を計算。LUTは独立計測候補として維持し、F446で速いことを確認するまで製品経路には採用しない。
+
+候補の200〜400mm相当差角・単一分岐は数学評価域であり、機械的な安全域ではない。別分岐、多回転、非有限値を拒否し、旧fixtureへfallbackしない。StateEstimatorの結果は従来どおりfixtureOnly=true。実機のDriveRuntime::configurationは変更しない。inspectArmConfigurationは候補選択時に左右のLegGeometry未確認を報告し、DrivePathUnavailableを維持する。実機ゲイン・PD・ばねの採用、通常CAN非ゼロ出力は別途承認。
+
+数値検証：test_leg_kinematicsに24,321姿勢の独立倍精度ベクトル式、速度・仮想仕事・異常値・不正モデル・fallback禁止を追加。test_f446_stop_outputで旧fixtureが有効でもCAD候補をARM準備済み扱いしないことを確認。通常/UBSan CTest各110/110（3293a886d1824448 / 5bf0d6f1fe004125）。
+
+通常の製品ソースを使用し、専用マクロなしで `python3 tools/run_sixbar_closed_loop.py --cycle` および `--cycle --ubsan` を再実行（1fedd24ae53149c8 / a6684c13b5434896）。250/300/350mm、計9000tickで最終脚角偏差0.000511/0.000068/−0.000610°、Pitch偏差0.000217/0.000208/0.000192°、人工軸飽和0、故障停止と自動再ARM禁止を確認。実機向けのゲインは未投入。固定長プラント、理想IMU、復号済みRS06、人工校正・軸上限の制約は前節と同じ。
+
+F446 Releaseの既存CubeIDE生成makefileを使用し、`make -C firmware/f446/balancing_f446/Release -j4 all` によりARM ELFを再生成（1ed0fa732c934bf4、終了0）。text95036/data628/bss20176 B。初回の引数なしmakeは既定cleanを実行したため、明示allで再生成した。Debug/BenchDebugの今回の再ビルド、実機書込みは未実施。
+
+レビュー時は通常ソースのモデル選択と物理認定を区別する。P0では固定脚長K_300を優先し、差分保存ゲイン補間の製品周期での更新はP1。ガスばねの補償関数は候補のみ、実機反力・取付・軸符号の照合後に採用判断する。DWT実測、実機機構安全、非ゼロ出力境界は未完。
+
 
 
