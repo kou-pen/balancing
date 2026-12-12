@@ -182,6 +182,96 @@ class Simulation{
     this.fallen=!this.s.every(Number.isFinite)||Math.abs(this.s[0]-this.equilibrium)>Math.PI/6||Math.abs(this.s[4])>Math.PI/6;
   }
 }
-const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt,motorDemand};
+
+function springSupportEach(data,L,enabled){
+  if(!enabled)return 0;
+  const p=data.parameters,d=Math.acos(L/.440),x=.220-.0095506,y=.0541644,c=Math.cos(2*d),z=Math.sin(2*d);
+  const ell=Math.hypot(x+.052*c,y-.052*z), comp=(p.spring_max_length-ell)/p.spring_stroke;
+  if(comp<0||comp>1)throw Error("ばね候補ストローク外");
+  return p.spring_force*(1+p.spring_progression*comp)*(.104*(x*z+y*c)/ell)/(.440*Math.sin(d));
+}
+// 逆動力学のLdd依存は線形。2つの単位加速度でSchur補行列を取り出す。
+// 既存の3自由度質量行列を再利用し、Lを強制せず4自由度の前進動力学を得る。
+function axialForward(data,state,u,axial,force=0){
+  const L=state[6],Ld=state[7];
+  if(!state.every(Number.isFinite)||L<.2||L>.4||![...u,axial,force].every(Number.isFinite))throw Error("4自由度モデル範囲外");
+  const a={},b={};
+  const d0=dynamics(data,state,u,force,{length:L,velocity:Ld,acceleration:0},a);
+  const d1=dynamics(data,state,u,force,{length:L,velocity:Ld,acceleration:1},b);
+  const mass=b.axialForceTotal-a.axialForceTotal;
+  if(!Number.isFinite(mass)||mass<=1e-9)throw Error("伸縮方向の有効質量が不正");
+  const Ldd=(axial-a.axialForceTotal)/mass;
+  return [...d0.map((x,i)=>x+(d1[i]-x)*Ldd),Ld,Ldd];
+}
+// 左右対称の2軸出力を保持し、RK4各段階で現在のヤコビアンを用いて
+// 一般化力へ戻す。車輪は既存仮想座標であり実エンコーダではない。
+function jointForward(data,s,command,config,force=0){
+  const L=s[6];
+  if(!Number.isFinite(L)||L<.2||L>.4)throw Error("脚長が候補範囲外");
+  const d=.220*Math.sqrt(1-(L/.440)**2), A=command[1]*config.legRatio,B=command[2]*config.legRatio;
+  return axialForward(data,s,[command[0],2*(A+B)],(B-A)/d+2*springSupportEach(data,L,config.spring),force);
+}
+class ForceDrivenSimulation extends Simulation{
+  constructor(data,schedule,config){
+    super(data,schedule);
+    if(!schedule||!config||!Number.isFinite(config.legRatio)||config.legRatio<=0||
+      !Number.isFinite(config.motorLimit)||config.motorLimit<=0||
+      typeof config.spring!=="boolean")throw Error("トルク制限候補の設定が不正");
+    this.config={...config};
+    this.reset();
+  }
+  reset(theta=3,pitch=3){
+    super.reset(theta,pitch);
+    this.s.push(this.length,0);
+    this.actualAcceleration=0;this.requestedMotor=[0,0,0];this.appliedMotor=[0,0,0];
+    this.motorHeld=[0,0,0];this.motorQueues=[this.data.model.delay_ticks[0],...Array(2).fill(this.data.model.delay_ticks[1])].map(n=>Array(n).fill(0));
+    this.failure="";this.motorSaturated=false;
+  }
+  lengthAt(){return {length:this.s[6],velocity:this.s[7],acceleration:this.actualAcceleration};}
+  referenceAt(){return profile(this.segment.from,this.segment.to,this.segment.elapsed,this.segment.duration);}
+  beginLength(){
+    // 新目標は現在の参照区間完了後。実脚長の誤差で参照を再起動しない。
+    if(this.segment.elapsed>=this.segment.duration&&Math.abs(this.targetLength-this.segment.to)>1e-9){
+      const from=this.segment.to,d=Math.abs(this.targetLength-from);
+      const duration=Math.ceil(Math.max(.25,1.875*d/.08,Math.sqrt(5.78*d/.4))/DT)*DT;
+      this.segment={from,to:this.targetLength,elapsed:0,duration};
+    }
+  }
+  step(speed=0,control=true){
+    if(this.fallen)return;
+    try{
+      this.beginLength();
+      const d=this.data,s=this.s,m=this.lengthAt(),reference=this.referenceAt(),ref=[...d.model.x_eq],design=gainAt(this.schedule,m.length);
+      ref[0]=design.eq;
+      this.ref=Math.max(s[2]-.1,Math.min(s[2]+.1,this.ref+speed*DT));ref[2]=this.ref;ref[3]=speed;
+      const req=design.gain.map((row,j)=>control?clip(-row.reduce((sum,k,i)=>sum+k*(s[i]-ref[i]),0),d.model.torque_limits[j]):0);
+      const force=this.pushTicks>0?this.force:0;
+      // 参照加速度に位置/速度誤差を加えた逆動力学候補。ゲインはオフライン仮定であり製品PDではない。
+      const desiredDD=reference.acceleration+100*(reference.length-m.length)+20*(reference.velocity-m.velocity);
+      const demand=control?motorDemand(d,s,req,{...m,acceleration:desiredDD},force,this.config):null;
+      if(demand&&!demand.springOK)throw Error("ばね候補ストローク外");
+      this.requestedMotor=[req[0],demand?demand.axes[0].motorTorque:0,demand?demand.axes[1].motorTorque:0];
+      this.motorSaturated=this.requestedMotor.slice(1).some(x=>Math.abs(x)>this.config.motorLimit);
+      this.saturated=this.motorSaturated;
+      for(let i=0;i<3;i++){
+        if(i===0||this.tick%2===0)this.motorHeld[i]=i===0?this.requestedMotor[i]:clip(this.requestedMotor[i],this.config.motorLimit);
+        this.motorQueues[i].push(this.motorHeld[i]);this.appliedMotor[i]=this.motorQueues[i].shift();
+      }
+      this.appliedForce=force;
+      const F=x=>jointForward(d,x,this.appliedMotor,this.config,force),add=(x,k,f)=>x.map((v,i)=>v+f*k[i]);
+      const a=F(s),b=F(add(s,a,DT/2)),c=F(add(s,b,DT/2)),e=F(add(s,c,DT));
+      const next=s.map((v,i)=>v+DT*(a[i]+2*b[i]+2*c[i]+e[i])/6);
+      // 領域外をclampして架空の支持反力を発生させない。最後の有効状態で停止。
+      this.actualAcceleration=F(next)[7];this.s=next;this.length=next[6];
+      this.applied=[this.appliedMotor[0],2*(this.appliedMotor[1]+this.appliedMotor[2])*this.config.legRatio];
+      this.segment.elapsed=Math.min(this.segment.duration,this.segment.elapsed+DT);
+      if(this.pushTicks>0)this.pushTicks--;this.tick++;
+      this.fallen=Math.abs(next[0]-this.equilibrium)>Math.PI/6||Math.abs(next[4])>Math.PI/6;
+      if(this.fallen)this.failure="姿勢モデル範囲外";
+    }catch(e){this.failure=e.message;this.fallen=true;}
+  }
+}
+
+const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt,motorDemand,axialForward,jointForward,ForceDrivenSimulation};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.BalanceRealtime=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
