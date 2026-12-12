@@ -21,13 +21,18 @@
 <label for="force">外力 <b id="forceValue">15</b> N / 200 ms</label><input id="force" type="range" min="0" max="40" step="1" value="15">
 <div class="buttons"><button data-push="-1">← 押す</button><button data-push="1">押す →</button></div>
 <p class="muted">キーボード A/D：後退/前進、S：停止、Space：一時停止</p></div>
-<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定し、実モータの伸縮力・飽和・接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
+<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定し、伸縮に必要な理想軸トルクを逆算するが、飽和・接触を運動へ反映しない。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
 </aside><section>
 <div class="panel"><div class="row"><h2>側面ライブビュー</h2><span id="status" role="status">モデル準備中</span></div>
 <canvas id="scene" aria-label="六節リンク機体の側面ライブビュー"></canvas>
 <div class="legend" style="margin-top:8px"><span style="--c:#5cb9e5">リンク1・4</span><span style="--c:#73a7cb">リンク2・3・5・6</span><span style="--c:#f3b96f">ガススプリング</span><span style="--c:#70d7b5">車体重心</span></div>
 <div class="stats"><div class="stat"><small>現在脚長 [mm]</small><b id="lengthStat">—</b></div><div class="stat"><small>伸縮速度 [mm/s]</small><b id="lengthVelStat">—</b></div><div class="stat"><small>時間 [s]</small><b id="time">—</b></div><div class="stat"><small>Pitch [deg]</small><b id="pitchStat">—</b></div><div class="stat"><small>脚角偏差 [deg]</small><b id="thetaStat">—</b></div><div class="stat"><small>地面速度 [m/s]</small><b id="velStat">—</b></div><div class="stat"><small>地面位置 [m]</small><b id="posStat">—</b></div><div class="stat"><small>合計トルク [Nm]</small><b id="torqueStat" style="font-size:16px">—</b></div></div>
 <div class="muted" id="modelInfo"></div></div>
+<div class="panel"><h2>駆動系の必要出力（未認定・左右対称）</h2>
+<p class="muted">RS06出力軸の理想値：チェーン16:24、効率100%。左右のA/Bは同一の機構座標で表示し、実機の符号・原点は適用しない。飽和で脚長が変わるモデルではない。</p>
+<div id="driveSummary" class="muted">—</div>
+<table style="width:100%;font-variant-numeric:tabular-nums;text-align:right"><thead><tr><th style="text-align:left">軸</th><th>ばねなし Nm</th><th>ばね候補込 Nm</th><th>rad/s</th></tr></thead><tbody id="driveAxes"></tbody></table>
+<p class="muted" id="wheelDemand">—</p><p class="muted">実車輪トルク・C620電流・軸別上限・機械損失・反映慣性は未評価。</p></div>
 <div class="panel"><h2>姿勢履歴（直近10秒）</h2><canvas id="plot" aria-label="Pitchと脚角偏差の時系列"></canvas><div class="legend"><span style="--c:#70d7b5">Pitch</span><span style="--c:#5cb9e5">脚角偏差</span><span style="--c:#f3b96f">速度指令・実速度は上の数値</span></div></div>
 </section></main>
 <script src="/realtime_balance.js"></script>
@@ -85,6 +90,14 @@ function draw(){
   $("time").textContent=t.toFixed(2);$("pitchStat").textContent=(phi*rad).toFixed(2);$("thetaStat").textContent=th.toFixed(2);
   $("velStat").textContent=(s[3]-p.radius*s[1]).toFixed(3);$("posStat").textContent=x.toFixed(3);
   $("torqueStat").textContent=sim.applied.map(x=>x.toFixed(2)).join(" / ");
+  // 拘束力の計算は表示周期だけで行い、500Hz積分へ負荷や出力制限を追加しない。
+  const demand=sim.actuatorDemand, fmt=x=>x===null?"範囲外":x.toFixed(2);
+  $("driveSummary").textContent="合計伸縮力 "+fmt(demand.grossLengthForceN)+" N / ばね "+fmt(demand.springLengthForceN)+" N / モータ必要分 "+fmt(demand.netLengthForceN)+" N";
+  $("driveAxes").innerHTML=["左A","左B","右A","右B"].map((name,i)=>{
+    const a=demand.legAxes[i%2];
+    return "<tr><td style='text-align:left'>"+name+"</td><td>"+fmt(a.idealWithoutSpringNm)+"</td><td>"+fmt(a.idealMotorTorqueNm)+"</td><td>"+fmt(a.idealMotorSpeedRadS)+"</td></tr>";
+  }).join("");
+  $("wheelDemand").textContent="車輪 L/R 仮想入力：各 "+fmt(demand.virtualWheelEachNm)+" Nm（実軸出力ではない）";
   $("status").textContent=sim.fallen?"転倒・範囲外":loading?"計算中":running?(sim.saturated?"実行中 / 飽和":"実行中"):"一時停止";
   if(!history.length||t-history.at(-1)[0]>=.02)history.push([t,phi*rad,th]);
   while(history.length&&history[0][0]<t-10)history.shift();

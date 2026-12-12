@@ -62,6 +62,66 @@ function dynamics(data,s,u,force=0,motion=null){
   const spin=[-1,1/r,0];for(let k=0;k<3;k++)for(let l=0;l<3;l++)M[k][l]+=2*p.wheel_inertia*spin[k]*spin[l];
   const a=solve3(M,rhs);return [s[1],a[0],s[3],a[1],s[5],a[2]];
 }
+function actuatorDemand(data,s,u,force,motion){
+  // 既存の3自由度モデルに課した脚長軌道の拘束反力を、仮想仕事で逆算する。
+  // Q_Lは左右合計。実モータの位置制御や飽和を動力学へ戻す計算ではない。
+  const {length:L,velocity:Ld,acceleration:Ldd}=motion;
+  if(![L,Ld,Ldd,force,...s,...u].every(Number.isFinite)||L<.2||L>.4)
+    throw Error("逆動力学の入力が範囲外");
+  const p=data.parameters, t=s[0],w=s[1],ph=s[4],v=s[5],r=p.radius,h=p.body_height;
+  const deriv=dynamics(data,s,u,force,motion), sh=shape(motion);
+  // 速度1 m/sの幾何微分は、実際の伸縮速度が0でも dP/dL を取得できる。
+  const jac=shape({length:L,velocity:1,acceleration:0}).vel;
+  const ct=Math.cos(t),st=Math.sin(t), rot=(x,y)=>[ct*x-st*y,st*x+ct*y];
+  const delta=Math.acos(L/.440), deltaL=-1/(.440*Math.sin(delta));
+  let gross=0;
+  data.info.mass_terms.forEach(([m,, ,j],i)=>{
+    const body=i===data.info.mass_terms.length-1, [x,y]=rot(...sh.pos[i]);
+    const [vx,vy]=sh.vel[i], [ax,ay]=sh.acc[i];
+    const [lx,ly]=rot(ax-2*w*vy,ay+2*w*vx);
+    const [jx,jy]=rot(...jac[i]);
+    // 既存の非線形運動方程式と同じ絶対加速度に、脚長の位置ヤコビアンを掛ける。
+    const aX=(-r-y)*deriv[1]+deriv[3]+(body?h*Math.cos(ph)*deriv[5]-h*Math.sin(ph)*v*v:0)+lx-x*w*w;
+    const aY=x*deriv[1]+(body?-h*Math.sin(ph)*deriv[5]-h*Math.cos(ph)*v*v:0)+ly-y*w*w;
+    gross+=m*(jx*aX+jy*(aY+G))-(body?jx*force:0);
+    if(i<6){
+      const sign=i%2===0?1:-1;
+      gross+=j*sign*deltaL*(deriv[1]+sign*sh.deltaDD);
+    }
+  });
+  // CAD穴中心の距離と dℓ/dL。ばねは左右同一、摩擦・ヒステリシスなし。
+  // 作用範囲外を0 Nで置き換えると実装不能な姿勢を隠すため、補償後はnullにする。
+  const x=.220-.0095506,y=.0541644,c=Math.cos(2*delta),z=Math.sin(2*delta);
+  const ell=Math.hypot(x+.052*c,y-.052*z);
+  const compression=(p.spring_max_length-ell)/p.spring_stroke;
+  const dell=(-.104*(x*z+y*c)/ell)*deltaL;
+  const spring=p.spring_force===0?0:
+    compression>=0&&compression<=1?2*p.spring_force*(1+p.spring_progression*compression)*dell:null;
+  // L=.440 cosδ、α=θ+Pitch=(qA+qB)/2。片脚のJ^T[F,T]で関節出力を求める。
+  // 16:24は設計上の歯数。RS06出力軸基準の理想チェーン比のみ適用し、
+  // 内部減速比を再適用しない。実際のエンコーダ符号・原点・効率は未認定。
+  const ratio=16/24,d=.220*Math.sin(delta), hip=u[1]/2, alpha=s[0]+s[4];
+  const jointRates=[w+v+deltaL*Ld,w+v-deltaL*Ld];
+  const jointAngles=[alpha+delta,alpha-delta];
+  const map=F=>[-d*F/2+hip/2,d*F/2+hip/2];
+  const bare=map(gross), net=spring===null?null:map(gross-spring);
+  return {
+    grossLengthForceN:gross,springLengthForceN:spring,
+    netLengthForceN:spring===null?null:gross-spring,
+    springLengthM:ell,
+    idealChainRatio:ratio,
+    legAxes:jointRates.map((rate,i)=>({
+      jointAngleRad:jointAngles[i],jointSpeedRadS:rate,
+      jointTorqueNm:net===null?null:net[i],
+      idealMotorSpeedRadS:rate/ratio,
+      idealMotorTorqueNm:net===null?null:net[i]*ratio,
+      idealWithoutSpringNm:bare[i]*ratio
+    })),
+    // 仮想車輪座標は伸縮中のleg6相対エンコーダ座標ではない。
+    // 実車輪軸トルク・回転数やC620電流と見なさず、左右均等の仮想入力のみ返す。
+    virtualWheelEachNm:u[0]/2,physicalVerified:false
+  };
+}
 function rk4(data,s,u,force,lengthAt=null){
   const add=(x,k,f)=>x.map((v,i)=>v+f*k[i]);
   const at=t=>lengthAt?lengthAt(t):null;
@@ -96,6 +156,7 @@ class Simulation{
     return profile(this.segment.from,this.segment.to,this.segment.elapsed+offset,this.segment.duration);
   }
   get geometry(){return geometry(this.length);}
+  get actuatorDemand(){return actuatorDemand(this.data,this.s,this.applied,this.pushTicks>0?this.force:0,this.lengthAt());}
   get equilibrium(){return this.schedule?gainAt(this.schedule,this.length).eq:this.data.model.x_eq[0];}
   beginLength(){
     if(this.segment.elapsed>=this.segment.duration&&Math.abs(this.targetLength-this.length)>1e-9){
@@ -137,6 +198,6 @@ class Simulation{
     this.fallen=!this.s.every(Number.isFinite)||Math.abs(this.s[0]-this.equilibrium)>Math.PI/6||Math.abs(this.s[4])>Math.PI/6;
   }
 }
-const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt};
+const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt,actuatorDemand};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.BalanceRealtime=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
