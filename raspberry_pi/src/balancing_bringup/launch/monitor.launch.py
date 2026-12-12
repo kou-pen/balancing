@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 通常は受信監視。隔離試験だけ送信を含む一括起動。"""
+"""BOARD-PI-001: 通常は受信監視。明示停止モードまたは隔離試験を分離して起動。"""
 import json
 import os
 import subprocess
@@ -24,6 +24,7 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     shutdown_requested = False
     test_mode = LaunchConfiguration("isolated_operation_test")
+    stop_mode = LaunchConfiguration("physical_stop_only")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -36,9 +37,19 @@ def generate_launch_description():
 
     def configure_bench(context):
         selection = BenchSelection.from_strings(*(LaunchConfiguration(n).perform(context) for n in bench_names))
-        if selection is not None and IfCondition(test_mode).evaluate(context):
+        if selection is not None and (IfCondition(test_mode).evaluate(context) or IfCondition(stop_mode).evaluate(context)):
             raise RuntimeError("bench monitor is incompatible with operation test")
         return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters)]
+
+    def configure_stop(context):
+        interface = ""
+        if IfCondition(stop_mode).evaluate(context):
+            if IfCondition(test_mode).evaluate(context):
+                raise RuntimeError("physical stop and isolated operation test are exclusive")
+            interface = LaunchConfiguration("can_interface").perform(context)
+            if not interface:
+                raise RuntimeError("physical stop requires an explicit CAN interface")
+        return [SetLaunchConfiguration("stop_can_interface", interface)]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -158,6 +169,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("isolated_operation_test", default_value="false", choices=["false", "true"],
                               description="Artificial full-path test in isolated vcan namespace only"),
+        DeclareLaunchArgument("physical_stop_only", default_value="false", choices=["false", "true"],
+                              description="Explicit stop-only ROS service; no drive commands or Web operation"),
         DeclareLaunchArgument("bench_motor", default_value="off", choices=["off", "c620", "rs06"]),
         *[DeclareLaunchArgument(name, default_value="") for name in bench_names[1:]],
         DeclareLaunchArgument("can_interface", default_value="",
@@ -181,12 +194,14 @@ def generate_launch_description():
                                'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
                                'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'),
         OpaqueFunction(function=configure_bench),
+        OpaqueFunction(function=configure_stop),
         OpaqueFunction(function=check_test_environment),
         *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{
                  **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
+                 "stop_can_interface": ParameterValue(LaunchConfiguration("stop_can_interface"), value_type=str),
                  "enable_motion_test": ParameterValue(test_mode, value_type=bool),
                  # 人工試験用固定値。実機用上限ではない。
                  "motion_test_max_speed_mps": 1.0,

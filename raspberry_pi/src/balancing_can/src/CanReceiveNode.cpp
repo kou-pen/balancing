@@ -25,6 +25,11 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <linux/can.h>
+#include <linux/can/raw.h>
+#include <net/if.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace balancing::pi {
 namespace msg = balancing_interfaces::msg;
@@ -39,7 +44,49 @@ static_assert(static_cast<unsigned>(Operation::SelectSource) == Operate::Request
 static_assert(static_cast<unsigned>(Operation::EmergencyStop) == Operate::Request::EMERGENCY_STOP);
 using namespace std::chrono;
 
-/** @brief 通常は受信専用。明示試験モードで操作候補を生成するROSノード。
+namespace {
+// 停止専用SocketCAN送信口。任意CANフレームをROSトピックから受け付けない。
+// 非ブロッキングで一度だけ引き渡す。kernel受付はTX完了・物理停止ではない。
+class StopCanSocket final {
+public:
+    StopCanSocket()=default;
+    StopCanSocket(const StopCanSocket&)=delete;
+    StopCanSocket& operator=(const StopCanSocket&)=delete;
+    ~StopCanSocket() { if (fd_>=0) ::close(fd_); }
+
+    void open(const std::string& interface) {
+        const auto index=::if_nametoindex(interface.c_str());
+        if (!index) throw std::runtime_error("stop CAN interface not found");
+        fd_=::socket(PF_CAN,SOCK_RAW|SOCK_NONBLOCK|SOCK_CLOEXEC,CAN_RAW);
+        if (fd_<0) throw std::runtime_error("stop CAN socket failed");
+        // 受信・応答照合は既存のkernel timestamp付き受信ノードが所有する。
+        if (::setsockopt(fd_,SOL_CAN_RAW,CAN_RAW_FILTER,nullptr,0)<0)
+            throw std::runtime_error("stop CAN receive filter failed");
+        sockaddr_can addr{};
+        addr.can_family=AF_CAN;
+        addr.can_ifindex=static_cast<int>(index);
+        if (::bind(fd_,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))<0)
+            throw std::runtime_error("stop CAN bind failed");
+    }
+    bool enabled() const noexcept { return fd_>=0; }
+    bool submit(const CanFrame& frame) const noexcept {
+        if (!enabled() || !frame.extended ||
+            !(((frame.id==0x0440c802u || frame.id==0x0480c403u) && frame.dlc==2u) ||
+              (frame.id==0x0004fc01u && frame.dlc==0u))) return false;
+        can_frame raw{};
+        raw.can_id=frame.id|CAN_EFF_FLAG;
+        raw.len=frame.dlc;
+        std::copy_n(frame.data.begin(),frame.dlc,raw.data);
+        // EAGAIN/ENOBUFS/切断を含む失敗は返すだけ。再送ループは設けない。
+        return ::send(fd_,&raw,sizeof(raw),MSG_DONTWAIT)==static_cast<ssize_t>(sizeof(raw));
+    }
+private:
+    int fd_{-1};
+};
+}
+
+
+/** @brief 通常は受信専用。明示停止モードまたは隔離試験で操作を受け付けるROSノード。
  * @spec{BOARD-PI-001}
  * @spec{PROTO-REMOTE-001}
  * @spec{PROTO-PWR-001}
@@ -58,7 +105,18 @@ public:
         rcl_interfaces::msg::ParameterDescriptor testMode;
         testMode.read_only = true;
         testMode.description = "Artificial-frame test only; never connect to a CAN sender.";
-        const bool enableOperations = declare_parameter<bool>("enable_operation_test", false, testMode);
+        const bool enableTestOperations = declare_parameter<bool>("enable_operation_test", false, testMode);
+        rcl_interfaces::msg::ParameterDescriptor stopMode;
+        stopMode.read_only=true;
+        stopMode.description="Explicit stop-only SocketCAN interface; empty disables physical transmission.";
+        const auto stopInterface=declare_parameter<std::string>("stop_can_interface","",stopMode);
+        const bool enableMotion=declare_parameter<bool>("enable_motion_test",false,testMode);
+        if (!stopInterface.empty()) {
+            if (enableTestOperations || enableMotion)
+                throw std::invalid_argument("physical stop mode is exclusive with artificial tests");
+            stopSocket_.open(stopInterface);
+        }
+        const bool enableOperations=enableTestOperations || stopSocket_.enabled();
         responseAgeUs_ = enableOperations ? readAge("response_max_age_ms", 500) : 0;
         peer_ = PeerState({statusAgeUs_, responseAgeUs_});
         const auto start = clockPair();
@@ -78,11 +136,12 @@ public:
         left_ = create_publisher<msg::LegState>("robot/leg_left", observationQos);
         right_ = create_publisher<msg::LegState>("robot/leg_right", observationQos);
         target_ = create_publisher<msg::ControlTarget>("robot/control_target", observationQos);
-        // 試験用トピックはros2_socketcanのto_can_busと別名に固定する。
-        // 明示試験モード以外はpublisherもserviceも生成しない。
+        // 試験候補のトピックは人工試験だけ。実停止モードでは任意フレームの
+        // publisherを作らず、同じ型付き操作サービスから停止だけを送る。
         if (enableOperations) {
-            candidate_ = create_publisher<can_msgs::msg::Frame>("operation_frame_candidate",
-                rclcpp::QoS(1).reliable().durability_volatile());
+            if (enableTestOperations)
+                candidate_ = create_publisher<can_msgs::msg::Frame>("operation_frame_candidate",
+                    rclcpp::QoS(1).reliable().durability_volatile());
             result_ = create_publisher<msg::OperationResult>("robot/operation_result",
                 rclcpp::QoS(16).reliable().durability_volatile());
             operate_ = create_service<Operate>("robot/operate",
@@ -91,7 +150,7 @@ public:
                 });
         }
         // 速度候補は通常監視から分離し、明示した人工試験だけで購読・発行する。
-        if (declare_parameter<bool>("enable_motion_test", false, testMode)) {
+        if (enableMotion) {
             const auto age = readAge("motion_max_age_ms", 100);
             rcl_interfaces::msg::ParameterDescriptor limits;
             limits.read_only = true;
@@ -178,7 +237,7 @@ private:
             // 期限後に旧状態で次の非停止操作を許可しない。新しい状態報告を要求する。
             finishOperation(msg::OperationResult::TIMEOUT);
             invalidate(clock);
-        } else if (candidate_->get_subscription_count() == 0) {
+        } else if (candidate_ && candidate_->get_subscription_count() == 0) {
             // 試験用consumer消失は引渡し後の不明扱い。物理CAN障害通知ではない。
             finishOperation(msg::OperationResult::TRANSPORT_ERROR);
             invalidate(clock);
@@ -305,13 +364,17 @@ private:
             return;
         }
         const bool stop = isStopOperation(op);
+        if (stopSocket_.enabled() && !stop) {
+            res.detail="physical stop-only mode";
+            return;
+        }
         // 同時に一つの非停止要求だけを許可する。停止は旧要求の照合を取消す。
         if (!stop && pending_) {
             res.detail = "operation pending";
             return;
         }
         // 停止はDDSの発見状態に依存させない。ただし候補の送達は保証しない。
-        if (!stop && candidate_->get_subscription_count() == 0) {
+        if (!stop && (!candidate_ || candidate_->get_subscription_count() == 0)) {
             res.detail = "no test candidate consumer";
             return;
         }
@@ -338,25 +401,38 @@ private:
         candidate.dlc = frame->dlc;
         candidate.data = frame->data;
         // publish()の成功はテストトピックへの引渡しだけ。実CANのTX完了ではない。
+        // 実送信はROSフレームトピックを通さない。高速応答を失わないよう
+        // 送信直前を照合境界とし、kernel受付後にのみ要求を登録する。
+        const auto beforeSend=clockPair();
         try {
-            candidate_->publish(candidate);
+            if (stopSocket_.enabled()) {
+                if (!stopSocket_.submit(*frame)) {
+                    invalidate(checkedClock());
+                    res.detail="stop CAN kernel submission failed";
+                    publishStatus(clockPair().steadyUs);
+                    return;
+                }
+            } else {
+                candidate_->publish(candidate);
+            }
         } catch (const std::exception& e) {
             invalidate(checkedClock());
             res.detail = e.what();
             return;
         }
-        // 送信候補の引渡し後に単調時刻を採取。壁時計補正は次のcheckedClockで失効させる。
+        // 試験候補は引渡し後、実停止はsend直前の時刻を照合境界にする。
+        // 壁時計補正は次のcheckedClockで失効させる。
         // 枯渇後の停止は照合登録しない。再利用番号で古い応答を拾わないため。
-        const auto submitted = clockPair();
+        const auto submitted = stopSocket_.enabled() ? beforeSend : clockPair();
         const bool tracked = numbered && peer_.trackSubmitted(*frame, submitted.steadyUs);
         if (tracked) {
             pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
             res.request_id = id;
-            res.detail = "test candidate submitted";
+            res.detail = stopSocket_.enabled() ? "stop CAN kernel submitted; not TX completion" : "test candidate submitted";
         } else if (stop) {
             res.submission = Operate::Response::SUBMITTED_UNTRACKED;
-            res.detail = "test candidate submitted without response tracking";
+            res.detail = stopSocket_.enabled() ? "stop CAN kernel submitted without response tracking" : "test candidate submitted without response tracking";
         } else {
             // 通常は事前検査・単一executor・未使用番号で到達しない。
             // 既に引渡した候補をREJECTEDと偽らず、照合不能の終端を一回通知する。
@@ -509,6 +585,7 @@ private:
     std::int64_t lastMotionStampNs_{};
     rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr motionOut_;
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr motionIn_;
+    StopCanSocket stopSocket_;
     PeerState peer_;
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
