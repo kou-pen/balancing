@@ -32,6 +32,29 @@ function runRealtimeTests(api,models,schedule=null){
     sim.step();for(let i=0;i<2;i++)if(d.model.delay_ticks[i]>0)check(sim.applied[i]===0,"初期遅延");
     report.push({length:d.parameters.length,linearization_error:error,final_position:pos});
   }
+  // 静止時の必要軸力は位置エネルギーの長さ微分と一致する。
+  // 同じ式をコピーせず、CAD座標の中心差分で独立に検査する。
+  const d=models[1], L=d.parameters.length, eq=d.model.x_eq;
+  const motion={length:L,velocity:0,acceleration:0};
+  const potential=l=>d.info.mass_terms.reduce((sum,[m],i)=>{
+    const [x,y]=api.geometry(l).offsets[i];
+    return sum+m*9.80665*(Math.sin(eq[0])*x+Math.cos(eq[0])*y);
+  },0);
+  const eps=1e-6;
+  const expected=(potential(L+eps)-potential(L-eps))/(2*eps)/2;
+  const noSpring=api.motorDemand(d,eq,[0,0],motion,0,{spring:false});
+  check(Math.abs(noSpring.requiredForce-expected)<1e-5,"軸力の位置エネルギー微分");
+  const m=api.motorDemand(d,eq,[2,4],motion,0,{spring:false,legRatio:1.5,wheelRatio:19.2,wheelTorquePerAmp:.5});
+  check(m.axes.length===6&&m.axes.every(a=>Number.isFinite(a.motorTorque)),"6軸トルク");
+  check(Math.abs(m.axes[0].jointTorque+m.axes[1].jointTorque-2)<1e-10,"仮想脚トルク配分");
+  check(Math.abs(m.axes[0].motorTorque*1.5-m.axes[0].jointTorque)<1e-10,"減速比");
+  check(Math.abs(m.axes[4].rotorTorque*19.2-1)<1e-10&&m.axes[4].current===2,"車輪ロータ/電流換算");
+  const withSpring=api.motorDemand(d,eq,[0,0],motion,0,{spring:true});
+  check(withSpring.springOK&&Math.abs(withSpring.motorForce+withSpring.springSupport-withSpring.requiredForce)<1e-10,"ばね二重計上なし");
+  const moving=api.motorDemand(d,eq,[0,0],{length:L,velocity:.04,acceleration:.1},0,{spring:false});
+  const power=moving.axes[0].motorTorque*moving.axes[0].motorSpeed+moving.axes[1].motorTorque*moving.axes[1].motorSpeed;
+  check(Math.abs(power-moving.motorForce*.04)<1e-9,"理想伝達の仕事率保存");
+  report.push({length:L,static_force_each:noSpring.requiredForce,spring_support_each:withSpring.springSupport,rs06_static_with_spring:withSpring.axes.slice(0,2).map(a=>a.motorTorque)});
   if(schedule){
     // 可変長式はLdot=Lddot=0で元の固定長式に戻り、リンク寸法も一致する。
     for(const d of models){
