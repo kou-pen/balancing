@@ -9,6 +9,13 @@
 <label for="length">初期脚長 <b id="lengthValue">300</b> mm</label><input id="length" type="range" min="200" max="400" step="5" value="300">
 <label for="theta">初期脚角偏差 [deg]</label><input id="theta" type="number" min="-15" max="15" step="1" value="3">
 <label for="pitch">初期Pitch [deg]</label><input id="pitch" type="number" min="-15" max="15" step="1" value="3">
+<details><summary class="muted">機体質量・重心の候補設定</summary>
+<label>CAD総質量 [kg]（空欄は既存値）<input id="cadMass" type="number" min="0" step=".01" placeholder="10.33425"></label>
+<label>追加電装質量 [kg]<input id="electricalMass" type="number" min="0" step=".01" placeholder="3"></label>
+<label>追加部材質量 [kg]<input id="hardwareMass" type="number" min="0" step=".01" placeholder="0.5"></label>
+<label>腰軸からの車体重心高さ [m]（上が正）<input id="bodyHeight" type="number" step=".001" placeholder="-0.05"></label>
+<label>車体Pitch慣性 [kg m²]<input id="bodyInertia" type="number" min=".0001" step=".001" placeholder="0.22"></label>
+<p class="muted">完成後の計測値とCADの配分に合わせて変更。総質量だけで重心・慣性を確定しない。</p></details>
 <div class="buttons" style="margin-top:12px"><button class="primary" id="apply">モデル更新・リセット</button><button id="reset">初期姿勢</button></div>
 <p class="muted">初期条件の更新はリセット。走行中の伸縮は下の目標脚長で操作します。</p></div>
 <div class="panel"><h2>操作</h2>
@@ -21,7 +28,7 @@
 <label for="force">外力 <b id="forceValue">15</b> N / 200 ms</label><input id="force" type="range" min="0" max="40" step="1" value="15">
 <div class="buttons"><button data-push="-1">← 押す</button><button data-push="1">押す →</button></div>
 <p class="muted">キーボード A/D：後退/前進、S：停止、Space：一時停止</p></div>
-<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定し、実モータの伸縮力・飽和・接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
+<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定。必要力・理想モータトルクを逆算するが、飽和・接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
 </aside><section>
 <div class="panel"><div class="row"><h2>側面ライブビュー</h2><span id="status" role="status">モデル準備中</span></div>
 <canvas id="scene" aria-label="六節リンク機体の側面ライブビュー"></canvas>
@@ -29,7 +36,14 @@
 <div class="stats"><div class="stat"><small>現在脚長 [mm]</small><b id="lengthStat">—</b></div><div class="stat"><small>伸縮速度 [mm/s]</small><b id="lengthVelStat">—</b></div><div class="stat"><small>時間 [s]</small><b id="time">—</b></div><div class="stat"><small>Pitch [deg]</small><b id="pitchStat">—</b></div><div class="stat"><small>脚角偏差 [deg]</small><b id="thetaStat">—</b></div><div class="stat"><small>地面速度 [m/s]</small><b id="velStat">—</b></div><div class="stat"><small>地面位置 [m]</small><b id="posStat">—</b></div><div class="stat"><small>合計トルク [Nm]</small><b id="torqueStat" style="font-size:16px">—</b></div></div>
 <div class="muted" id="modelInfo"></div></div>
 <div class="panel"><h2>姿勢履歴（直近10秒）</h2><canvas id="plot" aria-label="Pitchと脚角偏差の時系列"></canvas><div class="legend"><span style="--c:#70d7b5">Pitch</span><span style="--c:#5cb9e5">脚角偏差</span><span style="--c:#f3b96f">速度指令・実速度は上の数値</span></div></div>
-</section></main>
+<div class="panel"><h2>6軸モータ要求量（未認定・理想伝達）</h2>
+<div class="stats"><div class="stat"><small>片脚必要軸力 [N]</small><b id="axialForce">—</b></div><div class="stat"><small>片脚ばね補助力 [N]</small><b id="springForce">—</b></div><div class="stat"><small>片脚モータ負担軸力 [N]</small><b id="motorForce">—</b></div></div>
+<div class="row" style="flex-wrap:wrap"><label>RS06 外部減速比（モータ/関節）<input id="legRatio" type="number" min=".01" step=".01" value="1.5"></label>
+<label>M3508 ロータ/車輪比（未設定可）<input id="wheelRatio" type="number" min=".01" step=".01" placeholder="未測定"></label>
+<label>車輪トルク/A [Nm/A]（未設定可）<input id="wheelKt" type="number" min=".001" step=".001" placeholder="未測定"></label>
+<label><input id="springEnabled" type="checkbox" checked> ガスばね候補を考慮</label></div>
+<div style="overflow:auto"><table style="width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums"><thead><tr><th style="text-align:left">軸</th><th>関節/車輪 Nm</th><th>出力軸 Nm</th><th>ロータ Nm</th><th>出力軸 rpm</th><th>ロータ rpm</th><th>電流 A</th></tr></thead><tbody id="motorRows"></tbody></table></div>
+<p class="muted" id="motorNote"></p><p class="muted">RS06は16:24の設計値を初期値とし、内部ギヤ後の出力軸トルクを表示。M3508は車輪直結の出力軸を仮定。ロータ比・Nm/Aは未測定なら空欄。左右同値、符号は機構座標基準。飽和・損失・バックラッシュは未反映。伸縮中の車輪速度は仮想座標による参考値。</p></div></section></main>
 <script src="/realtime_balance.js"></script>
 <script>
 "use strict";
@@ -47,7 +61,11 @@ async function load(){
   try{
     const [theta,pitch]=angles();
     // 既存のCAD・LQR計算を利用。PR182固定ゲイン調整のQ/Rを初期値とする。
-    const response=await fetch("/api/calculate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({length:Number($("length").value)/1000,theta_error_deg:theta,pitch_error_deg:pitch,q_position:300,r_wheel:4,r_hip:4})});
+    const parameters={length:Number($("length").value)/1000,theta_error_deg:theta,pitch_error_deg:pitch,q_position:300,r_wheel:4,r_hip:4};
+    for(const [id,key] of [["cadMass","cad_mass"],["electricalMass","electrical"],["hardwareMass","hardware"],["bodyHeight","body_height"],["bodyInertia","body_inertia"]]){
+      if($(id).value!=="")parameters[key]=Number($(id).value);
+    }
+    const response=await fetch("/api/calculate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(parameters)});
     const data=await response.json();if(!response.ok)throw Error(data.error||"モデル計算に失敗");
     $("status").textContent="脚長別ゲインを計算中";
     const sr=await fetch("/api/schedule",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parameters:data.parameters,schedule:{step_mm:10}})});
@@ -85,6 +103,15 @@ function draw(){
   $("time").textContent=t.toFixed(2);$("pitchStat").textContent=(phi*rad).toFixed(2);$("thetaStat").textContent=th.toFixed(2);
   $("velStat").textContent=(s[3]-p.radius*s[1]).toFixed(3);$("posStat").textContent=x.toFixed(3);
   $("torqueStat").textContent=sim.applied.map(x=>x.toFixed(2)).join(" / ");
+  try {
+    const optional=id=>$(id).value===""?null:Number($(id).value);
+    const m=BalanceRealtime.motorDemand(sim.data,s,sim.applied,sim.lengthAt(),sim.appliedForce,{legRatio:Number($("legRatio").value),wheelRatio:optional("wheelRatio"),wheelTorquePerAmp:optional("wheelKt"),spring:$("springEnabled").checked});
+    const fmt=x=>x==null?"—":x.toFixed(2);
+    $("axialForce").textContent=fmt(m.requiredForce);$("springForce").textContent=fmt(m.springSupport);$("motorForce").textContent=fmt(m.motorForce);
+    $("motorRows").innerHTML=m.axes.map(a=>'<tr><td style="text-align:left;padding:6px">'+a.name+'</td>'+[a.jointTorque,a.motorTorque,a.rotorTorque,a.motorSpeed==null?null:a.motorSpeed*60/(2*Math.PI),a.rotorSpeed==null?null:a.rotorSpeed*60/(2*Math.PI),a.current].map(v=>'<td style="padding:6px">'+fmt(v)+'</td>').join("")+'</tr>').join("");
+    $("motorNote").textContent=m.springOK?"理想軌道に必要な負荷の推定。実機指令値ではない。":"ばね候補ストローク外：脚モータ負荷は算出不可。";
+  }catch(e){$("motorRows").textContent="";for(const id of ["axialForce","springForce","motorForce"])$(id).textContent="—";$("motorNote").textContent=e.message;}
+
   $("status").textContent=sim.fallen?"転倒・範囲外":loading?"計算中":running?(sim.saturated?"実行中 / 飽和":"実行中"):"一時停止";
   if(!history.length||t-history.at(-1)[0]>=.02)history.push([t,phi*rad,th]);
   while(history.length&&history[0][0]<t-10)history.shift();

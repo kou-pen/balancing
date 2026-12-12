@@ -33,10 +33,15 @@ function shape(motion){
   return {pos:geometryBasis(c,z).offsets,vel:geometryBasis(cd,zd).offsets,acc:geometryBasis(cdd,zdd).offsets,
     deltaDD:-cdd/z-c*cd*cd/(z*z*z)};
 }
-function dynamics(data,s,u,force=0,motion=null){
+function dynamics(data,s,u,force=0,motion=null,demand=null){
   const p=data.parameters,r=p.radius, h=p.body_height, t=s[0], w=s[1], ph=s[4], v=s[5];
   const M=Array.from({length:3},()=>[0,0,0]), rhs=[u[1],u[0]/r,u[1]];
   const terms=data.info.mass_terms, sh=motion?shape(motion):null;
+  // Lは従来どおり既知軌道。第4行の逆動力学からその軌道に必要な力を求める。
+  // Lの運動方程式を積分するわけではなく、モータ飽和で軌道は変化しない。
+  const dL=demand?shape({length:motion?motion.length:p.length,velocity:1,acceleration:0}).vel:null;
+  const row=[0,0,0];let lengthBias=0;
+  const deltaL=demand?-1/Math.sqrt(.440**2-(motion?motion.length:p.length)**2):0;
   // q=[θ,x_b,φ]、車輪地面位置=x_b-rθ。各質点のJとJdot*qdotを
   // 現在角度で再計算し、重力と遠心項を含む非線形運動方程式を解く。
   terms.forEach(([m,px,py,j],i)=>{
@@ -54,13 +59,52 @@ function dynamics(data,s,u,force=0,motion=null){
       if(body)rhs[k]+=Jx[k]*force; // 外力は車体重心に前後方向
       for(let l=0;l<3;l++)M[k][l]+=m*(Jx[k]*Jx[l]+Jy[k]*Jy[l]);
     }
+    if(demand){
+      const [lx0,ly0]=dL[i], JLx=ct*lx0-st*ly0,JLy=st*lx0+ct*ly0;
+      for(let k=0;k<3;k++)row[k]+=m*(JLx*Jx[k]+JLy*Jy[k]);
+      lengthBias+=m*(JLx*cx+JLy*(cy+G))-(body?JLx*force:0);
+      if(i<6){
+        const k=[1,-1,1,-1,1,-1][i]*deltaL;
+        row[0]+=j*k;
+        lengthBias+=j*k*[1,-1,1,-1,1,-1][i]*(sh?sh.deltaDD:0);
+      }
+    }
     M[0][0]+=j;
     // leg1/3/5 は θ+δ、leg2/4/6 は θ−δ。個別リンクの角加速度の反作用。
     if(sh&&i<6)rhs[0]-=j*[1,-1,1,-1,1,-1][i]*sh.deltaDD;
   });
   M[2][2]+=p.body_inertia;
   const spin=[-1,1/r,0];for(let k=0;k<3;k++)for(let l=0;l<3;l++)M[k][l]+=2*p.wheel_inertia*spin[k]*spin[l];
-  const a=solve3(M,rhs);return [s[1],a[0],s[3],a[1],s[5],a[2]];
+  const a=solve3(M,rhs);
+  if(demand)demand.axialForceTotal=lengthBias+row.reduce((sum,v,k)=>sum+v*a[k],0);
+  return [s[1],a[0],s[3],a[1],s[5],a[2]];
+}
+// 既存C++ LegKinematics::virtualToJointTorque / MotorCommandと同じ
+// 理想伝達比・仮想仕事の符号。左右対称、実機の符号/原点/効率は未設定。
+function motorDemand(data,s,u,motion,force=0,config={}){
+  const L=motion.length, d=Math.acos(L/.440), dl=.220*Math.sin(d);
+  const {legRatio=24/16,wheelRatio=null,wheelTorquePerAmp=null,spring=true}=config;
+  if(!Number.isFinite(legRatio)||legRatio<=0||
+    (wheelRatio!==null&&(!Number.isFinite(wheelRatio)||wheelRatio<=0))||
+    (wheelTorquePerAmp!==null&&(!Number.isFinite(wheelTorquePerAmp)||wheelTorquePerAmp<=0)))throw Error("伝達比・換算係数が不正");
+  const inverse={};dynamics(data,s,u,force,motion,inverse);
+  const p=data.parameters, x=.220-.0095506,y=.0541644,c=Math.cos(2*d),z=Math.sin(2*d);
+  const ell=Math.hypot(x+.052*c,y-.052*z), comp=(p.spring_max_length-ell)/p.spring_stroke;
+  const springOK=!spring||(comp>=0&&comp<=1);
+  const springSupport=spring?springOK?p.spring_force*(1+p.spring_progression*comp)*(.104*(x*z+y*c)/ell)/(.440*Math.sin(d)):null:0;
+  const requiredForce=inverse.axialForceTotal/2;
+  const motorForce=springOK?requiredForce-springSupport:null;
+  const joint=motorForce===null?null:[u[1]/4-dl*motorForce,u[1]/4+dl*motorForce];
+  const deltaRate=-motion.velocity/(.440*Math.sin(d));
+  const rates=[s[1]+s[5]+deltaRate,s[1]+s[5]-deltaRate];
+  const wheelOutput=u[0]/2;
+  return {requiredForce,springSupport,motorForce,springOK,springLength:ell,
+    axes:[...rates.map((v,i)=>({name:"左脚"+["A","B"][i],jointTorque:joint?.[i]??null,motorTorque:joint?joint[i]/legRatio:null,motorSpeed:v*legRatio})),
+          ...rates.map((v,i)=>({name:"右脚"+["A","B"][i],jointTorque:joint?.[i]??null,motorTorque:joint?joint[i]/legRatio:null,motorSpeed:v*legRatio})),
+          ...["左車輪","右車輪"].map(name=>({name,jointTorque:wheelOutput,motorTorque:wheelOutput,
+            rotorTorque:wheelRatio===null?null:wheelOutput/wheelRatio,
+            motorSpeed:s[3]/p.radius, rotorSpeed:wheelRatio===null?null:s[3]/p.radius*wheelRatio,
+            current:wheelTorquePerAmp===null?null:wheelOutput/wheelTorquePerAmp}))]};
 }
 function rk4(data,s,u,force,lengthAt=null){
   const add=(x,k,f)=>x.map((v,i)=>v+f*k[i]);
@@ -109,7 +153,7 @@ class Simulation{
     this.length=this.data.parameters.length;this.targetLength=this.length;this.segment={from:this.length,to:this.length,elapsed:0,duration:0};
     this.s=[...this.data.model.x_eq];this.s[0]+=theta*Math.PI/180;this.s[4]+=pitch*Math.PI/180;
     this.tick=0;this.ref=this.s[2];this.held=[0,0];this.applied=[0,0];this.fallen=false;this.saturated=false;this.force=0;this.pushTicks=0;
-    this.queues=this.data.model.delay_ticks.map(n=>Array(n).fill(0));
+    this.queues=this.data.model.delay_ticks.map(n=>Array(n).fill(0));this.appliedForce=0;
   }
   push(n){this.force=n;this.pushTicks=100;}
   step(speed=0,control=true){
@@ -128,7 +172,8 @@ class Simulation{
       if(i===0||this.tick%2===0)this.held[i]=clip(req[i],d.model.torque_limits[i]);
       this.queues[i].push(this.held[i]);this.applied[i]=this.queues[i].shift();
     }
-    this.s=rk4(d,s,this.applied,this.pushTicks>0?this.force:0,this.schedule?t=>this.lengthAt(t):null);
+    this.appliedForce=this.pushTicks>0?this.force:0;
+    this.s=rk4(d,s,this.applied,this.appliedForce,this.schedule?t=>this.lengthAt(t):null);
     this.segment.elapsed=Math.min(this.segment.duration,this.segment.elapsed+DT);
     this.length=this.lengthAt().length;
     if(this.pushTicks>0)this.pushTicks--;
@@ -137,6 +182,6 @@ class Simulation{
     this.fallen=!this.s.every(Number.isFinite)||Math.abs(this.s[0]-this.equilibrium)>Math.PI/6||Math.abs(this.s[4])>Math.PI/6;
   }
 }
-const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt};
+const api={DT,dynamics,rk4,Simulation,geometry,profile,gainAt,motorDemand};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.BalanceRealtime=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
