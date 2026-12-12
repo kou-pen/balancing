@@ -16,6 +16,7 @@
 <label>腰軸からの車体重心高さ [m]（上が正）<input id="bodyHeight" type="number" step=".001" placeholder="-0.05"></label>
 <label>車体Pitch慣性 [kg m²]<input id="bodyInertia" type="number" min=".0001" step=".001" placeholder="0.22"></label>
 <p class="muted">完成後の計測値とCADの配分に合わせて変更。総質量だけで重心・慣性を確定しない。</p></details>
+<details open><summary class="muted">伸縮の動力学モード</summary><label><input id="forceMode" type="checkbox"> モータトルク制限で実脚長を計算</label><label>RS06出力軸の仮定上限 [Nm]（各軸）<input id="motorLimit" type="number" min=".01" step=".1" placeholder="比較用の数値を入力"></label><p class="muted">モデル更新時に下の減速比とばね設定を固定。200〜400mmは数学域であり、境界に達すると計算停止する場合があります。</p></details>
 <div class="buttons" style="margin-top:12px"><button class="primary" id="apply">モデル更新・リセット</button><button id="reset">初期姿勢</button></div>
 <p class="muted">初期条件の更新はリセット。走行中の伸縮は下の目標脚長で操作します。</p></div>
 <div class="panel"><h2>操作</h2>
@@ -24,17 +25,17 @@
 <div class="buttons"><button data-speed="-.3">後退</button><button data-speed="0">停止</button><button data-speed=".3">前進</button></div>
 <label for="targetLength">目標脚長 <b id="targetValue">300</b> mm</label><input id="targetLength" type="range" min="200" max="400" step="5" value="300">
 <div class="buttons"><button data-length="200">縮む</button><button data-length="300">中間</button><button data-length="400">伸びる</button></div>
-<p class="muted">最大80 mm/sの仮想伸縮。途中で変更した目標は現在の伸縮区間が終わってから反映。</p>
+<p class="muted">参照軌道は最大80 mm/s。力駆動時の実脚速度は別計算。途中で変更した目標は現在の伸縮区間が終わってから反映。</p>
 <label for="force">外力 <b id="forceValue">15</b> N / 200 ms</label><input id="force" type="range" min="0" max="40" step="1" value="15">
 <div class="buttons"><button data-push="-1">← 押す</button><button data-push="1">押す →</button></div>
 <p class="muted">キーボード A/D：後退/前進、S：停止、Space：一時停止</p></div>
-<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。脚長は理想アクチュエータで指定。必要力・理想モータトルクを逆算するが、飽和・接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
+<div class="warn">実機未認定のCAD候補。左右対称・剛体・滑りなし。理想軌道モードと候補トルク上限付き力駆動モードを選べます。接触は未評価。接触/転倒後の挙動、実機軸別制限、Roll/Yawは未モデル化。実機CAN接続なし。</div>
 </aside><section>
 <div class="panel"><div class="row"><h2>側面ライブビュー</h2><span id="status" role="status">モデル準備中</span></div>
 <canvas id="scene" aria-label="六節リンク機体の側面ライブビュー"></canvas>
 <div class="legend" style="margin-top:8px"><span style="--c:#5cb9e5">リンク1・4</span><span style="--c:#73a7cb">リンク2・3・5・6</span><span style="--c:#f3b96f">ガススプリング</span><span style="--c:#70d7b5">車体重心</span></div>
 <div class="stats"><div class="stat"><small>現在脚長 [mm]</small><b id="lengthStat">—</b></div><div class="stat"><small>伸縮速度 [mm/s]</small><b id="lengthVelStat">—</b></div><div class="stat"><small>時間 [s]</small><b id="time">—</b></div><div class="stat"><small>Pitch [deg]</small><b id="pitchStat">—</b></div><div class="stat"><small>脚角偏差 [deg]</small><b id="thetaStat">—</b></div><div class="stat"><small>地面速度 [m/s]</small><b id="velStat">—</b></div><div class="stat"><small>地面位置 [m]</small><b id="posStat">—</b></div><div class="stat"><small>合計トルク [Nm]</small><b id="torqueStat" style="font-size:16px">—</b></div></div>
-<div class="muted" id="modelInfo"></div></div>
+<div class="muted" id="modelInfo"></div><div class="muted" id="forceInfo"></div></div>
 <div class="panel"><h2>姿勢履歴（直近10秒）</h2><canvas id="plot" aria-label="Pitchと脚角偏差の時系列"></canvas><div class="legend"><span style="--c:#70d7b5">Pitch</span><span style="--c:#5cb9e5">脚角偏差</span><span style="--c:#f3b96f">速度指令・実速度は上の数値</span></div></div>
 <div class="panel"><h2>6軸モータ要求量（未認定・理想伝達）</h2>
 <div class="stats"><div class="stat"><small>片脚必要軸力 [N]</small><b id="axialForce">—</b></div><div class="stat"><small>片脚ばね補助力 [N]</small><b id="springForce">—</b></div><div class="stat"><small>片脚モータ負担軸力 [N]</small><b id="motorForce">—</b></div></div>
@@ -43,7 +44,7 @@
 <label>車輪トルク/A [Nm/A]（未設定可）<input id="wheelKt" type="number" min=".001" step=".001" placeholder="未測定"></label>
 <label><input id="springEnabled" type="checkbox" checked> ガスばね候補を考慮</label></div>
 <div style="overflow:auto"><table style="width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums"><thead><tr><th style="text-align:left">軸</th><th>関節/車輪 Nm</th><th>出力軸 Nm</th><th>ロータ Nm</th><th>出力軸 rpm</th><th>ロータ rpm</th><th>電流 A</th></tr></thead><tbody id="motorRows"></tbody></table></div>
-<p class="muted" id="motorNote"></p><p class="muted">RS06は16:24の設計値を初期値とし、内部ギヤ後の出力軸トルクを表示。M3508は車輪直結の出力軸を仮定。ロータ比・Nm/Aは未測定なら空欄。左右同値、符号は機構座標基準。飽和・損失・バックラッシュは未反映。伸縮中の車輪速度は仮想座標による参考値。</p></div></section></main>
+<p class="muted" id="motorNote"></p><p class="muted">RS06は16:24の設計値を初期値とし、内部ギヤ後の出力軸トルクを表示。M3508は車輪直結の出力軸を仮定。ロータ比・Nm/Aは未測定なら空欄。左右同値、符号は機構座標基準。力駆動モードのみ仮定トルク上限を反映。損失・バックラッシュは未反映。伸縮中の車輪速度は仮想座標による参考値。</p></div></section></main>
 <script src="/realtime_balance.js"></script>
 <script>
 "use strict";
@@ -71,7 +72,7 @@ async function load(){
     const sr=await fetch("/api/schedule",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({parameters:data.parameters,schedule:{step_mm:10}})});
     const schedule=await sr.json();if(!sr.ok)throw Error(schedule.error||"ゲインスケジュール計算に失敗");
     if(token!==version)return;
-    sim=new BalanceRealtime.Simulation(data,schedule);sim.reset(theta,pitch);history=[];setSpeed(0);setLength(Math.round(sim.length*1000));
+    sim=$("forceMode").checked?new BalanceRealtime.ForceDrivenSimulation(data,schedule,{legRatio:Number($("legRatio").value),motorLimit:Number($("motorLimit").value),spring:$("springEnabled").checked}):new BalanceRealtime.Simulation(data,schedule);sim.reset(theta,pitch);history=[];setSpeed(0);setLength(Math.round(sim.length*1000));
     $("modelInfo").textContent="脚長 "+Math.round(data.parameters.length*1000)+" mm / 質量 "+data.info.total_mass.toFixed(2)+" kg / LQR理想極半径 "+data.pole_radius.toFixed(6)+" / 脚長別LQR・未認定候補";
   }catch(e){sim=null;$("status").textContent=e.message;}
   finally{loading=false;$("apply").disabled=false;$("run").disabled=!sim;draw();}
@@ -105,14 +106,15 @@ function draw(){
   $("torqueStat").textContent=sim.applied.map(x=>x.toFixed(2)).join(" / ");
   try {
     const optional=id=>$(id).value===""?null:Number($(id).value);
-    const m=BalanceRealtime.motorDemand(sim.data,s,sim.applied,sim.lengthAt(),sim.appliedForce,{legRatio:Number($("legRatio").value),wheelRatio:optional("wheelRatio"),wheelTorquePerAmp:optional("wheelKt"),spring:$("springEnabled").checked});
+    const m=BalanceRealtime.motorDemand(sim.data,s,sim.applied,sim.lengthAt(),sim.appliedForce,{legRatio:sim.config?.legRatio??Number($("legRatio").value),wheelRatio:optional("wheelRatio"),wheelTorquePerAmp:optional("wheelKt"),spring:sim.config?.spring??$("springEnabled").checked});
     const fmt=x=>x==null?"—":x.toFixed(2);
     $("axialForce").textContent=fmt(m.requiredForce);$("springForce").textContent=fmt(m.springSupport);$("motorForce").textContent=fmt(m.motorForce);
     $("motorRows").innerHTML=m.axes.map(a=>'<tr><td style="text-align:left;padding:6px">'+a.name+'</td>'+[a.jointTorque,a.motorTorque,a.rotorTorque,a.motorSpeed==null?null:a.motorSpeed*60/(2*Math.PI),a.rotorSpeed==null?null:a.rotorSpeed*60/(2*Math.PI),a.current].map(v=>'<td style="padding:6px">'+fmt(v)+'</td>').join("")+'</tr>').join("");
-    $("motorNote").textContent=m.springOK?"理想軌道に必要な負荷の推定。実機指令値ではない。":"ばね候補ストローク外：脚モータ負荷は算出不可。";
+    $("motorNote").textContent=sim.config?"動力学による逆算参考値。実際に適用した軸トルクは上の実軸表示。":"理想軌道に必要な負荷の推定。実機指令値ではない。";if(!m.springOK)$("motorNote").textContent="ばね候補ストローク外：脚モータ負荷は算出不可。";
   }catch(e){$("motorRows").textContent="";for(const id of ["axialForce","springForce","motorForce"])$(id).textContent="—";$("motorNote").textContent=e.message;}
 
-  $("status").textContent=sim.fallen?"転倒・範囲外":loading?"計算中":running?(sim.saturated?"実行中 / 飽和":"実行中"):"一時停止";
+  $("forceInfo").textContent=sim.config?"力駆動 / 参照 "+(sim.referenceAt().length*1000).toFixed(1)+" mm / 追従誤差 "+((sim.length-sim.referenceAt().length)*1000).toFixed(1)+" mm / RS06 A/B 要求 "+sim.requestedMotor.slice(1).map(x=>x.toFixed(2)).join(" / ")+" Nm・適用 "+sim.appliedMotor.slice(1).map(x=>x.toFixed(2)).join(" / ")+" Nm / 上限 "+sim.config.motorLimit+" Nm（左右同値・仮定）":"理想軌道モード（軸飽和で脚長は変化しない）";
+  $("status").textContent=sim.fallen?(sim.failure||"転倒・範囲外"):loading?"計算中":running?(sim.saturated?"実行中 / 飽和":"実行中"):"一時停止";
   if(!history.length||t-history.at(-1)[0]>=.02)history.push([t,phi*rad,th]);
   while(history.length&&history[0][0]<t-10)history.shift();
   const [pc,pw,ph]=canvas("plot"),left=40,top=12,bottom=ph-25;
