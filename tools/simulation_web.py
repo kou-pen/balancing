@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from physical_candidate import DEFAULTS, calculate
 from gain_schedule import DEFAULT_SCHEDULE, calculate_schedule
+from spatial_balance import simulate, SCENARIOS
 
 PAGE=Path(__file__).with_name("simulation_web.html")
 class Handler(BaseHTTPRequestHandler):
@@ -23,11 +24,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path=="/": self.send(200,PAGE.read_bytes(),"text/html; charset=utf-8")
         elif self.path=="/realtime": self.send(200,PAGE.with_name("realtime_balance.html").read_bytes(),"text/html; charset=utf-8")
         elif self.path=="/realtime_balance.js": self.send(200,PAGE.with_name("realtime_balance.js").read_bytes(),"text/javascript; charset=utf-8")
+        elif self.path=="/spatial": self.send(200,PAGE.with_name("spatial_balance.html").read_bytes(),"text/html; charset=utf-8")
+        elif self.path=="/spatial_balance_view.js": self.send(200,PAGE.with_name("spatial_balance_view.js").read_bytes(),"text/javascript; charset=utf-8")
         elif self.path=="/api/defaults": self.json(200,DEFAULTS)
         elif self.path=="/api/schedule-defaults": self.json(200,DEFAULT_SCHEDULE)
         else: self.json(404,{"error":"not found"})
     def do_POST(self):
-        if self.path not in ("/api/calculate","/api/schedule"):
+        if self.path not in ("/api/calculate","/api/schedule","/api/spatial"):
             self.json(404,{"error":"not found"}); return
         # 外部ページからのフォーム送信や大きな入力を受けない。CORSは許可しない。
         if self.headers.get("Content-Type","").split(";")[0]!="application/json":
@@ -36,7 +39,15 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=16384: raise ValueError("入力サイズ範囲外")
             data=json.loads(self.rfile.read(n))
-            if self.path=="/api/schedule":
+            if self.path=="/api/spatial":
+                if not isinstance(data,dict) or set(data)-{"scenario","duration","speed_mps"} or "scenario" not in data or not isinstance(data["scenario"],str) or data["scenario"] not in SCENARIOS:
+                    raise ValueError("指定シナリオのみ")
+                duration=data.get("duration",4.)
+                speed=data.get("speed_mps",.18)
+                if type(duration) not in (int,float) or type(speed) not in (int,float) or not 4<=duration<=8:
+                    raise ValueError("時間4〜8s、速度0〜0.5m/s")
+                result=simulate(data["scenario"],duration=duration,speed_mps=speed)
+            elif self.path=="/api/schedule":
                 if not isinstance(data,dict) or set(data)!={"parameters","schedule"}:
                     raise ValueError("parameters と schedule が必要")
                 result=calculate_schedule(data["parameters"],data["schedule"])
