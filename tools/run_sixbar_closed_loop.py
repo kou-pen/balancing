@@ -12,7 +12,11 @@ def main():
     parser.add_argument("--cycle",action="store_true",help="StateEstimator・ControlCycleの数学検証")
     parser.add_argument("--fixed-motion",action="store_true",help="固定K_300による前後走行・停止の数学検証")
     parser.add_argument("--tuned-motion",action="store_true",help="Q/R探索選定候補によるホスト走行検証")
+    parser.add_argument("--nonlinear",action="store_true",help="通常C++制御器と4自由度非線形プラントの結合")
     args=parser.parse_args()
+    if args.nonlinear and (args.fixed_motion or args.tuned_motion):
+        parser.error("--nonlinear and linear motion options are mutually exclusive")
+    if args.nonlinear: args.cycle=True
     if args.tuned_motion: args.fixed_motion=True
     if args.fixed_motion: args.cycle=True
     # 共通テーブル生成・既存の単体試験を先に実施。
@@ -44,6 +48,26 @@ def main():
         gain=tuning["selected_gain"]
         print("TUNED SIL weights",tuning["candidates"][tuning["selected"]]["weights"],flush=True)
     (BUILD/"sixbar_fixed_gain.inc").write_text("constexpr float fixedGain[13]={"+",".join(f(v) for v in (*gain[0],*gain[1],nominal.equilibrium_state[0]))+"};\n")
+    # 同じCAD候補の質量項を4自由度プラントへ渡す。数値は全てホスト専用。
+    import math
+    models=[]
+    for length in (.25,.30,.35):
+        p,model,info=derive({"length":length})
+        eq=model["x_eq"][0]
+        def potential(l):
+            _,_,v=derive({"length":l})
+            return sum(m*9.80665*(math.sin(eq)*x+math.cos(eq)*y) for m,x,y,_ in v["mass_terms"])
+        support=(potential(length+1e-6)-potential(length-1e-6))/4e-6
+        scalars=(length,eq,p["radius"],p["body_height"],p["body_inertia"],p["wheel_inertia"])
+        terms=",".join("{"+",".join(float(x).hex() for x in row)+"}" for row in info["mass_terms"])
+        models.append("{"+",".join(float(x).hex() for x in scalars)+",{{"+terms+"}},"+float(support).hex()+"}")
+    (BUILD/"sixbar_nonlinear_cases.inc").write_text("constexpr nonlinear_sil::Model nonlinearCases[]={"+",\n".join(models)+"};\n")
+    if args.nonlinear:
+        # 現WebのQ/R候補で300mmの固定ゲインを再設計。P1の補間は使わない。
+        _,model,_=derive({"length":.3,"q_position":300,"r_wheel":4,"r_hip":4})
+        nominal=parse_lqr_case(model,allow_physical_candidate=True)
+        gain=design_lqr(nominal).gain
+        (BUILD/"sixbar_fixed_gain.inc").write_text("constexpr float fixedGain[13]={"+",".join(f(v) for v in (*gain[0],*gain[1],nominal.equilibrium_state[0]))+"};\n")
     app=ROOT/"firmware/f446/balancing_f446/App"
     exe=BUILD/(("cycle" if args.cycle else "closed_loop")+("_ubsan" if args.ubsan else "_host"))
     flags=["-fsanitize=undefined","-fno-sanitize-recover=all"] if args.ubsan else []
@@ -61,5 +85,5 @@ def main():
          app/"Src/balancing/control/controller/BalanceControl.cpp",
          app/"Src/balancing/control/controller/MotorCommand.cpp",
          *extra,test,"-o",exe])
-    run([exe,*(["--tuned-motion"] if args.tuned_motion else ["--fixed-motion"] if args.fixed_motion else [])])
+    run([exe,*(["--nonlinear"] if args.nonlinear else ["--tuned-motion"] if args.tuned_motion else ["--fixed-motion"] if args.fixed_motion else [])])
 if __name__=="__main__":main()
