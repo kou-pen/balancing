@@ -230,7 +230,7 @@ add_executable(balancing_f446_stop_output_tests
 target_include_directories(balancing_f446_stop_output_tests PRIVATE tests/stubs_can1 ${F446_APP}/Inc)
 target_link_libraries(balancing_f446_stop_output_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_stop_output_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode default collision normal timing faults retry readiness report)
+foreach(mode default collision normal timing faults retry readiness report six-axis-observation)
     add_test(NAME balancing_f446_stop_output_${mode}_tests COMMAND balancing_f446_stop_output_tests --${mode})
 endforeach()
 add_executable(balancing_f446_can1_runtime_tests
@@ -608,5 +608,7 @@ add_test(NAME balancing_pi_operation_queue_tests
 # 単軸の受信ログ解析を人工CANフレームだけで検証する。
 add_test(NAME balancing_motor_bench_log_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_motor_bench.py)
+add_test(NAME balancing_six_axis_bench_log_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_six_axis_bench.py)
 add_test(NAME balancing_pi_bench_monitor_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_bench_monitor.py)
