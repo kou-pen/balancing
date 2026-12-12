@@ -43,3 +43,11 @@ ros2 launch balancing_bringup monitor.launch.py
 ブラウザは http://PiのIPアドレス:8080/ を使用する。Pi内のみなら http://127.0.0.1:8080/ も利用可能。Ctrl-Cで終了する。
 
 [検証記録](../verification/pi-monitor-launch-host.md)。外部端末の監視は[LAN直接接続](pi-remote-monitor.md)を使用する。基板監視時は対象のCANインターフェースを事前確認し、既存の起動コマンドにcan_interface引数を明示する。Launchはインターフェースの作成、UP、ビットレート設定を行わない。受信成功側の実SocketCAN結合と実機全体起動は未検証。物理バスのACK等のリンク層動作を停止するlisten-only設定ではない。ブラウザ実行はVMのFirefox snap権限制約により保留。権限設定は変更していない。
+
+## 停止専用の実機操作経路（レビュー前）
+
+通常起動は受信専用のまま。明示的な `physical_stop_only` とCANインターフェース指定が揃う場合だけ、既存 `robot/operate` をPOWER_OFF、DISARM、EMERGENCY_STOPに限定して使用する。実CANの使用は別途承認する。人工試験・単軸監視・速度入力との混用を拒否する。Webは引き続き受信専用。
+
+既存コーデックと要求番号・応答照合を共用する。停止だけを非ブロッキングSocketCANへ引き渡し、任意CANフレームのROSトピックを実送信に接続しない。kernel受付を物理停止とは扱わず、自動再発行しない。応答なしのESTOPは非追跡。受信は従来のros2_socketcanが所有する。
+
+colconで変更した2パッケージのビルド、既存ROS操作回帰・vcanガード4件、存在しないIF/試験モードとの混用拒否を確認。新規停止専用vcan試験と既存の全隔離vcan結合試験はPASS（2026-12-12、対象52e3f5f、colcon 4/4 job b65202dcebda428b、隔離vcan job 6bced58166bd49e4、終了0）。専用runnerの作業ツリーに既存の未コミットmotor_bench.js変更を保持して実行した（停止経路のC++/Launch/試験は対象コミットと同一）。停止応答の入力は人工ROSフレーム。実機への送信なし。通常運転用のPOWER_ON/ARM/速度は未接続。
