@@ -770,6 +770,8 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_motor_bench.py")]
                check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_six_axis_bench.py")],
                check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_wheel_calibration.py")],
+               check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
                check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

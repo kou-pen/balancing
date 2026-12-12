@@ -99,7 +99,8 @@ def parse_axes(config):
 PREFIX = re.compile(r"^\((\d+(?:\.\d+)?)\)\s+(\S+)\s+([0-9A-Fa-f]{3}|[0-9A-Fa-f]{8})#")
 
 
-def collect(lines, axes):
+def collect(lines, axes, *, reject_wheel_bus_errors=False):
+    wheel_bus = axes[4].interface
     samples = {a.name: [] for a in axes}
     origin = previous = None
     for line in lines:
@@ -109,6 +110,10 @@ def collect(lines, axes):
         t, device, identifier = prefix.groups()
         t = stamp(t)
         ident = int(identifier, 16)
+        # SocketCANのERRフラグを持つ記録を正常データとして扱わない。
+        # 車輪校正の入力ログに対象バスの明示異常があれば、区間を勝手に切り直さない。
+        if reject_wheel_bus_errors and device == wheel_bus and ident & 0x20000000:
+            raise ValueError("車輪バスのCANエラーフレームを検出")
         targets = [a for a in axes if a.matches(device, ident, len(identifier) == 8)]
         if not targets:
             continue
@@ -244,9 +249,127 @@ def calibration(samples, config):
             "note": "候補のみ。再起動照合・実機安全認定・駆動許可は別。折返し補正なし。"}
 
 
+def wheel_calibration(samples, config):
+    """左右独立の車輪校正候補。連続性の外部証明や駆動認定は生成しない。"""
+    spec = config.get("wheel_calibration")
+    if spec is None:
+        return None
+    if set(spec) != set(WHEELS):
+        raise ValueError("左右車輪の校正条件を個別に指定する")
+    output = {}
+    for axis in WHEELS:
+        cfg = spec[axis]
+        gap_us = cfg["max_capture_gap_us"]
+        if type(gap_us) is not int or not 0 < gap_us <= 20000:
+            raise ValueError(f"{axis}: C620の取得間隔上限は1..20000us")
+        gap = Decimal(gap_us) / 1000000
+        rpm = number(cfg["max_rotor_rpm"], "max_rotor_rpm", True)
+        speed_evidence = cfg["speed_bound_evidence"]
+        if not isinstance(speed_evidence, str) or not speed_evidence.strip():
+            raise ValueError("独立したロータ速度上限の証跡が必要")
+        transport_evidence = cfg["transport_evidence"]
+        if not isinstance(transport_evidence, str) or not transport_evidence.strip():
+            raise ValueError("通信・記録欠落の確認証跡が必要")
+        # C620Motorと同じ半周未満契約。報告RPMだけではこの上限を証明できない。
+        if rpm > 32767 or Decimal(str(rpm)) * gap >= 30:
+            raise ValueError(f"{axis}: 半周未満を保証できない速度・取得間隔の組合せ")
+        min_turns = number(cfg["min_abs_wheel_turns"], "min_abs_wheel_turns", True)
+        min_samples = cfg["min_samples"]
+        if type(min_samples) is not int or min_samples < 3:
+            raise ValueError("min_samplesは3以上")
+        rpm_error = number(cfg["max_rpm_integral_error_turns"], "max_rpm_integral_error_turns", True)
+        ratio_error = number(cfg["max_ratio_relative_error"], "max_ratio_relative_error", True)
+        radius_error = number(cfg["max_radius_relative_error"], "max_radius_relative_error", True)
+        if ratio_error >= 1 or radius_error >= 1:
+            raise ValueError("比/半径の相対許容誤差は1未満")
+        trials = cfg["trials"]
+        if len(trials) < 3:
+            raise ValueError(f"{axis}: 前後を含む3試行以上が必要")
+        results = []
+        last_end = None
+        for trial in trials:
+            start, end = stamp(trial["start_s"]), stamp(trial["end_s"])
+            if start >= end or (last_end is not None and start <= last_end):
+                raise ValueError(f"{axis}: 試行窓の順序または重複不正")
+            last_end = end
+            evidence = trial["evidence"]
+            if not isinstance(evidence, str) or not evidence.strip():
+                raise ValueError("車輪回転数・移動距離の外部測定証跡が必要")
+            wheel_turns = number(trial["wheel_turns"], "wheel_turns")
+            distance = number(trial["distance_m"], "distance_m")
+            if abs(wheel_turns) < min_turns or distance == 0 or (distance > 0) != (wheel_turns > 0):
+                raise ValueError(f"{axis}: 実測移動量不足または前進/後退符号不一致")
+            rows = [(t, r) for t, r in samples[axis] if start <= t <= end]
+            # 端点を補間/外挿しない。外部測定区間と照合した実報告を指定する。
+            if len(rows) < min_samples or rows[0][0] != start or rows[-1][0] != end:
+                raise ValueError(f"{axis}: 試行窓の端点報告またはサンプル不足")
+            if any(abs(r["velocity_raw"]) > rpm for _, r in rows):
+                raise ValueError(f"{axis}: 報告RPMが独立速度上限を超過")
+            counts = 0
+            rpm_integral = 0.0
+            max_gap = Decimal(0)
+            max_delta = 0
+            for (ta, a), (tb, b) in zip(rows, rows[1:]):
+                dt = tb-ta
+                # オフライン記録では重複時刻から独立報告を証明できないため
+                # 実装より厳しく拒否。上限ちょうどもC620Motorと同じく不成立。
+                if dt <= 0 or dt >= gap:
+                    raise ValueError(f"{axis}: 取得間隔超過または重複時刻")
+                delta = b["angle_raw"]-a["angle_raw"]
+                if delta > 4096:
+                    delta -= 8192
+                elif delta < -4096:
+                    delta += 8192
+                if abs(delta) == 4096:
+                    raise ValueError(f"{axis}: 半周差で巻数不定")
+                # 外部速度上限と時間から許される差。端点量子化の1countのみ許容。
+                if Decimal(abs(delta)) > Decimal(str(rpm))*dt*8192/60 + 1:
+                    raise ValueError(f"{axis}: 角度差が速度上限と矛盾")
+                counts += delta
+                max_gap = max(max_gap, dt)
+                max_delta = max(max_delta, abs(delta))
+                rpm_integral += (a["velocity_raw"]+b["velocity_raw"])*float(dt)/120
+            rotor_turns = counts/8192
+            if rotor_turns == 0 or abs(rotor_turns-rpm_integral) > rpm_error:
+                raise ValueError(f"{axis}: 角度積算とRPM積分が不一致")
+            # 独立に測った車輪回転数がなければ半径と減速比を分離できない。
+            ratio = abs(rotor_turns/wheel_turns)
+            radius = abs(distance/(math.tau*wheel_turns))
+            if not all(math.isfinite(v) and v > 0 for v in (ratio, radius)):
+                raise ValueError(f"{axis}: 換算値が不正")
+            results.append(dict(start_s=str(start), end_s=str(end), evidence=evidence,
+                samples=len(rows), max_gap_s=str(max_gap), max_abs_delta_count=max_delta,
+                first_encoder_raw=rows[0][1]["angle_raw"], last_encoder_raw=rows[-1][1]["angle_raw"],
+                rotor_delta_counts=counts, rotor_turns=rotor_turns, rpm_integral_turns=rpm_integral,
+                rpm_integral_error_turns=rotor_turns-rpm_integral,
+                wheel_turns=wheel_turns, distance_m=distance,
+                motorRevsPerWheelRev=ratio, wheelRadiusM=radius,
+                direction=1 if (rotor_turns > 0) == (wheel_turns > 0) else -1))
+        if {r["wheel_turns"] > 0 for r in results} != {True, False}:
+            raise ValueError(f"{axis}: 前進・後退の両方向を測定する")
+        signs = {r["direction"] for r in results}
+        if len(signs) != 1:
+            raise ValueError(f"{axis}: 試行間で回転方向が不一致")
+        ratio = statistics.median(r["motorRevsPerWheelRev"] for r in results)
+        radius = statistics.median(r["wheelRadiusM"] for r in results)
+        for r in results:
+            r["ratio_relative_error"] = abs(r["motorRevsPerWheelRev"]/ratio-1)
+            r["radius_relative_error"] = abs(r["wheelRadiusM"]/radius-1)
+            if r["ratio_relative_error"] > ratio_error or r["radius_relative_error"] > radius_error:
+                raise ValueError(f"{axis}: 試行間の減速比/有効半径が不一致")
+        output[axis] = {"odometry": {"wheelRadiusM": radius, "motorRevsPerWheelRev": ratio,
+                                     "direction": signs.pop(), "verified": False},
+                        "continuity": {"maxCaptureGapUs": gap_us, "verified": False},
+                        "max_rotor_rpm": rpm, "speed_bound_evidence": speed_evidence,
+                        "transport_evidence": transport_evidence,
+                        "trials": results}
+    return {"wheels": output, "verified": False,
+            "note": "外部測定・通信欠落なし・半周未満の独立確認が必要。RPM積分は照合のみ。電流符号/トルク換算は未校正。"}
+
+
 def analyze(lines, config):
     axes = parse_axes(config)
-    samples, origin = collect(lines, axes)
+    samples, origin = collect(lines, axes, reject_wheel_bus_errors=config.get("wheel_calibration") is not None)
     stats = summarize(samples)
     missing = [a for a in AXES if not stats[a]["count"]]
     if missing:
@@ -255,8 +378,10 @@ def analyze(lines, config):
     if config.get("leg_calibration") is not None and any(a.select.report_type is not None for a in axes[:4]):
         raise ValueError("校正ではType2/24を両方収録する（report_type指定不可）")
     candidate = calibration(samples, config)
+    wheel_candidate = wheel_calibration(samples, config)
     report = {"schema": 1, "verified": False, "origin_timestamp_s": str(origin),
               "mapping": config["axes"], "statistics": stats, "leg_calibration": candidate,
+              "wheel_calibration": wheel_candidate,
               "note": "受信時刻であり同時サンプリング・物理停止・CAN送信完了の証明ではない。車輪角はロータ単回転。"}
     return report, samples
 

@@ -610,5 +610,7 @@ add_test(NAME balancing_motor_bench_log_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_motor_bench.py)
 add_test(NAME balancing_six_axis_bench_log_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_six_axis_bench.py)
+add_test(NAME balancing_wheel_calibration_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_wheel_calibration.py)
 add_test(NAME balancing_pi_bench_monitor_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_bench_monitor.py)

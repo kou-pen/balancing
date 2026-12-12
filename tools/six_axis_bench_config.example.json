@@ -85,5 +85,75 @@
         }
       }
     ]
+  },
+  "wheel_calibration": {
+    "left_wheel": {
+      "max_capture_gap_us": null,
+      "max_rotor_rpm": null,
+      "speed_bound_evidence": null,
+      "transport_evidence": null,
+      "min_abs_wheel_turns": null,
+      "min_samples": null,
+      "max_rpm_integral_error_turns": null,
+      "max_ratio_relative_error": null,
+      "max_radius_relative_error": null,
+      "trials": [
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        },
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        },
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        }
+      ]
+    },
+    "right_wheel": {
+      "max_capture_gap_us": null,
+      "max_rotor_rpm": null,
+      "speed_bound_evidence": null,
+      "transport_evidence": null,
+      "min_abs_wheel_turns": null,
+      "min_samples": null,
+      "max_rpm_integral_error_turns": null,
+      "max_ratio_relative_error": null,
+      "max_radius_relative_error": null,
+      "trials": [
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        },
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        },
+        {
+          "start_s": null,
+          "end_s": null,
+          "wheel_turns": null,
+          "distance_m": null,
+          "evidence": null
+        }
+      ]
+    }
   }
 }
