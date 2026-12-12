@@ -483,14 +483,15 @@ private:
         Can2Telemetry frames{};
         // 状態・故障は既存Sequenceから得る。未割当ビットは0のままとし、
         // 有効性の意味をここで新規定義しない。物理量は独立した正常観測だけ配信。
-        if (const auto source=control_->remote.selectedSource()) {
-            const auto state=static_cast<WireRobotState>(control_->sequence.state());
-            const auto bits=observation_.fault
-                ? static_cast<std::uint16_t>(observation_.fault->triggerFlags |
-                                             observation_.fault->subsequentFlags) : std::uint16_t{0};
-            frames.robot=RobotStatusPayload{state,
-                static_cast<WireInputSource>(*source),0,bits,0};
-        }
+        // PROTO-REMOTE-001の標準操作元はUSB。未校正時は選択元を
+        // 初期化できないが、状態監視まで停止させない。ワイヤ上では
+        // 既定方針を報告するだけで、入力有効化・ARM権限には使用しない。
+        const auto source=control_->remote.selectedSource().value_or(OperatorSource::UsbDualSense);
+        const auto state=static_cast<WireRobotState>(control_->sequence.state());
+        const auto bits=observation_.fault
+            ? static_cast<std::uint16_t>(observation_.fault->triggerFlags |
+                                         observation_.fault->subsequentFlags) : std::uint16_t{0};
+        frames.robot=RobotStatusPayload{state,static_cast<WireInputSource>(source),0,bits,0};
         const auto& imu=observation_.imu;
         if (imu.valid && imu.fresh) {
             frames.attitude=AttitudeAngle{imu.pitchRad,imu.rollRad};

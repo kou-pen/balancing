@@ -16,9 +16,12 @@ namespace balancing {
 class CanClock final {
 public:
     static bool enable() noexcept {
-        if (!SystemCoreClock || SystemCoreClock%1000000u ||
-            (DWT->CTRL&DWT_CTRL_NOCYCCNT_Msk)) return false;
+        if (!SystemCoreClock || SystemCoreClock%1000000u) return false;
+        // リセット直後はTRCENAが無効。DWTを参照する前にトレースを
+        // 有効化し、デバッガの初期化状態に依存しない起動順序にする。
         CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+        if ((CoreDebug->DEMCR&CoreDebug_DEMCR_TRCENA_Msk)==0u ||
+            (DWT->CTRL&DWT_CTRL_NOCYCCNT_Msk)) return false;
         DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
         return (DWT->CTRL&DWT_CTRL_CYCCNTENA_Msk)!=0;
     }

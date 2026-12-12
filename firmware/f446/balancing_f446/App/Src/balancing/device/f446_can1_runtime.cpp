@@ -292,10 +292,10 @@ bool balancing::startCanObservation(CAN_HandleTypeDef* can1, CAN_HandleTypeDef* 
         can1->Instance != CAN1 || can2->Instance != CAN2 ||
         HAL_CAN_GetState(can1) != HAL_CAN_STATE_READY ||
         HAL_CAN_GetState(can2) != HAL_CAN_STATE_READY ||
-        SystemCoreClock == 0u || SystemCoreClock % microsecondsPerSecond != 0u ||
-        (DWT->CTRL & DWT_CTRL_NOCYCCNT_Msk) != 0u) {
+        SystemCoreClock == 0u || SystemCoreClock % microsecondsPerSecond != 0u) {
         return false;
     }
+    // DWTの可否確認はTRCENAを有効化するCanClockに一元化する。
     if (!balancing::CanClock::enable() ||
         !installCan1Filters(*can1) || !installCan2Filters(*can2,selfDefinedCan2)) {
         return false;
