@@ -1,0 +1,89 @@
+{
+  "axes": {
+    "left_a": {
+      "interface": "REPLACE_CAN1",
+      "motor_id": null,
+      "host_id": null,
+      "speed_range": null
+    },
+    "left_b": {
+      "interface": "REPLACE_CAN1",
+      "motor_id": null,
+      "host_id": null,
+      "speed_range": null
+    },
+    "right_a": {
+      "interface": "REPLACE_CAN1",
+      "motor_id": null,
+      "host_id": null,
+      "speed_range": null
+    },
+    "right_b": {
+      "interface": "REPLACE_CAN1",
+      "motor_id": null,
+      "host_id": null,
+      "speed_range": null
+    },
+    "left_wheel": {
+      "interface": "REPLACE_CAN2",
+      "motor_id": 1
+    },
+    "right_wheel": {
+      "interface": "REPLACE_CAN2",
+      "motor_id": 2
+    }
+  },
+  "leg_calibration": {
+    "max_gap_s": null,
+    "min_samples": null,
+    "max_speed_rad_s": null,
+    "max_angle_span_rad": null,
+    "max_joint_error_rad": null,
+    "min_joint_travel_rad": null,
+    "teeth": {
+      "left": {
+        "driving": null,
+        "driven": null
+      },
+      "right": {
+        "driving": null,
+        "driven": null
+      }
+    },
+    "poses": [
+      {
+        "start_s": null,
+        "end_s": null,
+        "evidence": null,
+        "joint_rad": {
+          "left_a": null,
+          "left_b": null,
+          "right_a": null,
+          "right_b": null
+        }
+      },
+      {
+        "start_s": null,
+        "end_s": null,
+        "evidence": null,
+        "joint_rad": {
+          "left_a": null,
+          "left_b": null,
+          "right_a": null,
+          "right_b": null
+        }
+      },
+      {
+        "start_s": null,
+        "end_s": null,
+        "evidence": null,
+        "joint_rad": {
+          "left_a": null,
+          "left_b": null,
+          "right_a": null,
+          "right_b": null
+        }
+      }
+    ]
+  }
+}
