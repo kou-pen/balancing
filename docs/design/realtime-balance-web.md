@@ -40,3 +40,16 @@ Node環境での追補テスト再現（VMではNode未導入のため同一JS�
 ~~~sh
 python3 -c "import sys,json;sys.path.insert(0,'tools');from physical_candidate import calculate;from gain_schedule import calculate_schedule;p={'q_position':300,'r_wheel':4,'r_hip':4};print(json.dumps([[calculate(p|{'length':l}) for l in [.2,.3,.4]],calculate_schedule(p,{'step_mm':10})]))" | node tests/test_realtime_balance.js
 ~~~
+
+
+## 駆動系の必要出力（オフライン逆動力学候補）
+
+固定・可変脚長の既存3自由度動力学から得た加速度と解析的な質点位置の脚長微分を用いて、指定伸縮軌道に必要な左右合計の拘束力を算出する。リンク回転慣性、重力、外力、ガスばね候補を含む。左右等配分後、既存六節リンクのヤコビアン転置で関節トルクへ変換し、設計歯数16:24の理想伝達でRS06出力軸トルク・速度を表示する。100%効率の参考値で、内部減速比・実機符号・原点を適用しない。ばねがストローク外のとき補償後を未定義と表示し、ばねなしの参考値は保持する。車輪は既存仮想入力の左右均等配分のみ。伸縮時の車輪実軸座標、C620電流、摩擦、反映慣性、軸別上限、飽和による脚長追従失敗は未モデル化。製品FW、CAN、ARM条件は変更しない。
+
+人工質量fixtureの27条件、左右・チェーンの仮想仕事、共通回転と伸縮の仕事、ばね穴間距離・有限差分、ストローク外・幾何範囲外をV8で確認。HTML内JS構文確認済み。VM未接続のため既存全回帰、CAD実数モデルの動作、HTTP・ブラウザ描画、仕様整合は未実施。再現：
+
+~~~sh
+node tests/test_realtime_actuator_demand.js
+~~~
+
+次は車輪の実座標を同定し、モータ軸限界・効率・回生を含む候補で必要出力の余裕を評価する。実際の伸縮力を4自由度動力学に閉じる工程は別変更とする。
