@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cstdio>
 #include <limits>
+#include <cmath>
 
 using namespace balancing;
 namespace {
@@ -347,6 +348,55 @@ int main(int argc,char** argv){
     tick(3);
     assert(!pending(1)&&pending(2)==1 && summary().zeroSent==2);
     for(const auto& status:summary().rs06) assert(!status.stopPending && !status.disableConfirmed);
+    if (!std::strcmp(mode,"--six-axis-observation")) {
+        // 実機のID・角度・通信周期は未確認。ここでは通常FWの停止専用
+        // 経路で6軸を同時期に観測し、異なる報告を混同しないことを検証する。
+        advance(100);finish(2);
+        std::array<std::uint64_t,6> stamps{};
+        for(unsigned i=0;i<4;++i){
+            advance(10);stamps[i]=*observationClockUs();
+            const unsigned raw=0x7000u+i*0x0100u;
+            const std::uint32_t id=(2u<<24)|((11u+i)<<8)|0x5au;
+            const std::uint32_t low=(raw>>8)|((raw&255u)<<8)|0x00800000u;
+            can1.sFIFOMailBox[0]={(id<<3)|CAN_RI0R_IDE,8,low,0x2c010080u};
+            can1.RF0R.count=1;assert(irq(1));
+        }
+        for(unsigned i=0;i<2;++i){
+            advance(10);stamps[4+i]=*observationClockUs();
+            const unsigned raw=0x1000u+i*0x0100u;
+            const std::uint32_t low=(raw>>8)|((raw&255u)<<8)|0x01000000u;
+            can2.sFIFOMailBox[0]={(0x201u+i)<<21,8,low,0x001e0000u};
+            can2.RF0R.count=1;assert(irq(2));
+        }
+        tick(4,true,1800);
+        const auto snapshot=motorObservation();
+        assert(snapshot);
+        for(unsigned i=0;i<4;++i){
+            const auto& a=snapshot->motors.rs06[i];
+            assert(a.fresh&&a.latest&&a.latest->receivedAtUs==stamps[i]);
+            assert(a.latest->report.motorId==11u+i&&a.latest->report.mode==Rs06Mode::Reset);
+            const double expected=(double(0x7000u+i*0x0100u)/65535.*2.-1.)*12.566370614359172;
+            assert(std::abs(a.latest->report.angleRad-expected)<1e-5);
+            assert(summary().rs06[i].disableConfirmed);
+        }
+        for(unsigned i=0;i<2;++i){
+            const auto& a=snapshot->motors.c620[i];
+            assert(a.fresh&&a.latest&&a.latest->receivedAtUs==stamps[4+i]);
+            assert(a.latest->report.motorId==1u+i&&a.latest->report.encoderRaw==0x1000u+i*0x0100u);
+            assert(a.latest->report.rpm==1);
+            // 連続性の実機条件を設定していない。生値は取得できても位置は認定しない。
+            assert(!a.position&&a.continuity==C620ContinuityStatus::Unverified);
+        }
+        // 6軸の報告が揃っても推定・駆動の認定は行わない。通常FWの停止
+        // フレーム以外をpending()が拒否することも含めて境界を検査する。
+        const auto observation=applicationObservation();
+        assert(observation&&observation->cycle&&observation->motors);
+        assert(observation->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!observation->cycle->motorCommandPreview&&!observation->cycle->estimate);
+        assert(!pending(1)&&pending(2)==1);
+        std::puts("PASS: production six-axis raw observation, separate timestamps, unverified continuity and stop-only output");
+        return 0;
+    }
     if (reportMode) {
         advance(100);
         for (unsigned id=11;id<=14;++id) resetReport(id);
