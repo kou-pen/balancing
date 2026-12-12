@@ -13,6 +13,7 @@
 #undef NDEBUG
 #endif
 
+#include "sil/NonlinearCanPeer.hpp"
 #include <array>
 #include <cmath>
 #include <cassert>
@@ -217,6 +218,7 @@ void __HAL_CAN_DISABLE_IT(CAN_HandleTypeDef* handle, std::uint32_t value)
 
 namespace {
 bool silImu=false;
+nonlinear_can::Peer* nonlinearPeer=nullptr;
 // 模擬姿勢の採取時刻を固定する。評価時刻を新規測定として扱わない。
 std::optional<std::uint64_t> frozenImuAt;
 }
@@ -224,6 +226,7 @@ balancing::ImuAttitude balancing::imuAttitude(std::uint64_t atUs) noexcept
 {
     if (!silImu) return {};
     const auto stamp=frozenImuAt.value_or(atUs);
+    if(nonlinearPeer) return ImuAttitude{stamp,float(nonlinearPeer->x[4]),0,float(nonlinearPeer->x[5]),0,0,true,stamp<=atUs && atUs-stamp<50000u};
     return ImuAttitude{stamp,0.1f,0,0,0,0,true,stamp<=atUs && atUs-stamp<50000u};
 }
 
@@ -433,6 +436,12 @@ int main(int argc, char** argv)
     if (argc==2 && std::strncmp(argv[1],"--drive-sil",11)==0) {
         using namespace balancing;
         using namespace balancing::protocol;
+        const bool nonlinear=std::strncmp(argv[1],"--drive-sil-nonlinear",21)==0;
+        const bool nonlinearGas=std::strcmp(argv[1],"--drive-sil-nonlinear-gas")==0;
+        const bool nonlinearTx=std::strcmp(argv[1],"--drive-sil-nonlinear-tx")==0;
+        const bool nonlinearRx=std::strcmp(argv[1],"--drive-sil-nonlinear-rx")==0;
+        nonlinear_can::Peer peer(nonlinearGas);
+        if(nonlinear) nonlinearPeer=&peer;
         const bool bridgeMode=std::strcmp(argv[1],"--drive-sil-vcan-bridge")==0;
         const bool threePeer=bridgeMode || std::strcmp(argv[1],"--drive-sil-three-peer")==0;
         const bool usbHostMode=std::strcmp(argv[1],"--drive-sil-usb-host")==0;
@@ -480,6 +489,23 @@ int main(int argc, char** argv)
         p.controller.wheelTorqueLimitNm={5,5};
         for (auto& a:p.converter.rs06) a={1.5f,1,4,true};
         for (auto& a:p.converter.c620) a={0.4f,1,4,true};
+        if(nonlinear){
+            for(unsigned side=0;side<2;++side){
+                const float dir=side?-1.f:1.f;
+                auto& l=p.estimator.legs[side];
+                l.motor={{.1f,-.2f},{0,0},{dir,dir},16,24,true};
+                l.model=LegGeometryModel::CadSixbarCandidate;
+                p.estimator.wheels[side]={float(nonlinear_can::canPlant.radius),float(nonlinear_can::ratio),dir,true};
+                p.converter.c620[side]={.5f,dir,6,true};
+                for(unsigned i=0;i<2;++i)p.converter.rs06[2*side+i]={1.5f,dir,12,true};
+            }
+            for(unsigned i=0;i<2;++i)for(unsigned j=0;j<6;++j)p.controller.lqr.gain[i][j]=nonlinear_can::canGain[6*i+j];
+            p.controller.lqr.equilibrium_theta_rad=nonlinear_can::canGain[12];
+            p.controller.legPd={800,40,0,0,float(nonlinear_can::canPlant.supportEach),true};
+            p.controller.yawPi={0,0,0,true};
+            p.controller.wheelTorqueLimitNm={3,3};
+            p.controller.gasCylinder={nonlinearGas,nonlinearGas,nonlinear_can::assist};
+        }
         if (invalid) p.converter.c620[1].verified=false;
         if (invalidModel) p.controller.lqr.verified=false;
         p.arm={50000,true}; p.interlocks={true,true,true,true,true,true,MechanismSafety::Safe};
@@ -513,6 +539,19 @@ int main(int argc, char** argv)
         bool suppressPower=false;
         bool periodicRsReports=false;
         const auto feedback=[&](bool running,unsigned wheel=1000) {
+            if(nonlinear){
+                auto inject=[&](CAN_TypeDef& bus,const CanFrame& f){
+                    std::uint32_t lo=0,hi=0;
+                    for(unsigned j=0;j<4;++j){lo|=std::uint32_t(f.data[j])<<(8*j);hi|=std::uint32_t(f.data[j+4])<<(8*j);}
+                    bus.sFIFOMailBox[0]={f.extended?(f.id<<3)|CAN_RI0R_IDE:f.id<<21,f.dlc,lo,hi};
+                    bus.RF0R.count=1;
+                    assert((&bus==CAN1?balancing_f446_can1_capture_irq():balancing_f446_can2_capture_irq()));
+                };
+                for(unsigned axis=0;axis<4;++axis)inject(can1,peer.legReport(axis));
+                for(unsigned side=0;side<2;++side)inject(can2,peer.wheelReport(side));
+                if(!suppressPower)rx(*encodePowerStatus({WirePowerState::On,0,0,1}));
+                return;
+            }
             // Type2角度=-pi/2付近、速度・トルク中心。4軸の新規報告をIRQ経由で供給。
             for (unsigned id=11;id<=14;++id) {
                 const auto rawId=((periodicRsReports?24u:2u)<<24u)|((running?2u:0u)<<22u)|(id<<8u)|0x5au;
@@ -586,6 +625,11 @@ int main(int argc, char** argv)
                     if (holdWheel && bus==CAN2 && !(m.TIR&CAN_TI0R_IDE)) continue;
                     if (holdTorque && bus==CAN1 && ((m.TIR>>27u)&31u)==1) continue;
                     classify(*bus,i,counts);
+                    if(nonlinear && (bus==CAN1 || !(m.TIR&CAN_TI0R_IDE))){
+                        CanFrame f{bus==CAN1?m.TIR>>3:m.TIR>>21,{},static_cast<std::uint8_t>(m.TDTR&15u),bus==CAN1};
+                        for(unsigned j=0;j<4;++j){f.data[j]=std::uint8_t(m.TDLR>>(8*j));f.data[j+4]=std::uint8_t(m.TDHR>>(8*j));}
+                        peer.delivered(f);
+                    }
                     if ((piPeer || bridgeMode) && bus==CAN2 && (m.TIR&CAN_TI0R_IDE)) {
                         CanFrame frame{m.TIR>>3u,{},static_cast<std::uint8_t>(m.TDTR&15u),true};
                         for (unsigned j=0;j<4;++j) {
@@ -1050,6 +1094,79 @@ int main(int argc, char** argv)
         pre(12000,true);
         res=tick(12000); assert(res.control.sequence.state==RobotState::Balancing && res.outputInhibited);
         c=drain(); assert(c.zero==1 && c.torque==0);
+        if(nonlinear){
+            for(unsigned i=0;i<4;++i)assert(peer.enableCount[i]==1&&peer.stopCount[i]==1&&peer.enabled[i]);
+            double peak=0,legErr=0,motorPeak=0,forward=0,reverse=0,estL=0,estX=0,estRate=0,lastX=0;
+            unsigned cycles=0;
+            const auto startCurrentCount=peer.currentCount;
+            const unsigned runTicks=nonlinearTx||nonlinearRx?1500:8000;
+            for(unsigned i=0;i<runTicks;++i){
+                const std::uint64_t at=14000ull+2000ull*i;
+                pre(at,true);rx(*encodeMotionCommand({nonlinear_can::speed(i),0}));
+                res=tick(at);
+                assert(res.control.sequence.state==RobotState::Balancing&&!res.outputInhibited&&res.control.estimate&&res.frames&&res.frames->fixtureOnly);
+                const auto& e=*res.control.estimate;
+                estL=std::max(estL,std::abs(double(e.legs[0].mechanism.lengthM)-peer.x[6]));
+                estRate=std::max(estRate,std::abs(double(e.legs[0].mechanism.lengthRateMps)-peer.x[7]));
+                estX=std::max(estX,std::abs(double(e.chassis.positionM)-peer.x[2]));
+                c=drain();
+                assert(c.torque==(i%2==0?4u:0u)&&c.current+c.zero==1&&c.stop==0&&c.enable==0);
+                for(double t:peer.motorTorque)motorPeak=std::max(motorPeak,std::abs(t));
+                peer.step(i>=3000&&i<3100?15:0);
+                peak=std::max({peak,std::abs(peer.x[0]-nonlinear_can::canPlant.eq)*180/nonlinear_can::pi,std::abs(peer.x[4])*180/nonlinear_can::pi});
+                legErr=std::max(legErr,std::abs(peer.x[6]-.3));
+                if(i>=1750&&i<2000)forward+=peer.x[3]/250;
+                if(i>=5250&&i<5500)reverse+=peer.x[3]/250;
+                if(i==7500)lastX=peer.x[2];
+                ++cycles;
+                assert(peak<30);
+            }
+            std::printf("NONLINEAR CAN gas=%d cycles=%u torque_frames=%u current_frames=%u peak_deg=%.5f leg_err_mm=%.5f final_L_mm=%.5f motor_Nm=%.5f forward=%.6f reverse=%.6f final_v=%.6f L_error_mm=%.5f rate_error=%.6f pos_error_m=%.7f\n",
+                nonlinearGas,cycles,4*peer.torqueCount[0],peer.currentCount-startCurrentCount,peak,1000*legErr,1000*peer.x[6],motorPeak,forward,reverse,peer.x[3],1000*estL,estRate,estX);
+            std::fflush(stdout);
+            assert(cycles==runTicks&&legErr<.01);
+            if(runTicks==8000){
+                assert(std::abs(peer.x[6]-.3)<.001);
+                assert(std::abs(forward-.25)<.025&&std::abs(reverse+.25)<.025);
+                assert(std::abs(peer.x[3])<.01&&std::abs(peer.x[2]-lastX)<.01);
+            }else assert(peer.x[3]>.15); // 走行中の異常注入
+            assert(estL<.0002&&estRate<.001&&estX<.000002);
+            for(unsigned count:peer.torqueCount)assert(count==runTicks/2);
+            assert(peer.currentCount-startCurrentCount==runTicks&&peer.nonzeroCurrentCount>100);
+            const auto stopBefore=peer.stopCount;
+            std::uint64_t at=14000ull+2000ull*runTicks;
+            if(nonlinearTx){
+                const auto before=peer.currentCount;
+                for(unsigned i=0;i<=3;++i,at+=2000){
+                    pre(at,true);rx(*encodeMotionCommand({0,0}));res=tick(at);
+                    if(i<3){assert(res.control.sequence.state==RobotState::Balancing);drain(true,false);peer.step(0); }
+                    else{assert(res.control.sequence.state==RobotState::Fault&&res.outputInhibited);assert(applicationObservation()->fault->primaryCause==FaultFlags::ExternalFault);}
+                }
+                assert(peer.currentCount==before&&can2.TSR.aborts!=0);
+                // 未完了旧電流はpeerへ渡さず、中止終端を明示配送する。
+                for(unsigned i=0;i<3;++i){
+                    auto& m=can2.sTxMailBox[i];
+                    if(!(m.TIR&CAN_TI0R_TXRQ)||m.TIR&CAN_TI0R_IDE)continue;
+                    m.TIR&=~CAN_TI0R_TXRQ;can2.TSR.bits|=(CAN_TSR_TME0<<i)|(CAN_TSR_RQCP0<<(8*i));
+                }
+                DWT->CYCCNT+=168u;assert(balancing_f446_can2_capture_irq());balancing_f446_can_service();balancing_app_poll();
+            }else{
+                pre(at,true);
+                if(nonlinearRx){pushWheel(0x201,7,1000);assert(balancing_f446_can2_capture_irq());}
+                else rx(*encodeEmergencyStop(NodeId::F303));
+                res=tick(at);at+=2000;
+                assert(res.control.sequence.state==RobotState::Fault&&res.outputInhibited);
+                assert(applicationObservation()->fault->primaryCause==(nonlinearRx?FaultFlags::InterlockLost:FaultFlags::EmergencyStop));
+            }
+            c=drain();assert(c.current==0&&c.torque==0&&c.zero==1);
+            // CAN1の停止はCAN2の旧指令中止より先に完了してもよい。
+            for(unsigned i=0;i<4;++i)assert(peer.stopCount[i]==stopBefore[i]+1&&!peer.enabled[i]&&peer.motorTorque[i]==0);
+            assert(peer.current[0]==0&&peer.current[1]==0);
+            pre(at,true);rx(*encodeMotionCommand({0,0}));res=tick(at);c=drain();
+            assert(res.control.sequence.state==RobotState::Fault&&res.outputInhibited&&c.current==0&&c.torque==0&&c.enable==0);
+            std::printf("PASS nonlinear CAN %s: fault stop delivered all six axes; no auto restart\n",nonlinearTx?"TX timeout":nonlinearRx?"RX loss":"E-STOP");
+            return 0;
+        }
         // 通常運転: 500Hzの車輪電流と250Hzの脚トルク。背景診断も同じschedulerを通る。
         unsigned rsCount=0, wheelCount=0;
         float previousRef=0;

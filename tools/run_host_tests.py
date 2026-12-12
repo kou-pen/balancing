@@ -339,7 +339,8 @@ for test, extra_sources in [
                          "--drive-sil-invalid-model", "--drive-sil-invalid-rs-deadline", "--drive-sil-invalid-wheel-deadline", "--drive-sil-rx-loss", "--drive-sil-gap",
                          "--drive-sil-imu-expiry", "--drive-sil-power-expiry",
                          "--drive-sil-wheel-reference", "--drive-sil-wheel-reference-disabled",
-                         "--drive-sil-wheel-reference-active"):
+                         "--drive-sil-wheel-reference-active", "--drive-sil-nonlinear", "--drive-sil-nonlinear-gas",
+                         "--drive-sil-nonlinear-tx", "--drive-sil-nonlinear-rx"):
                 subprocess.run([str(path), mode], check=True, cwd=ROOT, timeout=30)
 
 
