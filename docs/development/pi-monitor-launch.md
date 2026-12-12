@@ -50,4 +50,4 @@ ros2 launch balancing_bringup monitor.launch.py
 
 既存コーデックと要求番号・応答照合を共用する。停止だけを非ブロッキングSocketCANへ引き渡し、任意CANフレームのROSトピックを実送信に接続しない。kernel受付を物理停止とは扱わず、自動再発行しない。応答なしのESTOPは非追跡。受信は従来のros2_socketcanが所有する。
 
-colconで変更した2パッケージのビルド、既存ROS操作回帰・vcanガード4件、存在しないIF/試験モードとの混用拒否を確認。新規停止専用vcan試験は追加済みだが未実施（専用runnerのcheckoutが別、実機への送信なし）。通常運転用のPOWER_ON/ARM/速度は未接続。
+colconで変更した2パッケージのビルド、既存ROS操作回帰・vcanガード4件、存在しないIF/試験モードとの混用拒否を確認。新規停止専用vcan試験と既存の全隔離vcan結合試験はPASS（2026-12-12、対象52e3f5f、colcon 4/4 job b65202dcebda428b、隔離vcan job 6bced58166bd49e4、終了0）。専用runnerの作業ツリーに既存の未コミットmotor_bench.js変更を保持して実行した（停止経路のC++/Launch/試験は対象コミットと同一）。停止応答の入力は人工ROSフレーム。実機への送信なし。通常運転用のPOWER_ON/ARM/速度は未接続。
