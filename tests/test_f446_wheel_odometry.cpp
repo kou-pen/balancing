@@ -220,6 +220,48 @@ void testConfigurationGapAndInvalidInput()
     assert(motors.feedback(22000).c620[0].latest->receivedAtUs == 1000);
     assert(motors.feedback(22000).c620[1].position);
 }
+// Pythonの校正試験と同じ人工データを実製品C++へ通す。
+// ここでのみverifiedを立てる。実機設定に候補を転記する処理ではない。
+void testCalibrationCandidateReplay()
+{
+    std::array<WheelOdometryConfig,2> candidate{{{.05f,20.f,1.f,false},{.052f,24.f,-1.f,false}}};
+    std::array<C620ContinuityConfig,2> candidateContinuity{{{15000,false},{15000,false}}};
+    for(unsigned side=0;side<2;++side){
+        assert(!WheelOdometry::validConfig(candidate[side]));
+        assert(!C620Motor::validConfig(candidateContinuity[side]));
+        candidate[side].verified=true;
+        candidateContinuity[side].verified=true;
+    }
+    // 各試行は独立した原点。正逆方向の周回を8回/ロータ1回転に分ける。
+    for(unsigned trial=0;trial<3;++trial){
+        MotorService motors{{{11,12,13,14},0xa6},candidateContinuity};
+        WheelOdometry odom{candidate};
+        const int travel=trial==1?-1:1;
+        const std::array<int,2> steps{{trial==0?24:trial==1?32:16,trial==1?32:24}};
+        for(int i=0;i<=32;++i){
+            for(unsigned side=0;side<2;++side){
+                if(i>steps[side])continue;
+                const int sign=side?-travel:travel;
+                const auto raw=static_cast<unsigned>((7700+sign*i*1024+8192*8)%8192);
+                motors.onC620Frame(frame(side,raw,static_cast<std::int16_t>(sign*750)),1000+i*10000);
+            }
+            const auto snapshot=motors.feedback(1000+i*10000);
+            const auto update=odom.update(snapshot);
+            for(unsigned side=0;side<2;++side){
+                if(i>steps[side])continue;
+                const int sign=side?-travel:travel;
+                assert(update[side]==WheelUpdateResult::Updated);
+                assert(snapshot.c620[side].position->counts==sign*i*1024);
+                const auto motion=odom.snapshot().wheel[side];
+                assert(motion.fresh&&motion.latest);
+                // 独立な実測車輪回転数に相当する人工真値から距離を作る。
+                const float expected=kTau*candidate[side].wheelRadiusM*travel*i/(8*candidate[side].motorRevsPerWheelRev);
+                near(motion.latest->positionM,expected);
+                near(motion.latest->velocityMps,kTau*candidate[side].wheelRadiusM*travel*750/(60*candidate[side].motorRevsPerWheelRev));
+            }
+        }
+    }
+}
 } // namespace
 
 int main()
@@ -229,5 +271,6 @@ int main()
     testSingleAxisAndSymmetricWrap();
     testConfigurationGapAndInvalidInput();
     testAtomicReferencePreflight();
+    testCalibrationCandidateReplay();
     std::puts("PASS: C620 receive-order accumulation, continuity, generations and wheel conversion");
 }
