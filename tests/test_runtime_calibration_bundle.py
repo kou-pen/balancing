@@ -74,6 +74,30 @@ class RuntimeBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"半周"):
             assemble(s,t,digest)
 
+    def test_wheel_continuity_boundary(self):
+        # 小数RPMの半周境界で、元の校正器と同じ十進判定を要求する。
+        # 917usの境界直下は従来のfloat乗算で30.0に丸められる。
+        # 1457usの境界直上は逆に29.999999999999996へ丸められる。
+        for gap,rpm,accepted in ((15000,2000.,False),
+                                 (15000,1999.9999999999998,True),
+                                 (917,32715.376226826607,True),
+                                 (917,32715.37622682661,False),
+                                 (1457,20590.25394646534,False)):
+            with self.subTest(gap=gap,rpm=rpm):
+                s,t,_=sources()
+                w=s["wheel_calibration"]["wheels"]["left_wheel"]
+                w["max_rotor_rpm"]=rpm
+                w["continuity"]["maxCaptureGapUs"]=gap
+                digest=sha(json.dumps(s).encode())
+                t["input_sha256"]["calibration_report"]=digest
+                if accepted:
+                    out=assemble(s,t,digest)
+                    self.assertEqual(out["F446RuntimeConfig_candidate"]["motors"]["wheelContinuity"][0],
+                                     dict(maxCaptureGapUs=gap,verified=False))
+                else:
+                    with self.assertRaisesRegex(ValueError,"半周"):
+                        assemble(s,t,digest)
+
     def test_adc(self):
         s,t,r=sources();a=adc_fixture()
         cfg=assemble(s,t,sha(r),adc=a)["PowerMonitorConfig_candidate"]
@@ -113,6 +137,28 @@ class RuntimeBundleTests(unittest.TestCase):
         changed=copy.deepcopy(spec);changed["parameters"]["body_inertia"]*=1.2
         new=assemble(s,t,sha(r),physical=changed)
         self.assertNotEqual(new["F446RuntimeConfig_candidate"]["drive"]["controller"]["lqr"]["gain"],lqr["gain"])
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"),
+                         "既存設計ツールのNumPy/SciPyが未導入")
+    def test_measured_component_masses(self):
+        from physical_candidate import DEFAULTS,derive as physical_derive
+        s,t,r=sources()
+        # 人工実測値。リンクと車輪の質量を変更し、CAD片脚/全体質量も明示。
+        p={**DEFAULTS,"radius":.051,"wheel_mass":.54,"leg1_mass":.13,
+           "leg6_mass":.09,"leg_assembly":2.11223,"cad_mass":10.53425}
+        expected=14.18535
+        _,_,info=physical_derive(p)
+        self.assertAlmostEqual(info["unclassified_leg_mass_each"],1.15278,places=10)
+        self.assertAlmostEqual(info["total_mass"],expected,places=10)
+        spec=dict(parameters=p,measured_mass_kg=expected,mass_tolerance_kg=.001,
+                  radius_tolerance_m=.002,max_position_error_m=.1,evidence="artificial")
+        out=assemble(s,t,sha(r),physical=spec)
+        self.assertAlmostEqual(out["model"]["modeled_mass_kg"],expected,places=10)
+        self.assertLess(out["model"]["pole_radius_float32_gain"],1.)
+        self.assertFalse(out["verified"])
+        # 実測部品の和がアセンブリを超える場合は拒否。
+        with self.assertRaisesRegex(ValueError,"CAD質量"):
+            physical_derive({**p,"wheel_mass":2.})
 
     def test_cli(self):
         s,t,r=sources()
