@@ -178,6 +178,51 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     assert(canBenchSummary()->state==BenchState::Fault);
     assert(!pending(3-bus));
 }
+void testSingleWatchdog(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool activeFailure) {
+    // 認定フラグは人工HAL内だけ。既存IWDGの更新失敗を注入する。
+    balancing_f446_watchdog_capture_reset_flags();
+    assert(startCanBench(&h1,&h2,bus==1?rsCfg:wheelCfg));
+    assert(startF446Watchdog({true,true,32,499})==BF446_WATCHDOG_STARTED);
+    assert(service(1)==BF446_BENCH_NO_OPERATION);
+    expectStop(bus);
+    advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+    service(2);
+    assert(canBenchSummary()->state==BenchState::Idle);
+    if(pending(bus)){advance(100);finish(bus);advance(1900);}else advance(2000);
+    freshReport(bus);
+    unsigned seq=3;
+    if(activeFailure) {
+        assert(operation(seq,true)==BF446_BENCH_STARTED);
+        assert(canBenchSummary()->state==BenchState::Pulsing);
+        expectDrive(bus);
+        advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+        ++seq;
+    }
+    iwdgRefreshResult=HAL_ERROR;
+    // 既存fixtureはservice終了後にTMEを更新する。同周期の取消検査では
+    // IWDG更新の時点でTXRQ受付済みを模擬し、物理bxCANの占有に揃える。
+    iwdgRefreshHook=[]{
+        for(unsigned bus:{1u,2u}) for(unsigned i=0;i<3;++i)
+            if(regs(bus).sTxMailBox[i].TIR&CAN_TI0R_TXRQ)
+                regs(bus).TSR.bits&=~(CAN_TSR_TME0<<i);
+    };
+    const auto result=operation(seq,!activeFailure);
+    iwdgRefreshHook=nullptr;
+    assert(f446WatchdogSummary().refreshFailed);
+    // 同周期で失敗した開始を成功として返さない。既存非ゼロは取消要求。
+    assert(canBenchSummary()->state==BenchState::Fault);
+    assert(result==(activeFailure?BF446_BENCH_NO_OPERATION:BF446_BENCH_REJECTED));
+    assert(regs(bus).TSR.aborts!=0);
+    iwdgRefreshResult=HAL_OK;
+    advance(100);finish(bus,false);advance(100);freshReport(bus);advance(1800);
+    assert(operation(++seq,true)==BF446_BENCH_REJECTED);
+    expectStop(bus);
+    advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+    assert(operation(++seq,true)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Fault);
+    if(pending(bus))expectStop(bus);
+    assert(iwdgRefreshCalls==seq-2); // 失敗後は実HAL更新を再試行しない
+}
 bool accepts(unsigned bank,std::uint32_t word) {
     const auto& f=filters[bank];
     const auto id=(f.FilterIdHigh<<16u)|f.FilterIdLow;
@@ -402,6 +447,12 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strncmp(mode,"--single-watchdog-",18)){
+        testSingleWatchdog(h1,h2,!std::strcmp(mode,"--single-watchdog-start-rs")?1u:2u,
+                           !std::strcmp(mode,"--single-watchdog-active-wheel"));
+        std::puts("PASS single-axis watchdog failure, start response, stop and no restart");
+        return 0;
+    }
     if(!std::strncmp(mode,"--six-axis",10)){
         testSix(h1,h2,mode);
         std::puts("PASS six-axis bench runtime selection, filters, IRQ, watchdog and rollback");
