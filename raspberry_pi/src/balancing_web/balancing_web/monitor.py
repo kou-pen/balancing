@@ -373,7 +373,11 @@ def main():
             finally:
                 if server is not None:
                     server.server_close()
-        if node is not None:
-            node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+        try:
+            if node is not None:
+                node.destroy_node()
+        finally:
+            # SIGINT/SIGTERMでrclpy自身がcontextを終了することがある。
+            # ok()とshutdown()を分けると、その間のsignal処理と競合する。
+            # context側のlockで終了済み判定と終了を一体化する。
+            rclpy.try_shutdown()
