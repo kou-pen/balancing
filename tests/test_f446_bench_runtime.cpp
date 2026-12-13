@@ -229,12 +229,46 @@ bool accepts(unsigned bank,std::uint32_t word) {
     const auto mask=(f.FilterMaskIdHigh<<16u)|f.FilterMaskIdLow;
     return f.FilterActivation==ENABLE && ((word^id)&mask)==0;
 }
+void testWheelEstop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,bool fromPi) {
+    using namespace balancing::protocol;
+    const auto id=encodeId({0,DataType::Common,fromPi?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
+    assert(id);
+    assert(startCanBench(&h1,&h2,wheelCfg));
+    service(1);expectStop(2);
+    advance(100);finish(2);advance(100);freshReport(2);advance(1800);
+    service(2);expectStop(2);
+    assert(canBenchSummary()->state==BenchState::Idle);
+    // 正しいIDでもDLCが不正なら非常停止として配送しない。
+    advance(100);finish(2);advance(100);freshReport(2);
+    rx(2,*id,true,1);assert(balancing_f446_bench_capture_irq(2));
+    advance(1800);assert(operation(3,true)==BF446_BENCH_STARTED);
+    expectDrive(2);
+    // 駆動中の正規DLC0非常停止と新しい開始要求が同時でもFAULTが優先。
+    advance(2000);rx(2,*id,true,0);assert(balancing_f446_bench_capture_irq(2));
+    assert(operation(4,true)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Fault);
+    assert(regs(2).TSR.aborts!=0);
+    advance(100);finish(2,false);advance(100);freshReport(2);advance(1800);
+    assert(operation(5,true)==BF446_BENCH_REJECTED);expectStop(2);
+    advance(100);finish(2);advance(100);freshReport(2);advance(1800);
+    assert(operation(6,true)==BF446_BENCH_REJECTED);expectStop(2);
+    assert(canBenchSummary()->state==BenchState::Fault);
+    // 既存2送信元の固定拡張IDだけを追加許可し、通常操作やRTRを通さない。
+    for(unsigned i=0;i<2;++i){
+        const auto stop=encodeId({0,DataType::Common,i?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
+        assert(stop && accepts(15+i,(*stop<<3u)|4u));
+        assert(!accepts(15+i,(*stop<<3u)|6u) && !accepts(15+i,(*stop<<3u)));
+        assert(!accepts(15+i,((*stop^1u)<<3u)|4u));
+        assert(!accepts(15+i,(0x0880c402u<<3u)|4u));
+    }
+    assert(startCalls==1 && !pending(1) && !notifications[0]);
+}
 void testFilters(unsigned bus) {
     const auto first=bus==1?0u:14u;
     assert(filterCalls==14);
     for (unsigned i=first;i<first+14;++i) {
         assert(filters[i].SlaveStartFilterBank==14 && filters[i].FilterFIFOAssignment==CAN_FILTER_FIFO0);
-        assert(filters[i].FilterActivation==(i<first+(bus==1?2u:1u)?ENABLE:DISABLE));
+        assert(filters[i].FilterActivation==(i<first+(bus==1?2u:3u)?ENABLE:DISABLE));
     }
     if (bus==1) {
         for (unsigned type:{2u,24u}) for(unsigned mode=0;mode<4;++mode) {
@@ -447,6 +481,11 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strncmp(mode,"--wheel-estop-",14)){
+        testWheelEstop(h1,h2,!std::strcmp(mode,"--wheel-estop-pi"));
+        std::puts("PASS wheel bench existing CAN2 ESTOP and no restart");
+        return 0;
+    }
     if(!std::strncmp(mode,"--single-watchdog-",18)){
         testSingleWatchdog(h1,h2,!std::strcmp(mode,"--single-watchdog-start-rs")?1u:2u,
                            !std::strcmp(mode,"--single-watchdog-active-wheel"));
