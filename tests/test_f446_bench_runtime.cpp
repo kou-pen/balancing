@@ -1,5 +1,7 @@
 #include "balancing/device/F446Watchdog.hpp"
 #include "balancing/bench/MotorBench.hpp"
+#include "balancing/bench/SixAxisBench.hpp"
+#include "balancing/communication/can/ProtocolId.hpp"
 #include "balancing_f446_bench_bridge.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -19,7 +21,8 @@ std::array<CAN_FilterTypeDef,28> filters{};
 std::array<unsigned,2> notifications{};
 unsigned filterCalls{},startCalls{},stopCalls{};
 int failFilter=-1;
-bool failStart{},failNotification{},failRollback{};
+bool failStart{},failNotification{},failRollback{},sixMode{};
+int failStartBus=-1,failNotificationBus=-1;
 unsigned index(CAN_HandleTypeDef* h) { return h->Instance==&can1?0u:1u; }
 CAN_TypeDef& regs(unsigned bus) { return bus==1?can1:can2; }
 constexpr MotorBenchConfig rsCfg{BenchAxis::Rs06,11,0xfd,0.2f,8,10000,true};
@@ -202,6 +205,99 @@ void testFilters(unsigned bus) {
         assert(!accepts(14,(id<<21u)|4u));
     }
 }
+constexpr SixAxisBenchConfig sixCfg{{{11,12,13,14},0xfd},
+    {.2f,.2f,.2f,.2f,.2f,.2f},8,50000,12000,6000,true};
+constexpr float sixOutput[6]{.1f,-.1f,.1f,-.1f,.1f,-.1f};
+BF446_BenchResult sixService(unsigned seq,bool permit=true,bool start=false,bool stop=false){
+    const auto result=balancing_f446_six_axis_bench_service(seq,permit,start,stop,sixOutput);
+    for(unsigned bus:{1u,2u})for(unsigned i=0;i<3;++i)
+        if(regs(bus).sTxMailBox[i].TIR&CAN_TI0R_TXRQ)regs(bus).TSR.bits&=~(CAN_TSR_TME0<<i);
+    return result;
+}
+void sixFeedback(unsigned mode){
+    for(unsigned id=11;id<=14;++id){rs(id,0xfd,mode);assert(balancing_f446_bench_capture_irq(1));}
+    for(unsigned id:{0x201u,0x202u}){rx(2,id,false);assert(balancing_f446_bench_capture_irq(2));}
+}
+void sixNext(unsigned seq,unsigned mode,bool permit=true,bool start=false,bool stop=false){
+    advance(100);finish(1);finish(2);advance(100);sixFeedback(mode);
+    advance(1800);sixService(seq,permit,start,stop);
+}
+void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
+    sixMode=true;
+    assert(!startCanSixAxisBench(&h2,&h1,sixCfg));
+    assert(!startCanSixAxisBench(&h1,&h2,{}));
+    if(!std::strcmp(mode,"--six-axis-failures")){
+        failFilter=17;
+        assert(!startCanSixAxisBench(&h1,&h2,sixCfg)&&startCalls==0);
+        failFilter=-1;failStartBus=1;
+        assert(!startCanSixAxisBench(&h1,&h2,sixCfg)&&stopCalls==2);
+        failStartBus=-1;failNotificationBus=1;
+        assert(!startCanSixAxisBench(&h1,&h2,sixCfg)&&stopCalls==4);
+        assert(!notifications[0]&&!notifications[1]&&!canSixAxisBenchSummary());
+        assert(!balancing_f446_bench_capture_irq(1)&&!balancing_f446_bench_capture_irq(2));
+        failNotificationBus=-1;
+        assert(startCanSixAxisBench(&h1,&h2,sixCfg));
+        return;
+    }
+    if(!std::strcmp(mode,"--six-axis-rollback")){
+        failNotificationBus=1;failRollback=true;
+        assert(!startCanSixAxisBench(&h1,&h2,sixCfg)&&stopCalls==2);
+        failNotificationBus=-1;failRollback=false;h1.State=h2.State=HAL_CAN_STATE_READY;
+        assert(!startCanSixAxisBench(&h1,&h2,sixCfg)&&!startCanBench(&h1,&h2,rsCfg));
+        assert(!canSixAxisBenchSummary()&&!notifications[0]&&!notifications[1]);
+        return;
+    }
+    dwt.CYCCNT=0xffff0000u;
+    assert(startCanSixAxisBench(&h1,&h2,sixCfg));
+    assert(!startCanBench(&h1,&h2,rsCfg)&&!startCanSixAxisBench(&h1,&h2,sixCfg));
+    assert(!canBenchSummary()&&canSixAxisBenchSummary()&&startCalls==2&&filterCalls==28);
+    for(unsigned bank=0;bank<28;++bank){
+        assert(filters[bank].SlaveStartFilterBank==14);
+        assert(filters[bank].FilterActivation==((bank<8||(bank>=14&&bank<18))?ENABLE:DISABLE));
+    }
+    for(unsigned i=0;i<8;++i){
+        const auto word=(((i%2?24u:2u)<<24u)|((11u+i/2)<<8u)|0xfd)<<3u;
+        assert(accepts(i,word|4u)&&!accepts(i,word|6u)&&!accepts(i,word));
+        assert(!accepts(i,(word^8u)|4u)&&!accepts(i,(word^2048u)|4u));
+    }
+    for(unsigned i=0;i<2;++i)assert(accepts(14+i,(0x201u+i)<<21u));
+    for(unsigned i=0;i<2;++i){
+        using namespace balancing::protocol;
+        const auto id=encodeId({0,DataType::Common,i?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
+        assert(id&&accepts(16+i,(*id<<3u)|4u)&&!accepts(16+i,(*id<<3u)|6u));
+    }
+    const bool withWatchdog=std::strcmp(mode,"--six-axis-no-iwdg")!=0;
+    if(withWatchdog){
+        balancing_f446_watchdog_capture_reset_flags();
+        assert(startF446Watchdog({true,true,32,499})==BF446_WATCHDOG_STARTED);
+    }
+    assert(sixService(1,true,true)==BF446_BENCH_REJECTED);
+    assert(pending(1)==3&&pending(2)==1);
+    sixNext(2,0);sixNext(3,0);
+    assert(canSixAxisBenchSummary()->state==BenchState::Idle);
+    assert(!bindBenchWatchdog({nullptr,[](void*) noexcept{return true;},true}));
+    // 旧単軸ABIから6軸の開始はできない。
+    advance(100);finish(1);finish(2);advance(100);sixFeedback(0);advance(1800);
+    assert(service(4,true)==BF446_BENCH_REJECTED);
+    sixNext(5,0,true,true);
+    if(!withWatchdog){
+        assert(canSixAxisBenchSummary()->state==BenchState::Idle);
+        assert(!pending(1)&&iwdgRefreshCalls==0);
+        return;
+    }
+    assert(canSixAxisBenchSummary()->state==BenchState::Enabling);
+    sixNext(6,2);sixNext(7,2);
+    assert(canSixAxisBenchSummary()->state==BenchState::Pulsing);
+    assert(pending(1)>0&&pending(2)==1&&iwdgRefreshCalls==7);
+    // IWDG更新失敗は永久に駆動許可を失う。
+    iwdgRefreshResult=HAL_ERROR;
+    sixNext(8,2);
+    assert(canSixAxisBenchSummary()->state==BenchState::Fault&&f446WatchdogSummary().refreshFailed);
+    iwdgRefreshResult=HAL_OK;
+    sixNext(9,0,true,true);
+    assert(canSixAxisBenchSummary()->state==BenchState::Fault);
+    assert(iwdgRefreshCalls==8);
+}
 }
 TestDwtRegisters* DWT=&dwt;
 TestCoreDebugRegisters* CoreDebug=&debug;
@@ -219,7 +315,7 @@ HAL_StatusTypeDef HAL_CAN_ConfigFilter(CAN_HandleTypeDef* h,const CAN_FilterType
 }
 HAL_StatusTypeDef HAL_CAN_Start(CAN_HandleTypeDef* h) {
     ++startCalls;h->State=HAL_CAN_STATE_LISTENING;
-    return failStart?HAL_ERROR:HAL_OK;
+    return failStart||int(index(h))==failStartBus?HAL_ERROR:HAL_OK;
 }
 HAL_StatusTypeDef HAL_CAN_Stop(CAN_HandleTypeDef* h) {
     ++stopCalls;assert(!notifications[index(h)]);
@@ -232,8 +328,9 @@ HAL_StatusTypeDef HAL_CAN_ActivateNotification(CAN_HandleTypeDef* h,std::uint32_
     assert(!canBenchSummary());
     if(i==0)rs();else rx(2,0x204,false);
     assert(balancing_f446_bench_capture_irq(i+1));
-    assert(!balancing_f446_bench_capture_irq(2-i));
-    return failNotification?HAL_ERROR:HAL_OK;
+    assert(balancing_f446_bench_capture_irq(2-i)==sixMode);
+    assert(!canSixAxisBenchSummary());
+    return failNotification||int(i)==failNotificationBus?HAL_ERROR:HAL_OK;
 }
 void __HAL_CAN_DISABLE_IT(CAN_HandleTypeDef* h,std::uint32_t mask){notifications[index(h)]&=~mask;}
 
@@ -248,6 +345,11 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strncmp(mode,"--six-axis",10)){
+        testSix(h1,h2,mode);
+        std::puts("PASS six-axis bench runtime selection, filters, IRQ, watchdog and rollback");
+        return 0;
+    }
     if(!std::strcmp(mode,"--operation-rs") || !std::strcmp(mode,"--operation-wheel") ||
        !std::strcmp(mode,"--operation-fault")) {
         testOperation(h1,h2,!std::strcmp(mode,"--operation-rs")?1u:2u,

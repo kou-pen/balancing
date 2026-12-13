@@ -104,7 +104,11 @@ NORMAL_SYMBOLS = ("balancing_app_init", "balancing_app_begin_control_tick",
                   "balancing::startCanObservation(")
 BENCH_SYMBOLS = ("balancing_f446_bench_start", "balancing_f446_bench_service",
                  "balancing_f446_bench_capture_irq", "balancing::startCanBench(",
-                 "balancing::MotorBench::poll(")
+                 "balancing::MotorBench::poll(",
+                 "balancing_f446_six_axis_bench_service",
+                 "balancing::startCanSixAxisBench(",
+                 "balancing::serviceCanSixAxisBench(",
+                 "balancing::SixAxisBench::poll(")
 FORBIDDEN_SYMBOLS = ("DriveCycle::", "driveSilObservation", "initializeDriveSil",
                      "composeFixture", "DriveSilProfile")
 # 通常の物理指令符号化は製品側に結合済み。BenchDebugへの混入だけを禁止。

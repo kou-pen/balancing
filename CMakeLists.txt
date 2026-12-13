@@ -199,6 +199,9 @@ add_executable(balancing_f446_bench_runtime_tests
     tests/test_f446_bench_runtime.cpp
     ${F446_APP}/Src/balancing/bench/f446_motor_bench_runtime.cpp
     ${F446_APP}/Src/balancing/bench/MotorBench.cpp
+    ${F446_APP}/Src/balancing/bench/SixAxisBench.cpp
+    ${F446_APP}/Src/balancing/app/MotorService.cpp
+    ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
     ${F446_APP}/Src/balancing/device/Rs06Motor.cpp
     ${F446_APP}/Src/balancing/device/C620Motor.cpp
     ${F446_APP}/Src/balancing/communication/can/CanPort.cpp
@@ -210,7 +213,7 @@ target_compile_definitions(balancing_f446_bench_runtime_tests PRIVATE BALANCING_
 target_include_directories(balancing_f446_bench_runtime_tests PRIVATE tests/stubs_can1)
 target_link_libraries(balancing_f446_bench_runtime_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_bench_runtime_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault)
+foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault six-axis six-axis-no-iwdg six-axis-failures six-axis-rollback)
     add_test(NAME balancing_f446_bench_runtime_${mode}_tests COMMAND balancing_f446_bench_runtime_tests --${mode})
 endforeach()
 

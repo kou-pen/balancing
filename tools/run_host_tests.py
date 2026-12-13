@@ -295,13 +295,17 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         str(rs06_source / "device/C620Motor.cpp"),
         str(rs06_source / "bench/MotorBench.cpp"),
         str(rs06_source / "bench/f446_motor_bench_runtime.cpp"),
+        str(rs06_source / "bench/SixAxisBench.cpp"),
+        str(rs06_source / "app/MotorService.cpp"),
+        str(rs06_source / "app/MotorCanLink.cpp"),
         str(rs06_source / "app/CycleHealthMonitor.cpp"),
         str(rs06_source / "device/F446Watchdog.cpp"),
         str(ROOT / "tests/test_f446_bench_runtime.cpp"),
         "-lm",
     ] + flags + ["-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     for mode in ("--rs","--wheel","--failures","--rollback","--gap","--iwdg",
-                 "--operation-rs","--operation-wheel","--operation-fault"):
+                 "--operation-rs","--operation-wheel","--operation-fault",
+                 "--six-axis","--six-axis-no-iwdg","--six-axis-failures","--six-axis-rollback"):
         subprocess.run([str(executable),mode], check=True, cwd=ROOT, timeout=30)
 
 for test, extra_sources in [
