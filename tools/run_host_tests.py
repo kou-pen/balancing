@@ -323,7 +323,7 @@ for test, extra_sources in [
             subprocess.run(can_dispatch_common + production +
                 [str(rs06_source / "app/DriveRuntime.cpp"),str(ROOT / "tests/test_f446_stop_output.cpp")] +
                 flags + ["-lm","-o",str(stop_path)],check=True,cwd=ROOT,timeout=30)
-            for mode in ("default","collision","normal","timing","faults","retry","readiness","report"):
+            for mode in ("default","collision","normal","timing","faults","retry","readiness","report","six-axis-observation"):
                 subprocess.run([str(stop_path),"--"+mode],check=True,cwd=ROOT,timeout=30)
             subprocess.run([str(path), "--rollback-failure"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--motor-observation"], check=True, cwd=ROOT, timeout=30)
@@ -771,6 +771,16 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_operation_queue.py")],
 # 単軸試運転ログ解析。実CANを開かず、人工入力だけで確認する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_motor_bench.py")],
                check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_six_axis_bench.py")],
+               check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_wheel_calibration.py")],
+               check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
                check=True, cwd=ROOT, timeout=30)
+# 6軸変換候補を人工測定から算出し、実際の数学換算へ渡す。
+subprocess.run([sys.executable, str(ROOT / "tests/test_motor_conversion_calibration.py")],
+               check=True, cwd=ROOT, timeout=45)
+# 校正結果のハッシュ・軸順・設定対応の統合確認。
+subprocess.run([sys.executable, str(ROOT / "tests/test_runtime_calibration_bundle.py")],
+               check=True, cwd=ROOT, timeout=45)
 print("ホスト試験：全件合格")
