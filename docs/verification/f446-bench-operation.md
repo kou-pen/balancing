@@ -49,3 +49,15 @@ C620用フィルタは選択モータ報告1枠に既存非常停止2枠のみ�
 新規2ケースで既存2送信元の不正DLC拒否、正常DLC0と同周期開始の競合、FAULT・取消要求・停止ゼロ・再始動拒否、フィルタのIDE/RTR・ID・通常ARM排除、非選択CAN1未起動を検証。対象ランタイム21/21（998e87acc3fc4d00）。CMakeと一括ホスト試験へ登録。操作開始通信・実機の独立許可は未接続。実機操作・物理CAN・通電・書込みなし。
 
 対象 `796496a` の通常CMake build job `b9211c70db4c44ce` exit0、CTest 142/142（8e1ca4809c3941de）、UBSan build job `9f7e86bde463489e` exit0、CTest 142/142（a095b08e7d614fa8）、F446 ARM job `3102c6f737c34027` 終了0、全3構成・モード排他合格。 仕様整合・diff check合格。一括ホストは新規2ケース登録のみで全体再実行なし。Pi製品コード・CAN wire変更なしのため今回のcolcon/vcan再実行なし。
+
+## RS06単軸試運転の明示CAN2停止受信（2026-12-13）
+
+BOARD-F446-001、BEHAV-001、PROTO-PWR-001。#223を基準に、RS06単軸の固定設定 `MotorBenchConfig::rs06Can2StopReceiver` を追加。既定false、未認定設定は従来通り起動拒否。C620構成にtrueを指定すると拒否する。認定済みRS06構成で明示trueの場合に限りCAN1モータ通信に加えてCAN2の停止受信を起動する。CAN1専用試験は維持する。
+
+CAN2の全14フィルタを明示設定し、既存F303/Pi EMERGENCY_STOPの2つの拡張IDのみ許可、IDE/RTR照合とRouterのDLC0照合を維持。CAN2にモータ指令や操作応答の送信経路、通常ARM/速度入力を設けない。CAN2は通常CANモード（ACK等を行うため物理listen-onlyとは異なる）、TX mailbox empty通知を追加しない。CAN1と停止専用CAN2のCanPortは別インスタンスで、不要時は第2ポートを構築しない。両ポートを構築後に通知を開始し、片側失敗時は通知解除・所有者破棄・起動済み両バス停止。停止失敗時は既存rollbackFailedラッチに従う。
+
+既存の有限回数イベント回収にCAN2を含め、非常停止とRxLost/Bus-offを既存FAULT・旧指令取消へ接続する。Bus-off復帰でもFAULT解除なし。無通信・正常受信は外部許可や独立物理遮断の健全性を証明しない。既存IWDG・上限・時間・CAN wireは変更しない。外部試運転開始入力・独立許可の結線は未確定。生成mainの無操作と未認定boardConfigを維持し、実機への書込み・通電・駆動は行わない。
+
+新規5ケースでPi/F303のDLC0停止、DLC不正除外、同周期開始拒否、CAN2 Bus-off/RxLost、旧CAN1駆動取消とType4、FAULT保持、CAN2データ送信なし、フィルタの正確性と通常操作排除、片側フィルタ/開始/通知失敗からのrollback、従来構成と排他を検証。対象26/26（2cf4a9d58dea4189）。CMake・一括ホストスクリプトに登録。物理CANの接続・終端・通信遅延・安全停止時間は未測定。
+
+対象 `4e67ba1` の通常CMake build job `d7cdb1def3604600` exit0、CTest 147/147（7f0ced71b4fb4e33）、UBSan build job `6f90757e8e7c4ea4` exit0、CTest 147/147（e3594f97219b477e）、F446 ARM job `3cb554d3944f41ac` 終了0、全3構成・モード排他合格。 仕様整合・diff check合格。一括ホスト試験は新規5ケース登録のみで再実行なし。Pi製品コード・CAN wire変更なしのため今回のcolcon/vcan再実行なし。
