@@ -16,8 +16,9 @@ from werkzeug.serving import make_server, WSGIRequestHandler
 
 from .state import MonitorState
 from .recorder import Recorder
-from .operation_test import OperationTest
-from .manual_input_test import ManualInputTest
+from .operation_test import OperationTest, STOP
+from balancing_interfaces.srv import Operate
+from .manual_input_test import ManualInputTest, PhysicalMotionLimits
 from .motor_feedback import BenchSelection
 from .bench_monitor import BenchMonitorState
 from .six_axis_monitor import SixAxisSelection, SixAxisMonitorState
@@ -73,7 +74,7 @@ class MonitorNode(Node):
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False, bench=None, six_axis=None):
+def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False, bench=None, six_axis=None, motion_limits=None):
     """状態取得・記録受付・明示試験モードの操作受付。"""
     if bench is not None and six_axis is not None:
         raise ValueError("single and six-axis observation are exclusive")
@@ -81,6 +82,9 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
         raise ValueError("bench observation is incompatible with operation tests")
     if allow_lan and (operation is not None or manual_input is not None):
         raise ValueError("test controls require loopback")
+    if motion_limits is not None and (manual_input is None or operation is None or
+                                      operation.snapshot().get("scope") != "robot"):
+        raise ValueError("physical motion requires explicit robot operation and manual input")
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 65536
     token = secrets.token_urlsafe(32)
@@ -189,6 +193,10 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
         if not isinstance(body, dict) or set(body) != {"operation", "source"}:
             return jsonify(error="invalid request"), 400
         try:
+            # 停止要求がC++側で拒否・未確認でも、このWebからの旧手動入力は停止する。
+            if motion_limits is not None and type(body["operation"]) is int and (
+                    body["operation"] in STOP or body["operation"] == Operate.Request.SELECT_SOURCE):
+                manual_input.cancel()
             key = operation.submit(body["operation"], body["source"])
         except ValueError as exc:
             return jsonify(error=str(exc)), 409
@@ -196,8 +204,11 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
 
     @app.get("/api/input-test")
     def input_status():
-        return jsonify(**(manual_input.snapshot() if manual_input is not None else
-                          {"enabled": False, "active": False, "value": None}), token=token if manual_input is not None else None)
+        snapshot = manual_input.snapshot() if manual_input is not None else {"enabled": False, "active": False, "value": None}
+        if motion_limits is not None:
+            snapshot.update(scope="physical", speed_mps=motion_limits.speed_mps,
+                            yaw_rad_s=motion_limits.yaw_rad_s, age_ms=motion_limits.age_ms)
+        return jsonify(**snapshot, token=token if manual_input is not None else None)
 
     @app.post("/api/input-test/<action>")
     def input_action(action):
@@ -226,6 +237,10 @@ def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording")
     parser.add_argument("--enable-operation-test", action="store_true")
     parser.add_argument("--physical-operation-scope", choices=("robot", "power", "stop"), default=None)
+    parser.add_argument("--physical-web-motion", choices=("true", "false"), default="false")
+    parser.add_argument("--physical-motion-max-speed-mps", type=float, default=0.)
+    parser.add_argument("--physical-motion-max-yaw-rad-s", type=float, default=0.)
+    parser.add_argument("--physical-motion-max-age-ms", type=int, default=0)
     parser.add_argument("--enable-input-test", action="store_true")
     parser.add_argument("--enable-input-ros-test", action="store_true")
     parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
@@ -246,6 +261,15 @@ def main():
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
     if args.physical_operation_scope and (args.enable_operation_test or args.enable_input_test or args.enable_input_ros_test):
         parser.error("physical operation is incompatible with artificial input or operation tests")
+    motion_limits = None
+    if args.physical_web_motion == "true":
+        if args.physical_operation_scope != "robot":
+            parser.error("physical Web motion requires robot operation scope")
+        try:
+            motion_limits = PhysicalMotionLimits(args.physical_motion_max_speed_mps,
+                args.physical_motion_max_yaw_rad_s, args.physical_motion_max_age_ms)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.enable_input_ros_test and not args.enable_input_test:
         parser.error("ROS input test requires --enable-input-test")
     if not all(1 <= value <= 60000 for value in (args.status_max_age_ms,
@@ -290,24 +314,38 @@ def main():
         operation = OperationTest(node, args.response_max_age_ms, scope=args.physical_operation_scope or "test") if (args.enable_operation_test or args.physical_operation_scope) else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
-        if args.enable_input_ros_test:
+        if motion_limits is not None:
+            def nonzero_allowed():
+                # 表示用キャッシュでも旧非ゼロを破棄する。最終判定はC++とF446が独立に行う。
+                snapshot = state.snapshot()
+                power, robot = snapshot["power"], snapshot["robot"]
+                p, r = power["values"], robot["values"]
+                ops = operation.snapshot()
+                return (power["quality"] == robot["quality"] == "fresh" and
+                        p["state"] == msg.PowerStatus.ON and r["state"] == msg.RobotStatus.BALANCING and
+                        r["source"] == msg.RobotStatus.CAN_REMOTE and not p["fault_bits"] and not r["fault_bits"] and
+                        not p["request_pending"] and not r["request_pending"] and ops["ready"] and
+                        not any(row["phase"] in ("queued", "calling", "submitted") for row in ops["operations"]))
+            manual_input = motion_limits.input_session(nonzero_allowed)
+        if args.enable_input_ros_test or motion_limits is not None:
             from geometry_msgs.msg import TwistStamped
             if node.get_parameter("use_sim_time").value:
-                raise ValueError("ROS input test requires system time")
+                raise ValueError("ROS input requires system time")
             publisher = node.create_publisher(TwistStamped, "cmd_vel_manual", 1)
 
             def publish_input(stamp, forward, turn):
-                # 人工試験のみ：正規化入力に1 m/s・2 rad/sの試験倍率を適用。
-                # 実機上限ではなく、旧値の再送も行わない。
+                # 人工試験の倍率と実機の認定上限を分離する。
+                # HTTP受理時のstampを保持し、旧入力の再送は行わない。
                 message = TwistStamped()
                 message.header.stamp.sec, message.header.stamp.nanosec = divmod(stamp, 10**9)
                 message.header.frame_id = "base_link"
-                message.twist.linear.x = forward
-                message.twist.angular.z = turn * 2.0
+                speed, yaw = motion_limits.scale(forward, turn) if motion_limits is not None else (forward, turn * 2.0)
+                message.twist.linear.x = speed
+                message.twist.angular.z = yaw
                 publisher.publish(message)
 
             node.create_timer(.01, lambda: manual_input.publish_pending(publish_input))
-        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan, bench=bench, six_axis=six_axis),
+        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan, bench=bench, six_axis=six_axis, motion_limits=motion_limits),
                              threaded=True, request_handler=MonitorRequestHandler)
         server.block_on_close = False
         worker = threading.Thread(target=server.serve_forever, daemon=True)

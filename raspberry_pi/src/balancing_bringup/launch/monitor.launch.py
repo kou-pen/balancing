@@ -8,6 +8,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable, SetLaunchConfiguration
 from balancing_web.motor_feedback import BenchSelection
+from balancing_web.manual_input_test import PhysicalMotionLimits
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handler import BaseEventHandler
 from launch.events import Shutdown, matches_action
@@ -29,6 +30,7 @@ def generate_launch_description():
     power_bench = LaunchConfiguration("physical_power_bench")
     physical_motion = LaunchConfiguration("physical_motion_verified")
     physical_web = LaunchConfiguration("physical_web_operation")
+    web_motion = LaunchConfiguration("physical_web_motion")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -61,7 +63,18 @@ def generate_launch_description():
         # 操作サービスの明示起動だけではWeb操作を公開しない。独立opt-inとloopbackを必須とする。
         if web and (not (stop or operate or bench) or test or LaunchConfiguration("web_host").perform(context) != "127.0.0.1"):
             raise RuntimeError("physical Web operation requires an explicit physical mode and loopback HTTP")
-        return [SetLaunchConfiguration("stop_can_interface", interface if stop else ""),
+        motion = IfCondition(web_motion).evaluate(context)
+        timeout = 0.0
+        if motion:
+            if not (web and operate and IfCondition(physical_motion).evaluate(context)):
+                raise RuntimeError("physical Web motion requires explicit robot Web operation and verified motion")
+            limits = PhysicalMotionLimits(
+                float(LaunchConfiguration("physical_motion_max_speed_mps").perform(context)),
+                float(LaunchConfiguration("physical_motion_max_yaw_rad_s").perform(context)),
+                int(LaunchConfiguration("physical_motion_max_age_ms").perform(context)))
+            timeout = limits.age_ms / 1000
+        return [SetLaunchConfiguration("physical_web_mux_timeout_s", str(timeout)),
+                SetLaunchConfiguration("stop_can_interface", interface if stop else ""),
                 SetLaunchConfiguration("operation_can_interface", interface if (operate or bench) else ""),
                 SetLaunchConfiguration("physical_web_scope", "power" if bench else "stop" if stop else "robot"),
                 SetLaunchConfiguration("read_only_web", "false" if (test or web) else "true")]
@@ -128,7 +141,11 @@ def generate_launch_description():
     physical_web_node = Node(package="balancing_web", executable="monitor", namespace=namespace,
                     arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
                                "--bag-dir", LaunchConfiguration("bag_dir"), *age_args,
-                               "--physical-operation-scope", LaunchConfiguration("physical_web_scope")],
+                               "--physical-operation-scope", LaunchConfiguration("physical_web_scope"),
+                               "--physical-web-motion", web_motion,
+                               "--physical-motion-max-speed-mps", LaunchConfiguration("physical_motion_max_speed_mps"),
+                               "--physical-motion-max-yaw-rad-s", LaunchConfiguration("physical_motion_max_yaw_rad_s"),
+                               "--physical-motion-max-age-ms", LaunchConfiguration("physical_motion_max_age_ms")],
                     output="screen", sigterm_timeout="12", sigkill_timeout="3",
                     on_exit=[stop_all("Physical Web monitor exited")])
     active = set()
@@ -200,7 +217,9 @@ def generate_launch_description():
         DeclareLaunchArgument("physical_power_bench", default_value="false", choices=["false", "true"],
                               description="Explicit F303-only bench; physically isolate all drive hardware"),
         DeclareLaunchArgument("physical_web_operation", default_value="false", choices=["false", "true"],
-                              description="Explicit loopback-only typed Web operation; no Web motion input"),
+                              description="Explicit loopback-only typed Web operation"),
+        DeclareLaunchArgument("physical_web_motion", default_value="false", choices=["false", "true"],
+                              description="Explicit manual Web motion; requires verified motion bounds"),
         DeclareLaunchArgument("physical_motion_verified", default_value="false", choices=["false", "true"]),
         DeclareLaunchArgument("physical_motion_max_speed_mps", default_value="0.0"),
         DeclareLaunchArgument("physical_motion_max_yaw_rad_s", default_value="0.0"),
@@ -261,4 +280,12 @@ def generate_launch_description():
                              "config" / "manual_twist_mux.yaml")],
              remappings=[("cmd_vel_out", "cmd_vel")], output="screen",
              on_exit=[stop_all("test mux exited")]),
+        # 認定済み通信期限を使用。人工試験のtimeoutを実機へ流用しない。
+        Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,
+             condition=IfCondition(web_motion),
+             parameters=[str(Path(get_package_share_directory("balancing_bringup")) /
+                             "config" / "manual_twist_mux.yaml"),
+                         {"topics.manual.timeout": ParameterValue(LaunchConfiguration("physical_web_mux_timeout_s"), value_type=float)}],
+             remappings=[("cmd_vel_out", "cmd_vel")], output="screen",
+             on_exit=[stop_all("physical manual mux exited")]),
     ])

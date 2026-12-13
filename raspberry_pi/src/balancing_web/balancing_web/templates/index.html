@@ -25,8 +25,9 @@
 <div id="op-results"></div>
 </section>
 <section class="panel" id="manual-input-test" hidden>
-<h2>手動入力テスト（機体未接続）</h2>
-<p>正規化した入力値の確認専用。速度指令は発行しません。</p>
+<h2 id="input-heading">手動入力テスト（機体未接続）</h2>
+<p id="input-description">正規化した入力値の確認専用。速度指令は発行しません。</p>
+<p id="input-limits"></p>
 <div><label>前後 <input type="range" id="input-forward" min="-1" max="1" step="0.05" value="0"><output id="input-forward-value">0.00</output></label></div>
 <div><label>旋回 <input type="range" id="input-turn" min="-1" max="1" step="0.05" value="0"><output id="input-turn-value">0.00</output></label></div>
 <button id="input-hold" disabled>押している間だけ入力を試験</button>
