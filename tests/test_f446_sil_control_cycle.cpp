@@ -956,11 +956,27 @@ void testPhysicalMathDomain(){
     tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
     tick.observations=sample(6000);result=cycle.step(tick);
     assert(result.sequence.state==RobotState::Arming&&!result.motorCommandPreview);
-    // 以下はホスト人工interlock。機構安全や物理停止の証明ではない。
+    // 上位Safeだけでは、未認定包絡を通過できない。
     tick.interlocks.mechanism=MechanismSafety::Safe;
     tick.observations=sample(8000);result=cycle.step(tick);
+    assert(result.sequence.state==RobotState::Arming&&!result.motorCommandPreview);
+
+    // 別の人工構成で包絡が確認済みの場合を検査。物理安全の証明ではない。
+    cfg.jointRanges=std::array<JointRange,4>{{{-2,2,true},{-2,2,true},{-2,2,true},{-2,2,true}}};
+    cfg.mechanism={{.25f,.25f,.25f,.25f},{1,1,1,1},2000,true};
+    StateEstimator bounded{cfg,ControlDomain::Physical};
+    BalanceControl boundedControl{controlFixture(),ControlDomain::Physical};
+    RobotSequence boundedSequence{{50000,true}};
+    ControlCycle boundedCycle{bounded,boundedSequence,boundedControl,physicalConverter};
+    tick.armFeedback={};tick.operations.arm=true;
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
+    tick.observations=sample(10000);result=boundedCycle.step(tick);
+    assert(result.sequence.state==RobotState::Arming&&!result.motorCommandPreview);
+    tick.operations.arm=false;tick.armFeedback.session=result.sequence.armSession;
+    tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+    tick.observations=sample(12000);result=boundedCycle.step(tick);
     assert(result.sequence.state==RobotState::Balancing&&!result.motorCommandPreview);
-    tick.observations=sample(10000);result=cycle.step(tick);
+    tick.observations=sample(14000);result=boundedCycle.step(tick);
     assert(result.motorCommandPreview&&!result.motorCommandPreview->fixtureOnly);
     // 生成した実機用途の6軸値をそのままCAN符号化へ渡す。バスへの送信はしない。
     MotorFramePlan physicalPlan{{11,12,13,14},ControlDomain::Physical};
@@ -970,8 +986,13 @@ void testPhysicalMathDomain(){
     assert(frames.can2Current.id==0x200u&&frames.can2Current.dlc==8);
     assert(frames.can2Current.data[0]||frames.can2Current.data[1]);
     for(unsigned i=4;i<8;++i) assert(frames.can2Current.data[i]==0);
-    tick.interlocks.mechanism=MechanismSafety::Unverified;
-    tick.observations=sample(12000);result=cycle.step(tick);
+    tick.interlocks.mechanism=MechanismSafety::Safe;
+    tick.observations=sample(16000);
+    // 推定は正常なまま、包絡成立速度を超過する。
+    tick.observations.motors.rs06[0].latest->report.velocityRadPerSec=1.01f;
+    result=boundedCycle.step(tick);
+    assert(result.sequence.state==RobotState::Fault&&!result.motorCommandPreview);
+    tick.observations=sample(18000);result=boundedCycle.step(tick);
     assert(result.sequence.state==RobotState::Fault&&!result.motorCommandPreview);
     // 異なる用途の変換器はARM前に拒否。
     StateEstimator another{cfg,ControlDomain::Physical};
@@ -979,7 +1000,7 @@ void testPhysicalMathDomain(){
     RobotSequence otherSequence{{50000,true}};
     ControlCycle mismatch{another,otherSequence,otherControl,fixtureConverter};
     tick.interlocks=simulatedInterlocks().interlocks;
-    tick.operations.arm=true;tick.observations=sample(14000);
+    tick.operations.arm=true;tick.observations=sample(20000);
     result=mismatch.step(tick);
     assert(result.estimate&&result.sequence.state==RobotState::Disarmed);
 }
