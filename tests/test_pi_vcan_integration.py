@@ -320,8 +320,8 @@ def run(directory, physical=False):
             log.close()
 
 
-def run_stop_only(directory):
-    """実停止経路を隔離vcanで検証。物理CANは開かない。"""
+def run_stop_only(directory, power_bench=False):
+    """停止専用またはF303単体の送信経路を隔離vcanで検証。物理CANは開かない。"""
     preflight()
     import rclpy
     from ament_index_python.packages import get_package_prefix
@@ -336,7 +336,9 @@ def run_stop_only(directory):
     with (directory / "stop-only.log").open("w+") as log:
         try:
             proc = subprocess.Popen([str(executable), "--ros-args", "-r", f"__ns:={ns}",
-                                     "-p", f"stop_can_interface:={INTERFACE}"],
+                                     *(["-p", f"operation_can_interface:={INTERFACE}",
+                                        "-p", "power_bench_only:=true"] if power_bench else
+                                       ["-p", f"stop_can_interface:={INTERFACE}"])],
                                     stdout=log, stderr=subprocess.STDOUT)
             rclpy.init()
             node = rclpy.create_node("test_stop", namespace=ns)
@@ -392,6 +394,27 @@ def run_stop_only(directory):
             assert call(q.POWER_OFF, 1).submission == Operate.Response.REJECTED
             drain()
             assert not frames
+            if power_bench:
+                # F303の状態だけで明示ONを受理。応答と状態は別。
+                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 1, 0))
+                drain(0.1)
+                res = call(q.POWER_ON)
+                assert res.submission == Operate.Response.SUBMITTED
+                until(lambda: len(frames) == 1)
+                assert frames[0] == (0x0840C801 | socket.CAN_EFF_FLAG, struct.pack(">H", res.request_id))
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                receive(0x08408C04, struct.pack(">HHBBBB", res.request_id, 1, 0, 2, 0, 0))
+                until(lambda: any(m.request_id == res.request_id and m.completion == OperationResult.MATCHED for m in results))
+                # F446報告が一度でもあれば単体構成とみなさない。
+                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 2, 0))
+                receive(0x0CC04C01, struct.pack(">BBHHH", 0, 1, 0, 0, 0))
+                drain(0.1)
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                for op in (q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE):
+                    assert call(op).submission == Operate.Response.REJECTED
+                drain()
+                assert len(frames) == 1
+                frames.clear()
             # 状態報告が不明でも停止は許可し、結果と状態成立は区別する。
             for op, ident, response, reg in ((q.POWER_OFF, 0x0440C802, 0x08408C04, 2),
                                               (q.DISARM, 0x0480C403, 0x08804C06, 3)):
@@ -407,11 +430,13 @@ def run_stop_only(directory):
                 assert len(frames) == before + 1
             res = call(q.EMERGENCY_STOP)
             assert res.submission == Operate.Response.SUBMITTED_UNTRACKED
-            until(lambda: len(frames) == 3)
+            expected_count = 3
+            until(lambda: len(frames) == expected_count)
             assert frames[-1] == (0x0004FC01 | socket.CAN_EFF_FLAG, b"")
             drain()
-            assert len(frames) == 3
-            print("PASS stop-only service -> direct SocketCAN / exact replies / no drive frames", flush=True)
+            assert len(frames) == expected_count
+            print("PASS F303-only operation / robot observation blocks ON / exact stops" if power_bench else
+                  "PASS stop-only service -> direct SocketCAN / exact replies / no drive frames", flush=True)
         finally:
             if bus is not None:
                 bus.close()
@@ -456,4 +481,6 @@ if __name__ == "__main__":
         run_stop_only(Path(directory))
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-operation-") as directory:
         run(Path(directory), physical=True)
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-power-bench-") as directory:
+        run_stop_only(Path(directory), power_bench=True)
     print("VCAN integration PASS")
