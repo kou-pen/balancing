@@ -783,4 +783,7 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_motor_conversion_calibrat
 # 校正結果のハッシュ・軸順・設定対応の統合確認。
 subprocess.run([sys.executable, str(ROOT / "tests/test_runtime_calibration_bundle.py")],
                check=True, cwd=ROOT, timeout=45)
+# F303 ADC校正候補は独立の人工計器値で確認する。実機設定は変更しない。
+subprocess.run([sys.executable, str(ROOT / "tests/test_f303_adc_calibration.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")
