@@ -441,6 +441,14 @@ target_include_directories(balancing_f446_protocol_codec_tests PRIVATE ${F446_AP
 target_compile_options(balancing_f446_protocol_codec_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_f446_protocol_codec_tests COMMAND balancing_f446_protocol_codec_tests)
 
+# 未承認の試運転開始受付枠の比較fixture。製品にはリンクしない。
+add_executable(balancing_bench_start_ticket_candidate_tests
+    tests/test_bench_start_ticket_candidate.cpp
+    ${F446_APP}/Src/balancing/communication/can/ProtocolPayload.cpp)
+target_include_directories(balancing_bench_start_ticket_candidate_tests PRIVATE ${F446_APP}/Inc)
+target_compile_options(balancing_bench_start_ticket_candidate_tests PRIVATE -Wall -Wextra -Werror -Wpedantic)
+add_test(NAME balancing_bench_start_ticket_candidate_tests COMMAND balancing_bench_start_ticket_candidate_tests)
+
 # F303通信の純粋コーデック。実機I/Oなし。
 add_executable(balancing_f446_power_board_codec_tests tests/test_f446_power_board_codec.cpp
     ${F446_APP}/Src/balancing/communication/can/PowerBoardCodec.cpp
