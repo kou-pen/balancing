@@ -64,6 +64,12 @@ flowchart LR
 
 従来の人工応答試験の後、同じ非特権隔離名前空間内で `build/pi-three-peer-sil` にCMake Debugホスト試験バイナリを構築し、`--drive-sil-vcan-bridge` を子プロセスとして起動する。Piの実vcan操作・速度フレームを試験ハーネスが仮想2 ms周期へ配送し、F303実Applicationの応答・状態とF446の実模擬メールボックスから得た拡張CANフレームをvcanへ返す。基板側プロセスはCANソケットを開かず、実機定数を使わない。HTTP状態・操作応答と独立の模擬出力を比較する。セッション失効時は新規セッションを取得し、古い入力を再送しない。製品Launch・FW・CAN設定は変更しない。[検証記録](../verification/pi-three-peer-vcan-host.md)。
 
+## 停止専用・F303単体の受信経路検証（2026-12-13、レビュー版）
+
+#214を基準に、`run_stop_only` の人工基板応答をROSトピック直接発行から隔離vcanへの入力に変更した。既存ros2_socketcan receiverをLifecycleサービスでconfigure/activateし、CAN ID・payload・カーネル受信stampを確認する。停止専用とF303単体は別名前空間とし、任意フレーム候補・速度入力の不在も確認する。F303単体ではPOWER_ON受理応答だけでONにならないこと、F446状態の観測履歴が鮮度失効した後も新しいF303 OFF報告だけではONを拒否すること、停止3操作のID/DLC・応答照合を検査する。実機への送信経路・製品コード・安全条件は変更しない。
+
+検証済み: Python構文検査、隔離条件4/4（e4098398c8f24d3a）、F303ランタイム4件・Pi OperationGate/PeerState計6/6（49e7af60ca114d5e）。現行のcolcon実行はROS環境未読込みによるament_cmake探索失敗（job 3f677345f3434635）。登録済みrunnerは別checkout `balancing-bench-operation` (38e8d48) に固定され、未コミットのWeb変更があるため上書き・切替・実行を行わなかった。新規vcan受信経路の実行結果は未確認。現在のcheckoutを対象とする管理者承認済みrunnerとROS環境でcolconおよび隔離本試験を実行する必要がある。物理CAN、書込み、通電なし。
+
 ## 合格条件
 
 | 項目 | 確認内容 |
