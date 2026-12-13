@@ -249,6 +249,8 @@ add_test(NAME balancing_f446_can1_runtime_tests COMMAND balancing_f446_can1_runt
 add_test(NAME balancing_f446_can_rollback_failure_tests COMMAND balancing_f446_can1_runtime_tests --rollback-failure)
 add_test(NAME balancing_f446_motor_observation_tests COMMAND balancing_f446_can1_runtime_tests --motor-observation)
 add_test(NAME balancing_f446_can2_services_tests COMMAND balancing_f446_can1_runtime_tests --can2-services)
+add_test(NAME balancing_f446_can2_unconfigured_status_tests COMMAND balancing_f446_can1_runtime_tests --can2-unconfigured-status)
+add_test(NAME balancing_f446_can2_attitude_tests COMMAND balancing_f446_can1_runtime_tests --can2-attitude)
 add_test(NAME balancing_f446_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --usb-host)
 add_test(NAME balancing_f446_drive_sil_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-usb-host)
 foreach(mode success disabled hardware frozen initfail unverified invalid invalidzero unbound uncaptured late)

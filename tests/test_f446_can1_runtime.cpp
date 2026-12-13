@@ -5,6 +5,7 @@
 #include "balancing/app/ApplicationObservation.hpp"
 #include "sil/DriveSil.hpp"
 #include "balancing/device/ImuObservation.hpp"
+#include "balancing/control/filter/ImuAttitudeSource.hpp"
 #include "balancing/power/application.hpp"
 #include "balancing/pi/OperationGate.hpp"
 #include "balancing/pi/MotionCandidate.hpp"
@@ -217,11 +218,14 @@ void __HAL_CAN_DISABLE_IT(CAN_HandleTypeDef* handle, std::uint32_t value)
 
 namespace {
 bool silImu=false;
+// 結合試験専用。実フィルタの結果を姿勢供給境界から渡す。
+balancing::ImuAttitudeSource* filterFixture=nullptr;
 // 模擬姿勢の採取時刻を固定する。評価時刻を新規測定として扱わない。
 std::optional<std::uint64_t> frozenImuAt;
 }
 balancing::ImuAttitude balancing::imuAttitude(std::uint64_t atUs) noexcept
 {
+    if (filterFixture) return filterFixture->attitude(atUs);
     if (!silImu) return {};
     const auto stamp=frozenImuAt.value_or(atUs);
     return ImuAttitude{stamp,0.1f,0,0,0,0,true,stamp<=atUs && atUs-stamp<50000u};
@@ -1451,6 +1455,134 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (argc == 2 && std::strcmp(argv[1], "--can2-attitude") == 0) {
+        using namespace balancing;
+        using namespace balancing::protocol;
+        // 数学fixtureだけを使用。実機取付やBNO055の新規性を認定しない。
+        AttitudeFilterConfig cfg{{{0,1,2},{1,1,1},true},2,9.0f,11.0f,0.1f,0.05f,true,0.1f};
+        ImuAttitudeSource filter{cfg};
+        assert(filter.configured());
+        filterFixture=&filter;
+        Can2ObservationProfile profile{};
+        profile.communication={200000,100000,20000,20,1000,4,0xCA2u,false};
+        assert(initializeCan2Observation(profile));
+        expectSelfDefinedCan2=true;
+        assert(startCanObservation(&handle,&handle2,{},true));
+        std::array<unsigned,4> counts{};
+        const auto tick=[&](bool fresh) {
+            DWT->CYCCNT+=168u*2000u;
+            balancing_f446_can_service();
+            balancing_app_control_tick();
+            const auto obs=applicationObservation();
+            assert(obs && obs->timing.sample_valid && !obs->cycle->motorCommandPreview);
+            balancing_app_poll();
+            auto& box=can2.sTxMailBox[0];
+            if (!(box.TIR&CAN_TI0R_TXRQ)) return;
+            const auto id=box.TIR>>3u;
+            if (id>=0x0cc04c01u && id<=0x0cc04c04u) {
+                ++counts[id-0x0cc04c01u];
+                if (id!=0x0cc04c01u) {
+                    assert(fresh && obs->imu.valid && obs->imu.fresh);
+                    CanFrame frame{id,{},static_cast<std::uint8_t>(box.TDTR&15u),true};
+                    for (unsigned i=0;i<4;++i) {
+                        frame.data[i]=static_cast<std::uint8_t>(box.TDLR>>(8u*i));
+                        frame.data[i+4]=static_cast<std::uint8_t>(box.TDHR>>(8u*i));
+                    }
+                    auto decoded=decodeDiagnostic(frame);
+                    assert(decoded);
+                    if (id==0x0cc04c02u) {
+                        const auto angle=std::get<AttitudeAngle>(*decoded);
+                        assert(std::fabs(angle.pitchRad-obs->imu.pitchRad)<1e-6f);
+                        assert(std::fabs(angle.rollRad-obs->imu.rollRad)<1e-6f);
+                    } else if (id==0x0cc04c03u) {
+                        const auto rate=std::get<AttitudeRate>(*decoded);
+                        assert(std::fabs(rate.pitchRadS-obs->imu.pitchRateRadS)<1e-6f);
+                        assert(std::fabs(rate.rollRadS-obs->imu.rollRateRadS)<1e-6f);
+                    } else {
+                        assert(std::fabs(std::get<YawRate>(*decoded).yawRadS-obs->imu.yawRateRadS)<1e-6f);
+                    }
+                }
+            }
+            can2.TSR.bits&=~CAN_TSR_TME0;
+            box.TIR&=~CAN_TI0R_TXRQ;
+            can2.TSR.bits|=CAN_TSR_TME0|CAN_TSR_RQCP0|CAN_TSR_TXOK0;
+            DWT->CYCCNT+=168u;
+            assert(balancing_f446_can2_capture_irq());
+        };
+        tick(false);
+        assert(counts[1]==0 && counts[2]==0 && counts[3]==0);
+        // 独立した静止証明付きの人工サンプルでバイアスを確立。
+        for (unsigned i=0;i<2;++i) {
+            auto now=*observationClockUs();
+            TimedImuSample sample{{{0,0,9.8f},{0.01f,0.02f,0.03f}},now,now,true};
+            assert(filter.accept(sample,true,now));
+            tick(false);
+        }
+        assert(filter.biasReady());
+        assert(!filter.attitude(*observationClockUs()).valid);
+        // 傾きと角速度を持つ新規サンプルを取得し、3種類の実codec送信を確認。
+        auto now=*observationClockUs();
+        TimedImuSample sample{{{0.98f,0,9.75f},{0.11f,0.22f,0.33f}},now,now,true};
+        assert(filter.accept(sample,false,now));
+        for (unsigned i=0;i<15;++i) tick(true);
+        assert(counts[1]==1 && counts[2]==1 && counts[3]==1);
+        // 50ms鮮度期限後は次の100ms周期でも旧姿勢を送信しない。
+        for (unsigned i=0;i<100;++i) tick(false);
+        assert(!applicationObservation()->imu.fresh);
+        assert(counts[1]==1 && counts[2]==1 && counts[3]==1 && counts[0]>=2);
+        filterFixture=nullptr;
+        std::puts("PASS: actual attitude filter -> Application -> CAN2 codec; stale attitude withheld");
+        return 0;
+    }
+
+    if (argc == 2 && std::strcmp(argv[1], "--can2-unconfigured-status") == 0) {
+        using namespace balancing;
+        using namespace balancing::protocol;
+        Can2ObservationProfile profile{};
+        profile.communication={200000,100000,20000,20,1000,4,0xCA2u,false};
+        // 実機のロジック試験と同じく操作設定を未検証のまま保持する。
+        // 状態通知のために人工の速度上限を設定してはならない。
+        assert(initializeCan2Observation(profile));
+        expectSelfDefinedCan2=true;
+        assert(startCanObservation(&handle,&handle2,{},true));
+        const auto tick=[&] {
+            DWT->CYCCNT+=168u*2000u;
+            balancing_f446_can_service();
+            balancing_app_control_tick();
+            assert(applicationObservation()->timing.sample_valid);
+            assert(!applicationObservation()->operatorTarget);
+        };
+        const auto status=[&](WireRobotState state) {
+            balancing_app_poll();
+            assert(can2.sTxMailBox[0].TIR&CAN_TI0R_TXRQ);
+            assert((can2.sTxMailBox[0].TIR>>3u)==0x0cc04c01u);
+            const auto low=can2.sTxMailBox[0].TDLR;
+            // 操作元は既定USB（0）だが、操作目標は依然として未初期化。
+            assert((low&0xffffu)==static_cast<std::uint8_t>(state));
+            can2.TSR.bits&=~CAN_TSR_TME0;
+            can2.sTxMailBox[0].TIR&=~CAN_TI0R_TXRQ;
+            can2.TSR.bits|=CAN_TSR_TME0|CAN_TSR_RQCP0|CAN_TSR_TXOK0;
+            DWT->CYCCNT+=168u;
+            assert(balancing_f446_can2_capture_irq());
+            tick();
+        };
+        tick();
+        status(WireRobotState::Disarmed);
+        // F303の実プロトコルと同じFAULT通知を注入し、500Hz周期で消費。
+        can2.sFIFOMailBox[0]={(0x0840bc03u<<3u)|CAN_RI0R_IDE,8,0x00000003u,0x00000100u};
+        can2.RF0R.count=1;
+        assert(balancing_f446_can2_capture_irq());
+        tick();
+        assert(applicationObservation()->power.fresh);
+        assert(!applicationObservation()->power.ready);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        for (unsigned i=0;i<50;++i) tick();
+        status(WireRobotState::Fault);
+        assert(!applicationObservation()->cycle->motorCommandPreview);
+        std::puts("PASS: unconfigured operator does not suppress periodic ROBOT_STATUS; drive remains disabled");
+        return 0;
+    }
+
     if (argc == 2 && std::strcmp(argv[1], "--can2-services") == 0) {
         using namespace balancing;
         using namespace balancing::protocol;
@@ -1612,8 +1744,13 @@ int main(int argc, char** argv)
     assert(!balancing_f446_can2_snapshot(&wheels));
     balancing_f446_can_service();
 
+    // デバッガ未接続相当の状態から、DWTを検査する前にTRCENAを
+    // 有効化する。カウンタ非搭載の拒否は維持し、CANは開始しない。
+    CoreDebug->DEMCR = 0u;
     DWT->CTRL = DWT_CTRL_NOCYCCNT_Msk;
     assert(!balancing_f446_can_start(&handle, &handle2));
+    assert(CoreDebug->DEMCR & CoreDebug_DEMCR_TRCENA_Msk);
+    assert(!(DWT->CTRL & DWT_CTRL_CYCCNTENA_Msk));
     DWT->CTRL = 0u;
     assert(filterCount == 0u && startCount == 0u);
     for (int bank : {14,15,27}) {

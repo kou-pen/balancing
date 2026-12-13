@@ -55,6 +55,8 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 
 ## Raspberry Pi
 
+- [三機器ロジックベンチ実機検証（2026-12-12）](three-peer-logic-bench-20261212.md)（診断FW・amd64 VM・非駆動）
+
 - [Pi CAN受信境界](pi-can-peer-host.md)（ROS未接続）
 - [Pi 状態鮮度・要求照合](pi-peer-state-host.md)（ホスト検証・ROS未接続）
 - [Pi ROS 2インターフェース](pi-ros-interfaces-host.md)（公式パーサー・静的試験）
