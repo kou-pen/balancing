@@ -179,6 +179,21 @@ target_link_libraries(balancing_motor_bench_tests PRIVATE balancing_core balanci
 target_compile_options(balancing_motor_bench_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_motor_bench_tests COMMAND balancing_motor_bench_tests)
 
+add_executable(balancing_six_axis_bench_tests
+    tests/test_six_axis_bench.cpp
+    ${F446_APP}/Src/balancing/bench/SixAxisBench.cpp
+    ${F446_APP}/Src/balancing/app/MotorService.cpp
+    ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
+    ${F446_APP}/Src/balancing/device/Rs06Motor.cpp
+    ${F446_APP}/Src/balancing/device/C620Motor.cpp
+    ${F446_APP}/Src/balancing/communication/can/CanPort.cpp
+    ${BALANCING_CAN_DISPATCH_SOURCES}
+)
+target_include_directories(balancing_six_axis_bench_tests PRIVATE tests/stubs_can1)
+target_link_libraries(balancing_six_axis_bench_tests PRIVATE balancing_core balancing_motor_codecs m)
+target_compile_options(balancing_six_axis_bench_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME balancing_six_axis_bench_tests COMMAND balancing_six_axis_bench_tests)
+
 # BenchDebug runtime with independent hardware mock; one boot per process.
 add_executable(balancing_f446_bench_runtime_tests
     tests/test_f446_bench_runtime.cpp

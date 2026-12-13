@@ -273,6 +273,20 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable=OUT / f"test_six_axis_bench{suffix}"
+    subprocess.run(can_dispatch_common + [
+        *motor_codec_sources,
+        str(rs06_source / "device/Rs06Motor.cpp"),
+        str(rs06_source / "device/C620Motor.cpp"),
+        str(rs06_source / "app/MotorService.cpp"),
+        str(rs06_source / "app/MotorCanLink.cpp"),
+        str(rs06_source / "bench/SixAxisBench.cpp"),
+        str(ROOT / "tests/test_six_axis_bench.cpp"),
+        "-lm",
+    ] + flags + ["-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable=OUT / f"test_f446_bench_runtime{suffix}"
     subprocess.run(can_dispatch_common + [
         "-DBALANCING_BENCH_BUILD",
