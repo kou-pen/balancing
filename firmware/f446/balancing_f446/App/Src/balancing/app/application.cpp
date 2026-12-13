@@ -28,11 +28,11 @@ void require(Issue& issues,bool valid,Issue reason) noexcept
 }
 }
 
-ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcept
+ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg,bool physicalPathBound) noexcept
 {
-    // 数学モデルと非ゼロ出力の接続が未完成。人工値が形式検査を通っても
-    // この理由は消えない。RobotSequenceへの許可をここで作らない。
-    auto issues=Issue::DrivePathUnavailable;
+    // 固定設定の検査と実際の出力結合を区別する。fixtureには物理経路なし。
+    auto issues=physicalPathBound && cfg.domain==ControlDomain::Physical
+        ? Issue::None : Issue::DrivePathUnavailable;
     require(issues,cfg.arm.verified && cfg.arm.durationUs!=0,Issue::ArmDeadline);
     for (unsigned i=0;i<2;++i) {
         require(issues,LegKinematics::validCalibration(cfg.estimator.legs[i].motor),
@@ -113,9 +113,8 @@ ArmReadinessIssue inspectArmMotorConfiguration(const MotorObservationConfig& cfg
 
 ArmReadinessIssue inspectArmObservations(const ApplicationObservation& obs) noexcept
 {
-    // 実機の関節可動範囲・干渉判定は未接続。初期姿勢や脚長の範囲を
-    // ARM条件として新設しない。ここは診断のみ。
-    auto issues=Issue::MechanismUnverified;
+    // 独立機構判定の当該周期結果だけを報告。数学fixtureは実機認定としない。
+    auto issues=Issue::None;
     if (!obs.cycle || !obs.motors || !obs.timing.sample_valid) {
         issues=missingObservation;
     } else {
@@ -130,6 +129,8 @@ ArmReadinessIssue inspectArmObservations(const ApplicationObservation& obs) noex
                 Issue::MotorsUnavailable);
         require(issues,obs.power.ready,Issue::PowerUnavailable);
         require(issues,obs.cycle->estimate.has_value(),Issue::EstimateUnavailable);
+        require(issues,obs.cycle->estimate && !obs.cycle->estimate->fixtureOnly &&
+            obs.cycle->mechanism==MechanismSafety::Safe,Issue::MechanismUnverified);
         require(issues,obs.cycle->sequence.state==RobotState::Disarmed,Issue::NotDisarmed);
     }
     require(issues,!obs.fault && (!obs.cycle || obs.cycle->observedFaults==FaultFlags::None),Issue::FaultActive);
@@ -260,7 +261,10 @@ public:
     void bindRuntime(MotorService& motors,MotorCanLink& link,CanTxScheduler& tx1,
                      CanTxScheduler& tx2,StopOutputConfig stop) noexcept
     {
-        if (control_) drive_runtime::bind(*control_->cycle,control_->sequence,motors,link,tx1,tx2,stop);
+        if (!control_) return;
+        drive_runtime::bind(*control_->cycle,control_->sequence,motors,link,tx1,tx2,stop);
+        driveIssues_=inspectArmConfiguration(drive_runtime::configuration(),drive_runtime::physicalDriveBound());
+        observation_.armReadiness.configuration=driveIssues_|motorIssues_;
     }
     DualSenseService* usbLink() noexcept
     { return control_ && control_->usb.enabled()? &control_->usb:nullptr; }
@@ -407,8 +411,8 @@ public:
             !input.operations.disarm && can2Input.faults==FaultFlags::None;
         input.observedFaults = motors->observedFaults | control_->power.takeObservedFaults(nowUs)
                                | can2Input.faults;
-        // 電源・PS5・機構・校正・ゲイン・限界が未検証なので、既定の
-        // interlocks=false / mechanism=Unverified / operator空を維持。
+        // 既定はinterlocks=false。実機用固定構成の結合が成立した場合だけ
+        // DriveRuntimeExecutionが現在観測・固定設定を照合して補う。
         // 初回・取得不能直後はfirstElapsed=0で推定を拒否する。
         observation_.cycle.emplace();
         drive_runtime::step(*control_->cycle,control_->sequence,

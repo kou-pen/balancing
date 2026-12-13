@@ -91,6 +91,7 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
             decision.interlocks.mechanism=safety;
     }
 
+    result.mechanism=decision.interlocks.mechanism;
     const auto before = sequence_.state();
     if (before == RobotState::Fault && decision.operations.clearFault) {
         // 解除は非駆動への遷移。推定・校正・機構安全は次のARMで検査する。
@@ -143,7 +144,7 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
     result.sequence = sequence_.update(decision, nowUs);
     result.observedFaults = decision.observedFaults;
     if (result.sequence.desiredMotorState == DesiredMotorState::DriveAllowed) {
-        // コマンドをハードウェアへ公開せず、fixtureOnlyの数学値としてだけ返す。
+        // 用途付き候補を返す。CANへの配送と送達期限はDriveExecutionが所有する。
         result.mathematicalTorques = torques;
         result.motorCommandPreview = preview;
     } else if (result.sequence.state == RobotState::Disarmed ||

@@ -17,11 +17,11 @@ struct DriveControlConfig {
     ControlDomain domain{ControlDomain::Fixture}; ///< 実機設定で明示選択。駆動許可は別
 };
 
-/** @brief 固定数学設定の形式検査。人工設定でも実機駆動未接続を必ず報告する。
+/** @brief 固定制御設定の形式検査と、呼出側が保持する実機結合状態の報告。
  * @spec{BEHAV-001}
  * @spec{BOARD-F446-001}
  */
-ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig&) noexcept;
+ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig&,bool physicalPathBound=false) noexcept;
 /** @brief 起動済みCANの固定設定の不足を報告。ハードウェアにアクセスしない。
  * @spec{BOARD-F446-001}
  */
@@ -36,11 +36,11 @@ ArmReadinessIssue inspectArmObservations(const ApplicationObservation&) noexcept
 void recordApplicationMotorConfiguration(const MotorObservationConfig&,bool can2Configured) noexcept;
 
 /** @brief 制御周期の起動・出力境界。リンクするアダプタをビルド対象ごとに選ぶ。
- * @note 明示設定時は共通DriveExecutionを使う。本番側に数学フレーム生成関数を渡さない。
+ * @note 明示設定時は共通DriveExecutionを使う。本番側に人工生成コールバックを渡さない。
  * @spec{BOARD-F446-001}
  */
 namespace drive_runtime {
-/** @brief 起動時の固定設定。実機側は未検証設定を返す。
+/** @brief 起動時の固定設定。既定は未認定。
  * @spec{BOARD-F446-001}
  */
 DriveControlConfig configuration() noexcept;
@@ -52,6 +52,8 @@ void beginCycle() noexcept;
  * @spec{BOARD-F446-001}
  */
 bool handlesInvalidTiming() noexcept;
+/** @brief 起動時に実機用送信所有者との結合が成立したか。 @spec{BOARD-F446-001} */
+bool physicalDriveBound() noexcept;
 /** @brief 制御周期を一度実行し、現在の制御結果を出力先へ書き込む。
  * @spec{BOARD-F446-001}
  */

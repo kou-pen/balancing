@@ -1,4 +1,5 @@
 #include "balancing/app/DriveExecution.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 #include <algorithm>
 
 namespace balancing {
@@ -9,13 +10,17 @@ constexpr std::uint64_t rsPeriod=4000;
 
 DriveExecution::DriveExecution(RobotSequence& sequence,MotorService& motors,
     MotorCanLink& link,CanTxScheduler& can1,CanTxScheduler& can2,
-    DriveExecutionConfig config,Compose compose) noexcept
-    :sequence_{sequence},motors_{motors},link_{link},tx_{can1,can2,compose?driveOrigin:zeroOrigin},
+    DriveExecutionConfig config,Compose compose,ControlDomain domain) noexcept
+    :sequence_{sequence},motors_{motors},link_{link},
+     tx_{can1,can2,(compose || domain==ControlDomain::Physical)?driveOrigin:zeroOrigin},
      config_{config},compose_{compose}
 {
-    // 生成境界が存在しても軸割当と独立した期限が成立しなければARMを許可しない。
-    // 通常実機起動には生成関数そのものを渡さない。
-    configured_=compose_ && motors_.hasRs06Configuration() &&
+    // 実機用は固定IDと既存Codecの所有者を直接構築する。
+    // 人工生成コールバックを実機経路に混在させない。
+    if (domain==ControlDomain::Physical && !compose_ && motors_.hasRs06Configuration() &&
+        config_.rs06TxTimeoutUs && config_.c620TxTimeoutUs)
+        physicalPlan_.emplace(motors_.rs06BusConfig().motorIds,ControlDomain::Physical);
+    configured_=hasDrivePath() && motors_.hasRs06Configuration() &&
         config_.rs06TxTimeoutUs && config_.c620TxTimeoutUs;
 }
 void DriveExecution::fault(FaultFlags flags) noexcept
@@ -42,7 +47,7 @@ bool DriveExecution::queue(CanBus bus,const MotorFramePreview& preview,std::uint
 }
 bool DriveExecution::acceptStopCycle(const ApplicationObservation& obs,std::uint64_t now) noexcept
 {
-    // 停止専用は新規回収のみ。欠落した周期を後追いせず現在のゼロを送る。
+    // 新規回収のみ。実機駆動と停止専用で旧周期のコピーを再使用しない。
     const auto& health=obs.cycleHealth;
     if (!health.inProgress || !health.lastStarted || !obs.motors) return false;
     const auto ticket=*health.lastStarted;
@@ -65,10 +70,15 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
     result={};
     const auto now=input.observations.motors.sampledAtUs;
     input.interlocks.driveLimitsVerified &= configured_;
+    // 実機用は新規TIM7 ticketとCAN回収世代を照合。古いコピーで駆動しない。
+    if (hasPhysicalDrivePath() && !acceptStopCycle(obs,now)) {
+        input.interlocks.motorsReady=false;
+        input.operations.clearFaultAuthorized=false;
+    }
     input.observedFaults=input.observedFaults|pending_;
     pending_=FaultFlags::None;
     input.armFeedback=motors_.rs06ArmFeedback(now);
-    if (compose_) {
+    if (hasDrivePath()) {
         input.observedFaults=input.observedFaults|txFaults(now)|motors_.takeObservedFaults(now);
         if (lastTick_ && now<=*lastTick_)
             input.observedFaults=input.observedFaults|FaultFlags::ControlTiming;
@@ -82,7 +92,7 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
         // 4軸のTx後の新規Reset報告と、車輪の新規ゼロ送達・旧送信終端が必要。
         // 停止専用構成では車輪ゼロ周期3回分(6ms)を送達鮮度に使う。
         // 駆動用のゲイン・期限設定が未検証でも停止確認は可能。
-        const auto zeroAge=compose_?config_.c620TxTimeoutUs:6000u;
+        const auto zeroAge=hasDrivePath()?config_.c620TxTimeoutUs:6000u;
         input.operations.clearFaultAuthorized &= motors_.hasRs06Configuration() && record &&
             input.observedFaults==FaultFlags::None && !input.armFeedback.stopPending &&
             std::all_of(axes.begin(),axes.end(),[](const auto& a) {
@@ -93,11 +103,11 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
 
     // 両モードとも推定とRobotSequenceは同一のControlCycleを一度だけ実行。
     // 停止専用ではその前に新規ゼロ予約を確定し、従来の観測境界を保持する。
-    if (!compose_ && acceptStopCycle(obs,now) && !tx_.queueZero(now))
+    if (!hasDrivePath() && acceptStopCycle(obs,now) && !tx_.queueZero(now))
         fault(FaultFlags::ExternalFault);
     control.step(input,result.control);
     auto decision=result.control.sequence;
-    if (!compose_) {
+    if (!hasDrivePath()) {
         // 生成境界がない場合、アダプタが現在の時計でpollを呼びStopAllのみ適用。
         // 未成立周期で新しいゼロを作らず、以前の停止要求だけを進める。
         return;
@@ -112,9 +122,15 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
     }
     if (!allowed && activeSince_) withdraw();
     if (hasCommand) {
-        result.frames=compose_(decision,*result.control.motorCommandPreview);
-        const auto& plan=*result.frames;
-        if (plan.status==MotorFramePreview::Status::Ready && plan.fixtureOnly) {
+        const auto& command=*result.control.motorCommandPreview;
+        const bool physical=hasPhysicalDrivePath();
+        // 上流と符号化後の用途を照合。実機の人工値転用を拒否する。
+        if (command.fixtureOnly!=physical) {
+            result.frames=physical?physicalPlan_->compose(decision,command):compose_(decision,command);
+        }
+        if (result.frames && result.frames->status==MotorFramePreview::Status::Ready &&
+            result.frames->fixtureOnly!=physical) {
+            const auto& plan=*result.frames;
             tx_.markDriving();
             const bool rsDue=!lastRsDue_ || now-*lastRsDue_>=rsPeriod;
             bool ok=true;
@@ -149,6 +165,7 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
         if (tx_.queueZero(now)) {
             auto& zero=result.frames.emplace();
             zero.status=MotorFramePreview::Status::ZeroCurrentOnly;
+            zero.fixtureOnly=!hasPhysicalDrivePath();
             zero.can2Current={0x200u,{},8u,false};
         } else {
             fault(FaultFlags::ExternalFault);
@@ -161,19 +178,19 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
 
 void DriveExecution::service(CanBus bus,std::uint64_t nowUs) noexcept
 {
-    // 通常停止のCAN2は1回、SILは最大4回。どちらも同じ受付・終端管理。
-    const unsigned limit=(!compose_ && bus==CanBus::Can2)?1u:4u;
+    // 停止専用のCAN2は1回、駆動結合は最大4回。同じ受付・終端管理。
+    const unsigned limit=(!hasDrivePath() && bus==CanBus::Can2)?1u:4u;
     for (unsigned i=0;i<limit;++i) {
         const auto progress=tx_.service(bus,link_,nowUs);
         if (tx_.takeFault()) fault(FaultFlags::ExternalFault);
         if (progress.result!=ScheduledTxResult::Accepted &&
-            (!compose_ || (progress.result!=ScheduledTxResult::Expired &&
+            (!hasDrivePath() || (progress.result!=ScheduledTxResult::Expired &&
                           progress.result!=ScheduledTxResult::Invalid))) break;
     }
 }
 void DriveExecution::poll(std::uint64_t nowUs) noexcept
 {
-    if (!compose_) {
+    if (!hasDrivePath()) {
         if (!cycleSeen_ || (lastClock_ && nowUs<*lastClock_)) return;
         lastClock_=nowUs;
         motors_.applySequence({sequence_.state(),DesiredMotorState::StopAll,0},nowUs);
@@ -196,13 +213,13 @@ void DriveExecution::onTxTerminal(CanBus bus,TxToken token,CanTxOutcome outcome,
                                    std::uint64_t atUs) noexcept
 {
     tx_.onTxTerminal(bus,token,outcome,atUs);
-    if (tx_.takeFault() && (!compose_ || active_)) fault(FaultFlags::ExternalFault);
+    if (tx_.takeFault() && (!hasDrivePath() || active_)) fault(FaultFlags::ExternalFault);
 }
 StopOutputSummary DriveExecution::stopSummary() const noexcept
 {
     const auto& w=tx_.summary()[4];
     StopOutputSummary summary{};
-    summary.enabled=!compose_;
+    summary.enabled=!hasDrivePath();
     summary.zeroQueued=w.queued;summary.zeroAccepted=w.accepted;
     summary.zeroSent=w.sent;summary.zeroDropped=w.dropped;summary.zeroFailed=w.failed;
     summary.lastZeroSentUs=w.lastSentUs;summary.outputFaults=outputFaults_;
@@ -217,6 +234,21 @@ bool DriveRuntimeExecution::bind(RobotSequence& sequence,MotorService& motors,Mo
     // 通常・試験のいずれも同じ所有者。起動後に別のCANや生成関数を差し替えない。
     if (execution_) return false;
     execution_.emplace(sequence,motors,link,can1,can2,config,compose);
+    return true;
+}
+bool DriveRuntimeExecution::bindPhysical(RobotSequence& sequence,MotorService& motors,
+    MotorCanLink& link,CanTxScheduler& can1,CanTxScheduler& can2,
+    const F446RuntimeConfig& board,StopOutputConfig stop) noexcept
+{
+    if (execution_ || !stop.enabled || !stop.verified ||
+        !validPhysicalDriveConfiguration(board) || !motors.hasRs06Configuration()) return false;
+    const auto actual=motors.rs06BusConfig();
+    if (actual.motorIds!=board.motors.rs06.motorIds || actual.hostId!=board.motors.rs06.hostId)
+        return false;
+    // ここに来るのは固定設定の検査がすべて成立した場合だけ。
+    execution_.emplace(sequence,motors,link,can1,can2,
+        DriveExecutionConfig{board.output.rs06TxTimeoutUs,board.output.c620TxTimeoutUs},
+        nullptr,ControlDomain::Physical);
     return true;
 }
 void DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
@@ -239,6 +271,26 @@ void DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
         // 運動目標は現在の観測時刻・状態を用いる。安全条件を新たにtrueにしない。
         observation.operatorTarget=remote.update(sequence.state(),now);
         input.movingTarget=observation.operatorTarget.value_or(OperatorTarget{});
+        if (physicalDriveBound()) {
+            // bindPhysicalで固定設定の全項目を照合済み。現在観測の条件は
+            // 毎周期別に評価する。推定器と機構包絡が最後の拒否条件を所有する。
+            const bool freshCycle=observation.cycleHealth.inProgress &&
+                observation.cycleHealth.lastStarted &&
+                now>=observation.cycleHealth.lastStarted->startedAtUs;
+            const bool watchdog=observation.watchdog.configured &&
+                observation.watchdog.successes>0 && observation.watchdog.failures==0;
+            const auto& motors=observation.motors;
+            input.interlocks.imuReady=observation.imu.valid && observation.imu.fresh;
+            input.interlocks.motorsReady=freshCycle && motors && motors->rs06MappingVerified &&
+                !motors->can1BusOff && !motors->can2BusOff;
+            input.interlocks.powerReady=observation.power.ready;
+            input.interlocks.calibrationVerified=true;
+            input.interlocks.modelVerified=true;
+            input.interlocks.driveLimitsVerified=watchdog && cycle.isPhysical();
+            // 操作元喪失後の既存減速は維持し、ARM受付だけは中立確認を要求。
+            input.operations.arm &= observation.operatorTarget &&
+                observation.operatorTarget->operator_ready;
+        }
         execution_->step(cycle,observation,input,evaluated);
         // 状態遷移後の非駆動目標を同じ時刻で確定。変化率は二重に進めない。
         if (sequence.state()!=RobotState::Balancing)
