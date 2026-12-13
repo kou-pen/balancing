@@ -143,11 +143,16 @@ void DriveExecution::step(ControlCycle& control,const ApplicationObservation& ob
     }
     if (!configured_) decision.desiredMotorState=DesiredMotorState::StopAll;
     if (result.outputInhibited) {
-        auto stopped=decision;
-        stopped.desiredMotorState=DesiredMotorState::StopAll;
-        result.frames=compose_(stopped,{});
-        if (result.frames->status!=MotorFramePreview::Status::ZeroCurrentOnly ||
-            !tx_.queueZero(now)) fault(FaultFlags::ExternalFault);
+        // 停止は駆動用生成関数の成否に依存させない。
+        // queueZeroは既存の固定0x200ゼロと送信終端管理を所有する。
+        result.frames.reset();
+        if (tx_.queueZero(now)) {
+            auto& zero=result.frames.emplace();
+            zero.status=MotorFramePreview::Status::ZeroCurrentOnly;
+            zero.can2Current={0x200u,{},8u,false};
+        } else {
+            fault(FaultFlags::ExternalFault);
+        }
     }
     motors_.applySequence(decision,now);
     link_.submitPending(now);
