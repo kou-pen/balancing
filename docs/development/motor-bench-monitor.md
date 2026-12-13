@@ -44,3 +44,18 @@ SocketCANのカーネルフィルタ → ros2_socketcanの受信ノード → fr
 2026-12-10、基準 master ea84a6c。人工ログ7/7、単軸キャッシュ5/5、CTest109/109（11c8824b12934617）、colcon全4パッケージ（b4322d1042d2461c）、隔離vcan（e64353270caf4bf0、終了0、VCAN integration PASS）合格。隔離試験はC620/RS06の選択軸のみカーネルフィルタ通過、HTTP値、期限切れ、HTML/JS配信、POST拒否、送信候補なしを確認。既存の通常監視・操作試験・三機器SILも回帰合格。
 
 実ブラウザでのJS実行・実CAN・モータ回転・書込みは未検証。表示は実際の停止、電流制限、通信の完全性、安全性を保証しない。F446/F303製品FW・安全上限・CAN ID割当は変更しない。ARMビルド、全ホストスクリプトは今回再実施しない。
+
+## 6軸受信監視（レビュー版）
+
+単軸監視と通常運転の操作画面はそのまま残し、独立した `six_axis_monitor.launch.py` を追加した。既存のモータデコーダーと受信キャッシュを6軸で共用する。CAN1（RS06左A/B・右A/B）とCAN2（C620左右）を別の受信ノード・トピックに分離し、両端点のLifecycle ACTIVE後にWebを起動する。片方の受信ノードの異常終了・非ACTIVE化では全体停止する。CANインターフェースの作成・設定・送信は行わない。通常の監視・操作Launchとは別起動、非空の専用ROS namespaceを必須とする。
+
+起動引数は `can1_interface`、`can2_interface`（異なる確認済みインターフェース名）、`rs06_ids`（左A/左B/右A/右Bの順に4個の異なる実機IDをカンマ区切り）、`rs06_host_id`（確認済み主機ID）、`rs06_speed_ranges`（空欄または4軸分の15/50/空欄）、`namespace`（既定six_axis_bench）、`web_host`（既定127.0.0.1）、`web_port`（既定8080）、`bag_dir`、`observation_max_age_ms`（既定250、表示期限）である。C620は現行FWの左右ID1/2。未確認の実機ID・速度範囲は設定しない。通常運転と同じ物理バスでの併用は個別の運用確認を要する。
+
+Web画面 `/six-axis-monitor`、JSON `GET /api/six-axis-monitor` で6軸個別の最新値・受信数・間隔・鮮度・故障・生データを表示。軸ごとの失効、バス単位CANエラーの無効化、別バスの報告混同防止、時計異常・ブラウザでの期限切れに対応する。状態の同時測定、物理停止、独立安全条件の証明ではない。速度範囲未確認のRS06は速度生値のみ、C620はロータ値・電流生値。記録時は `bench/can1/from_can_bus` と `bench/can2/from_can_bus` を同一rosbagに選択し、完全なトピック名にnamespaceが付くことに注意する。
+
+操作POST・CAN sender・速度publisherは追加しない。既存の試運転C ABIはF446内の周期入口であり、Piからの通信契約・独立停止と許可入力の物理経路が未確定なので、通常運転CANを流用して起動しない。試運転の操作接続は別作業。
+
+検証：6軸キャッシュ3/3、既存単軸5/5、Python構文・差分検査合格。隔離vcan runnerは1本の仮想バスのみを使用するため、試験では2受信フィルタ・2トピックからWebへの結合を検査し、製品Launchの同一インターフェース拒否も確認する。実際の独立2バス・製品Launchの正常2バス起動・実ブラウザ・実機・回転は未検証。
+
+2026-12-13：対象 `14b53e171cf67e2994888dd16e130ec513a683e4` の固定runner job `dc9f73f296e44d45` がcolcon 4/4・既存全結合試験・6軸受信結合・同一IF拒否に合格、最終 `VCAN integration PASS`、終了0（59a8aeda85884bb5）。ホスト試験登録後 `4244aca` の全CMake Debug build job `eced716b71b64db2` 終了0、CTest 137/137（c6ca24c1ecb64d6a）。一括run_host_tests.pyは登録のみ。仕様整合・diff check合格。物理2バス・実機駆動・実ブラウザは未実施。
+
