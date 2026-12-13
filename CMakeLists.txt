@@ -618,3 +618,7 @@ add_test(NAME balancing_pi_bench_monitor_tests
 # 既存6軸校正と実測トルク換算候補の結合検査。
 add_test(NAME balancing_motor_conversion_calibration_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_motor_conversion_calibration.py)
+
+# 実機設定の候補統合。物理再計算はNumPy/SciPy導入環境で追加検証。
+add_test(NAME balancing_runtime_calibration_bundle_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_calibration_bundle.py)

@@ -777,4 +777,7 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
 # 6軸変換候補を人工測定から算出し、実際の数学換算へ渡す。
 subprocess.run([sys.executable, str(ROOT / "tests/test_motor_conversion_calibration.py")],
                check=True, cwd=ROOT, timeout=45)
+# 校正結果のハッシュ・軸順・設定対応の統合確認。
+subprocess.run([sys.executable, str(ROOT / "tests/test_runtime_calibration_bundle.py")],
+               check=True, cwd=ROOT, timeout=45)
 print("ホスト試験：全件合格")
