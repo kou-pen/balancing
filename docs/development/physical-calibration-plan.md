@@ -108,3 +108,30 @@ python3 tools/calibrate_motor_conversion.py six-axis-output/report.json torque-m
 人工CAN記録から脚/車輪校正を実際に生成し、左右の独立係数算出、方向不一致・ゼロ点/非線形残差・独立検証不合格・不正入力・CLI上書き拒否を確認。生成した候補係数を実際のC++ MotorCommandへ渡すホスト試験で、未認定拒否と人工fixtureに限定した6軸変換の一致を確認。単体/結合7/7（914a79e81b394255）。実機の測定・通電・設定採用・書込みは未実施。
 
 CTest 114/114（91b8b656162d4223）、仕様整合・diff check PASS。通常/UBSan一括ホストスクリプトに新試験を登録したが、この枝での一括再実行・ARMクロスビルドは行っていない。製品FW/ROSソース変更なし。
+
+## 7. 校正・物理入力の統合候補（2026-12-13）
+
+脚/車輪校正とトルク換算を別々に転記せず、既存のF446RuntimeConfigとF303 PowerMonitorConfigの項目に対応した部分設定をJSONへ集約する。製品ヘッダの生成・書換えやverifiedの昇格はしない。
+
+~~~sh
+python3 tools/assemble_runtime_calibration.py six-axis-output/report.json motor-conversion-candidate.json --output runtime-candidate.json
+~~~
+
+F303のADC校正候補がある場合は `--adc-report adc-candidate.json` を追加。#199の候補構造とチャネル別記録の一致、12bit範囲、float32有限性、係数符号を検査する。元の計器値の独立性・精度・残差の再認定ではない。
+
+物理入力が揃った場合は `tools/runtime_physical_input.example.json` を別ファイルにコピーし、空欄を記録に基づいて埋め、`--physical-input physical-input.json` を指定する。既存physical_candidate.DEFAULTSの全項目を明示する形式で、欠落を既定値で補わない。実測総質量とモデル内訳の合計、対称モデル半径と左右の有効半径の差を、明示許容差と照合する。総質量だけから質量配分や慣性を推測しない。物理モデルの既存仮定（固定脚長、左右対称、前後重心オフセット0、リンク幾何固定）は維持。適合しない実機にはモデル改修が必要。LQRの2ms離散化・DAREは既存linear_simを再利用し、float32丸め後のゲインについて遅延なし線形閉ループ極を再検査する。これは遅延・飽和・非線形・実機安定性の検証に代わらない。NumPy/SciPyは物理入力時のみ必要。
+
+| 統合先 | 取り込み内容 |
+|---|---|
+| drive.estimator.legs | 左右の原点、方向、歯数、CAD候補モデル |
+| drive.estimator.wheels | 左右の半径、減速比、方向 |
+| motors.wheelContinuity | 左右の取得間隔候補。半周条件を再検査 |
+| drive.converter | 4軸RS06、2軸C620の換算候補。安全上限null |
+| drive.controller.lqr | 物理入力時のみゲイン、平衡角・入力、位置誤差上限 |
+| PowerMonitorConfig_candidate | ADC候補がある場合のみ3チャネル |
+
+トルク換算レポートの元6軸レポートSHA256を実ファイルと照合し、記録済み測定点から換算候補を再計算して整合性を検査する。ハッシュはデータ対応確認であって署名・実測の証明ではない。各入力SHA256と未完了項目を保存。軸別の校正・制御認定は全てfalse、production_ready=false。未設定の起動条件、機構範囲、PD/PI、安全上限、ガスばね、電源保護、通常の非ゼロ駆動経路等は埋めない。出力ファイルは上書きしない。物理・ADCを省略した部分候補も保存可能。
+
+検証：`python3 tests/test_runtime_calibration_bundle.py` 6/6（51d2ccc557034d4e、NumPy/SciPyあり、スキップなし）。人工CANから作成した脚・車輪・トルク候補の統合、元ハッシュ不一致・係数改変・半周条件・ADC範囲/記録不一致・物理質量/半径不一致・欠落/上書き拒否、慣性変更でのLQR再計算を検査。人工条件のモデル質量13.98535kg、float32ゲインの最大閉ループ極絶対値0.99762684。別worktreeの#199 ADC生成器の実出力も統合確認（4a37efa480444c52）。実機パラメータ、機体・基板・モータへの接続、製品FW変更はなし。
+
+CMakeビルド終了0（ee8b35c777ab4e7c）、CTest115/115（b9c57bba9849410a）、仕様整合・diff check PASS。この枝での通常/UBSan一括ホストスクリプトとARMクロスビルドは未実施。製品FW/ROS変更なし。
