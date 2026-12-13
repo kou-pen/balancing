@@ -221,8 +221,10 @@ void DriveRuntimeExecution::step(ControlCycle& cycle,RobotSequence& sequence,
     evaluated={};
     const auto now=input.observations.motors.sampledAtUs;
     if (!execution_) {
-        // 受信専用では停止送達を証明できない。状態更新後の操作目標まで
-        // 同じ周期の責務とし、呼出側の別処理に依存しない。
+        // CAN所有者への結合前は送信も停止送達証明もできない。
+        // 校正済みの数学設定や上位のready入力だけでARMを開始させない。
+        // 観測・状態更新は継続し、既存の非駆動ゲートだけを強制する。
+        input.interlocks.driveLimitsVerified=false;
         input.operations.clearFaultAuthorized=false;
         cycle.step(input,evaluated.control);
         observation.operatorTarget=remote.update(sequence.state(),now);
