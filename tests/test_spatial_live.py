@@ -1,0 +1,84 @@
+"""高速空間モデル、タイヤ、連続操作のホスト試験。"""
+import math
+import sys
+import time
+import unittest
+from pathlib import Path
+import numpy as np
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
+from spatial_live import Arena,Native,Session,parse_command,LIMIT,SPAWNS
+from spatial_balance import N,YAW,ROLL,LL,LR,arena_height_gradient
+
+class ArenaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.a=Arena()
+    def test_native_reference(self):
+        a=self.a;a.reset("center");n=Native(a.p,tire=False)
+        u=a.u.copy();force=np.array([2.,3.,0.])
+        for x,y,yaw in [(0.,0.,0.),(1.1,.1,.2),(-1.5,.1,.3),(0.,-1.3,-1.57),(1.8,1.8,1.)]:
+            s=a.s.copy();s[:2]=[x,y];s[YAW]=yaw;s[:N]=a.p.grounded(s[:N])
+            k=a.p.kin(s[:N]);v=np.linspace(-.15,.15,N)
+            v-=k.contact.T@np.linalg.solve(k.contact@k.contact.T,k.contact@v);s[N:]=v
+            b,m=a.p.acceleration(s,u,force,check=False);c,z=n.acceleration(s,u,force,False)
+            np.testing.assert_allclose(c,b,atol=1e-7,rtol=1e-9)
+            np.testing.assert_allclose(z[:2],m["normal"],atol=1e-8)
+            np.testing.assert_allclose(n.height(x,y),arena_height_gradient(x,y),atol=1e-12)
+            np.testing.assert_allclose(n.step(s,u,force),a.p.step(s,u,force),atol=1e-8)
+    def test_map_and_control(self):
+        a=self.a
+        for sp in SPAWNS:
+            a.reset(sp);max_roll=0.;max_load_diff=0.
+            for i in range(6000):
+                a.advance(dict(speed=.22 if i<5000 else 0.,yaw=0.,length=[.3,.3],pause=False))
+                self.assertIsNone(a.failure,sp)
+                self.assertTrue(np.all(a.metrics[4:6]<=a.metrics[14:16]+1e-7))
+                max_roll=max(max_roll,abs(a.s[ROLL]));max_load_diff=max(max_load_diff,abs(a.metrics[0]-a.metrics[1]))
+            self.assertGreater(np.linalg.norm(a.s[:2]),2.)
+            self.assertLess(np.max(abs(a.metrics[6:8])),1e-6)
+            if sp in ("rough","bank"):
+                self.assertGreater(max_roll,.02);self.assertGreater(max_load_diff,3)
+        a.reset("center")
+        for i in range(4000):
+            a.advance(dict(speed=.15 if i<2000 else -.15,yaw=.5 if i<2000 else -.5,length=[.325,.30] if i<2000 else [.30,.33],pause=False))
+            self.assertIsNone(a.failure)
+        self.assertLess(abs(a.s[LR]-.33),.005)
+        self.assertGreater(a.s[YAW],.05)
+    def test_low_grip_and_friction_circle(self):
+        a=Arena(mu_static=.2,mu_dynamic=.1)
+        s=a.s.copy();u=a.u.copy();u[4:]=3
+        f=np.zeros(3)
+        for i in range(50):
+            s=a.native.step(s,u,f)
+            _,m=a.native.acceleration(s,u,f)
+            self.assertTrue(np.all(m[4:6]<=m[14:16]+1e-7))
+            self.assertTrue(np.all(m[:2]>0))
+        self.assertGreater(np.max(abs(m[8:10])),.1)
+        np.testing.assert_allclose(m[14:16],.1,atol=1e-8)
+        self.assertTrue(np.all(m[8:10]*m[10:12]+m[2:4]*m[12:14]<=0))
+    def test_live_wall_time_pause_and_lease(self):
+        s=Session("center")
+        c=dict(speed=.18,yaw=.1,length=[.3,.3],pause=False)
+        try:
+            t=time.monotonic()
+            while time.monotonic()-t<1.4:
+                r=s.update(c);time.sleep(.05)
+            self.assertGreater(r["frame"]["t_s"],1.1)
+            self.assertLess(r["frame"]["t_s"],1.5)
+            self.assertGreater(r["physics_hz"],400)
+            self.assertGreater(r["frame"]["q"][0],.1)
+            # No packets for >600ms -> freeze, not indefinite motion.
+            time.sleep(.8);r=s.update({**c,"pause":True})
+            time.sleep(.1);r2=s.update({**c,"pause":True})
+            self.assertEqual(r["frame"]["t_s"],r2["frame"]["t_s"])
+            self.assertFalse(r2["running"])
+        finally:
+            with s.lock:s.closed=True
+            s.thread.join(2)
+    def test_command_bounds(self):
+        c=dict(speed=0.,yaw=0.,length=[.3,.3],pause=False)
+        self.assertEqual(parse_command(c),c)
+        for bad in ({**c,"speed":.51},{**c,"yaw":2},{**c,"length":[.2,.3]},{**c,"speed":float("nan")},{**c,"pause":1}):
+            with self.assertRaises(ValueError):parse_command(bad)
+if __name__=="__main__":
+    unittest.main()
