@@ -51,3 +51,23 @@ ros2 launch balancing_bringup monitor.launch.py
 既存コーデックと要求番号・応答照合を共用する。停止だけを非ブロッキングSocketCANへ引き渡し、任意CANフレームのROSトピックを実送信に接続しない。kernel受付を物理停止とは扱わず、自動再発行しない。応答なしのESTOPは非追跡。受信は従来のros2_socketcanが所有する。
 
 colconで変更した2パッケージのビルド、既存ROS操作回帰・vcanガード4件、存在しないIF/試験モードとの混用拒否を確認。新規停止専用vcan試験と既存の全隔離vcan結合試験はPASS（2026-12-12、対象52e3f5f、colcon 4/4 job b65202dcebda428b、隔離vcan job 6bced58166bd49e4、終了0）。専用runnerの作業ツリーに既存の未コミットmotor_bench.js変更を保持して実行した（停止経路のC++/Launch/試験は対象コミットと同一）。停止応答の入力は人工ROSフレーム。実機への送信なし。通常運転用のPOWER_ON/ARM/速度は未接続。
+
+## 通常運転用の型付きCAN操作経路（2026-12-13）
+
+BOARD-PI-001 / PI-05、PROTO-REMOTE-001、PROTO-PWR-001。#208に積層。通常起動は受信専用。停止専用・人工隔離試験に加えて、明示したphysical_operationとcan_interfaceが揃う場合に限り、robot/operateサービスからPOWER_ON、POWER_OFF、ARM、DISARM、CLEAR_FAULT、SELECT_SOURCE、ESTOPを既存Codecで生成して直接SocketCANへ単発送信する。3モードは相互排他、単軸監視も混用しない。実行時に任意CANフレームを送るROSトピックは作らない。受信側は既存ros2_socketcanのkernel timestampを使用する。
+
+非停止操作は同じ周期の両基板状態鮮度・操作種別・応答待ちの検査に加え、送信直前にも状態と応答照合の成立を検査する。送信失敗時は状態を失効し、自動再送しない。停止は旧要求を取消し、状態不明でも送信可能。kernel受付・受理応答・実状態成立は独立。F303/F446の最終判定を省略しない。
+
+| 追加起動設定 | 既定 | 意味 |
+|---|---|---|
+| physical_operation | false | 通常運転用の型付き操作サービスを物理CANへ結合 |
+| physical_motion_verified | false | 通信期限・操作速度上限の認定と明示採用 |
+| physical_motion_max_speed_mps | 0 | 認定済み前後速度絶対上限 [m/s] |
+| physical_motion_max_yaw_rad_s | 0 | 認定済みYaw角速度絶対上限 [rad/s] |
+| physical_motion_max_age_ms | 0 | 認定済み入力生成時刻の有効期限 [ms] |
+
+速度採用時のみcmd_vel (TwistStamped) を購読。既存MotionCandidateで生成時刻・重複・有限値・上限・状態・操作元を照合する。DISARMED/ARMINGでは中立入力のみ、BALANCINGで非ゼロ候補を許可。新しい入力ごとに単発送信し、旧指令の周期再送なし。未認定の速度構成ではPiからARMを要求しない。通信断・復旧時の減速・中立判定はF446の既存処理。設定数値は未採用、CAN送信滞留の実測・物理停止は未確認。Web操作と通常手動muxの結合は別PR、現時点で通常Webは監視専用。F303単体操作の事前検査分離も別作業。
+
+今回の通常操作のvcan結合試験は既存隔離ガード付き試験に追加した（物理CANを開かない）。7操作のバイト列・応答照合・状態失効・停止優先・再送なし、速度の状態/鮮度/重複/上限検査と候補publisher不存在を確認する構成。実行は未確認。このworktreeで管理者用の既存隔離runner起動コマンドが受理されなかったため、既存別worktreeの合格記録を転用しない。実機への起動・送信・書込み・通電はなし。
+
+検証結果：colcon 4/4（ced10958eece498b exit0）、CTest 127/127（bfa3b01c5a60499c）、ROS受信・全7操作候補の回帰PASS（9cf9b0f2b996490cのログ）、受信監視Launch・記録・存在しないIFの終了検査PASS（262088ad5be041f7）、Python構文・仕様整合・diff check合格。初回の環境変数不足・Socket所有者名の置換漏れを修正、Zenoh vendorライブラリとsymlink-installのPython metadata探索パスを明示して再試験した。追加した物理用途の隔離vcan結合試験は未実行。UBSan一括再試験、実機・arm64は未実施。
