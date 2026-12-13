@@ -71,3 +71,9 @@ BOARD-PI-001 / PI-05、PROTO-REMOTE-001、PROTO-PWR-001。#208に積層。通常
 今回の通常操作のvcan結合試験は既存隔離ガード付き試験に追加した（物理CANを開かない）。7操作のバイト列・応答照合・状態失効・停止優先・再送なし、速度の状態/鮮度/重複/上限検査と候補publisher不存在を確認する構成。実行は未確認。このworktreeで管理者用の既存隔離runner起動コマンドが受理されなかったため、既存別worktreeの合格記録を転用しない。実機への起動・送信・書込み・通電はなし。
 
 検証結果：colcon 4/4（ced10958eece498b exit0）、CTest 127/127（bfa3b01c5a60499c）、ROS受信・全7操作候補の回帰PASS（9cf9b0f2b996490cのログ）、受信監視Launch・記録・存在しないIFの終了検査PASS（262088ad5be041f7）、Python構文・仕様整合・diff check合格。初回の環境変数不足・Socket所有者名の置換漏れを修正、Zenoh vendorライブラリとsymlink-installのPython metadata探索パスを明示して再試験した。追加した物理用途の隔離vcan結合試験は未実行。UBSan一括再試験、実機・arm64は未実施。
+
+## F303単体電源試験モード（2026-12-13）
+
+physical_power_bench（既定false）は通常操作、停止専用、人工隔離試験、単軸監視と排他。CANインターフェースの明示が必要。速度設定の採用不可。OperationScope::PowerBenchではPOWER_ONにF303単体の新規状態を要求し、F446の観測履歴がある場合は拒否する。非停止の運転操作は許可しない。全停止操作は状態不明でも許可。正常な通常運転のOperationScope::Robotは従来通り両基板の鮮度を要求する。[F303 PowerBench](f303-logic-bench.md)の物理切離しと認定済み電源設定が前提。Webは監視のみ。隔離vcan追加試験は未実行で、物理CANの送達は未検証。
+
+統合worktreeのROS 2 Jazzy colcon全4パッケージ合格（227e1905a4464331 exit0、13970163114e4345）。通常/UBSan CTest各128/128、仕様整合合格。一括ホストスクリプトの再実行、隔離vcan、実機操作、arm64実機ビルドは未実施。

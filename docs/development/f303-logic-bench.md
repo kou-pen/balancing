@@ -65,3 +65,13 @@ python3 tools/calibrate_f303_adc.py adc-measured.json --output adc-candidate.jso
 試験：`python3 tests/test_f303_adc_calibration.py`。人工データのみ7/7（c201750ac0ac41b8）。負の電流係数、外挿、独立検証での誤差超過、退化・逆符号・不正count、float32誤差、未記入雛形と既存ファイルの保護を確認。実機のデータ収集・書込み・通電・保護条件の変更は未実施。
 
 CMakeビルド終了0（job e21148d9ecfd409f）、CTest 111/111（f2dd33a7202442eb）、仕様整合/diff check PASS。追加の一時ホストプローブで、Python出力から生成したfloat32係数を実際のPowerMonitor.cppに渡し、3 count×3チャネルの9値が一致すること、未検証候補と指定範囲外の観測が拒否されることを確認（117dfbb08c5c4ed3、乗算加算の融合なし）。プローブの出力区切りを初回に誤ってエスケープしたため比較時に修正した。製品FW/ROSソース変更なし。今回の枝では通常/UBSan一括ホストスクリプトとARMクロスビルドを再実行していない（追加Pythonテスト単独・CTest全件を実行）。
+
+## 電源単体試験用 PowerBench（2026-12-13）
+
+ユーザー承認の実機移行方針に基づく別ビルド。LogicBench（主電力経路未接続）とは排他。通常FWのPowerController/PowerMonitor/BoardIO、ADC DMA、CAN、1kHz周期、IWDG、物理非常停止、既存プリチャージ・重複・BUS CHECKを共用し、PowerConfig::manualStartOnlyで自動投入だけを禁止する。正常電池接続と判別しても明示POWER_ONまでOFF。未判別リセットは従来通りFAULT。物理ESTOP解除でも自動復帰しない。通常FWの既決自動復帰方針は変更しない。
+
+ビルド構成：PowerBench（BALANCING_F303_POWER_BENCH、NDEBUG）。出力はbuild/f303-cube-project/PowerBench/balancing_f303_power_bench_DO_NOT_FLASH.elf。F303InputBridge.cppのpowerBenchはpowerBenchConfig()の空設定から開始し、主電源・CAN・IWDGは未有効。実機で確認した配線・ADC校正・電源保護閾値・タイミング・IWDG/CAN設定を別途承認・採用した後のみ能動電源試験に使用する。LogicBenchの人工値を転記しない。NDEBUGによりIWDGのデバッガ停止禁止を維持する。
+
+Piではphysical_power_benchを選択した場合に限り、F303単体の新鮮なOFF/FAULT報告を基に明示POWER_ONを受付。F446の報告を一度でも受理したセッションではONを拒否する（報告失効でも再許可しない）。ARM/CLEAR_FAULT/SELECT_SOURCE/速度入力は禁止、停止3操作は誤接続時も妨げない。通常運転時の両基板状態要求は不変。受信不在は物理切離しの証明ではない。F446・駆動用モータ・通常負荷を物理的に切り離した単体試験系で、独立非常停止と計測器、認定済み試験負荷・電源を使用することが前提。Piだけで単体FWの識別や物理配線を保証しない。通常Web操作の結合は別作業。
+
+人工HALの追加試験：確認済み電池接続フラグでも10周期OFF保持、明示ON後のプリチャージ→重複→BUS CHECK→ON報告、物理停止と解除後OFF、明示再投入とCAN OFF、ADC異常時OFF。IWDG更新を確認。Pi操作ゲートの単体試験はF303のみ新規ON、欠測・応答待ち・ON/PRECHARGE状態・F446観測履歴ありの拒否、停止許可、通常運転条件不変を確認。通常/UBSan CTest各128/128（6fa987f6cd1b4b02、97604f3e934a4e0e）、F303 ARM Debug/Release/LogicBench/PowerBench全構成リンク・ベクタ検査合格（e2d64aa19b1949c8 exit0、19eb82122bc94b74）。実機設定の採用、物理導通、停止時間、実機操作・書込み・通電なし。
