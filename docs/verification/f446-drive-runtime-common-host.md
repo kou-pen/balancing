@@ -48,3 +48,13 @@ CMakeビルド終了0（job 7b1cdecb8d9d4e74）、CTest 110/110（44c6317636c440
 BEHAV-001、BOARD-F446-001、T-F446-04。基準master 5cd4c15。DriveRuntimeExecution::stepの未結合分岐では停止送達のないCLEAR_FAULTを拒否していたが、上位のdriveLimitsVerifiedをそのままControlCycleへ渡していた。既存契約「未結合時は非駆動」に従い、この分岐ではdriveLimitsVerified=falseを強制する。観測・操作目標更新、既存の停止専用・SIL結合経路は変更しない。新規安全閾値・実機非ゼロ経路は追加しない。
 
 既存stop_output --readinessに人工fixtureを追加。正常な6軸推定、検証済み数学設定、上位全interlock true、人工ARM確認、複数回ARM要求でもCAN未結合ならDISARMED/StopAll、ARMセッションなし、数学指令/フレームなし。修正前にDISARMED assertionが失敗することを実証（f9632b148d0e41f8）。修正後CTest110/110（837ef8a196244414）、UBSan CMake/CTest110/110（d5780f7f80774435）、変更TUをGNU++17 Cortex-M4 hard float -Os -Werrorでクロスコンパイル成功（2de55b46f00a4057）、仕様整合（42971af590ea4e4d）。全ARM ELFリンクおよびrun_host_tests.py一括はこの枝で未実施。実機書込み・CAN送信なし。
+
+## 2026-12-13追補：実機用途の数値経路とSILの分離
+
+ユーザー承認の実機移行優先順1に対応（BEHAV-001、BOARD-F446-001、CTRL-EST-001、CTRL-LQR-001、T-F446-04/08/10）。基準は統合版＋レビュー修正PR #205 e2e49e8。DriveControlConfigに起動固定のControlDomainを追加し、StateEstimator、BalanceControl、MotorCommand、MotorFramePlanで同じ用途を使用する。既定は従来のFixture。Physicalの推定は左右両脚のCadSixbarCandidate選択と実機幾何照合geometryVerifiedを要求し、数学fixtureの円交点幾何では成立しない。既存の原点/方向/減速比、ゲイン、換算・上限の認定条件を維持する。推定・制御・変換・フレームのfixtureOnlyは当該インスタンスの起動用途に由来し、各段で不一致を拒否。変換器の用途違いもARM前に拒否する。用途フラグはデータの由来の契約であり、実測の証明や独立した安全機構ではない。通常の計算式、CANプロトコル、上限、状態機械、停止経路は共用・維持。
+
+今回の範囲は実機用途の数値経路から未送信のフレーム集合まで。productionRuntimeConfigは空、通常DriveRuntime::bindは停止専用、DriveExecutionの非ゼロ送達境界は未変更。DrivePathUnavailableと独立機構安全未接続を残す。物理データの採用・独立機構判定・通常CAN所有者への駆動結線は次段。SIL試験のverified値は製品へ転記しない。
+
+追加試験：test_f446_sil_control_cycleで人工六節幾何・6軸観測→実機用途推定→既存状態機械→LQR/VMC→6軸変換→4 Type1＋1 0x200符号化までを直接検証。幾何未照合、旧fixture、用途不一致を拒否。機構UnverifiedでARMINGを保持し、全4軸確認のみではBALANCINGに進まない。人工Safeで遷移、次周期に非ゼロ候補、Safe消失でFAULT/指令なし。test_f446_motor_frame_planで用途ごとの同じバイト列、相互拒否、停止ゼロを検査。初回試験でUnverifiedのARMINGを拒否と誤記したため既存RobotSequenceの契約へ試験を修正（706d984c25ba43cb）。安全状態機械は変更していない。
+
+通常CTest124/124（78507f9498ed401c）、UBSan CTest124/124（64b4c4bc77a64e69）、F446 CubeIDE Debug/Release/BenchDebug全構成ARM ELFリンク・排他検査PASS（e1e0b866ef5e491f exit0、3e91815c1e58412f）、仕様整合（f3b64949a54749a9）、diff check PASS。run_host_tests.py一括再実行は未実施（新しい試験の登録は更新済み）。実時間・独立機構安全・実機パラメータ・物理停止・非ゼロ送信・実機書込み・通電は未検証/未実施。

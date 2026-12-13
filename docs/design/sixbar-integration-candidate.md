@@ -240,3 +240,7 @@ build/sixbar-bench/cycle_host --nonlinear-probe
 ~~~
 
 次は実機測定値を候補生成に反映する入口、既存のCAN6軸送信SILとの結合、速度依存制限・伝達損失・車輪座標の同定を優先する。実機試験・ファーム書込み・通常駆動有効化は未実施。
+
+### 実機用途の数値経路（2026-12-13）
+
+上記は候補実装時の履歴。現行ではDriveControlConfigの起動固定ControlDomainにより数学fixtureと実機用途を分け、Physicalで両脚の六節幾何照合（geometryVerified）を要求する。演算式は共用し、用途不一致は拒否する。productionRuntimeConfigは空・通常送信未結線であり、物理値や安全条件の確認が済んだという意味ではない。[共通周期の検証記録](../verification/f446-drive-runtime-common-host.md)を参照。
