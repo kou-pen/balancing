@@ -160,6 +160,76 @@ class RuntimeBundleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"CAD質量"):
             physical_derive({**p,"wheel_mass":2.})
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy") and importlib.util.find_spec("scipy"),
+                         "既存設計ツールのNumPy/SciPyが未導入")
+    def test_generated_lqr_against_cpp(self):
+        import numpy as np
+        from physical_candidate import DEFAULTS
+        s,t,r=sources()
+        p={**DEFAULTS,"radius":.051,"wheel_mass":.54,"leg1_mass":.13,
+           "leg6_mass":.09,"leg_assembly":2.11223,"cad_mass":10.53425}
+        spec=dict(parameters=p,measured_mass_kg=14.18535,mass_tolerance_kg=.001,
+                  radius_tolerance_m=.002,max_position_error_m=.1,evidence="artificial")
+        report=assemble(s,t,sha(r),physical=spec)
+        cfg=report["F446RuntimeConfig_candidate"]["drive"]["controller"]["lqr"]
+        self.assertFalse(cfg["verified"])
+        # 実際の生成JSONの係数・平衡値を単精度C++に渡す。製品設定は変更しない。
+        def lit(x):
+            return float(x).hex()+"f"
+        def values(xs):
+            return ",".join(lit(x) for x in xs)
+        gain=np.asarray(cfg["gain"],dtype=np.float32)
+        eq=np.asarray(cfg["equilibrium"],dtype=np.float32)
+        target=np.asarray([cfg["equilibrium_theta_rad"],0.,.04,0.,
+                           cfg["equilibrium_pitch_rad"],0.],dtype=np.float32)
+        max_error=np.float32(cfg["max_position_error_m"])
+        lines=['#include "balancing/control/controller/BalanceControl.hpp"',
+               '#include <cassert>', '#include <cmath>', 'using namespace balancing;',
+               'int main(){ LqrConfig cfg{}; LqrTorque out{};']
+        for i,row in enumerate(gain):
+            lines.append(f'cfg.gain[{i}]={{{values(row)}}};')
+        lines.extend([f'cfg.equilibrium={{{values(eq)}}};',
+                      f'cfg.max_position_error_m={lit(max_error)};',
+                      f'cfg.equilibrium_theta_rad={lit(target[0])};',
+                      f'cfg.equilibrium_pitch_rad={lit(target[4])};',
+                      f'LqrState target={{{values(target)}}};',
+                      'out={1.f,1.f};',
+                      'assert(!balance_math::computeLqr(cfg,target,target,out));',
+                      'assert(out.wheel_total_nm==0.f && out.hip_total_nm==0.f);',
+                      # 人工ホスト計算に限り検証フラグをセットして純数学を比較。
+                      'cfg.verified=true;'])
+        offsets=[np.zeros(6,dtype=np.float32)]
+        for i in range(6):
+            for direction in (-1,1):
+                delta=np.zeros(6,dtype=np.float32)
+                delta[i]=direction*.025
+                offsets.append(delta)
+        offsets.extend([np.asarray([.03,-.04,.25,.02,-.01,.05],dtype=np.float32),
+                        np.asarray([-.03,.04,-.25,-.02,.01,-.05],dtype=np.float32)])
+        for delta in offsets:
+            state=np.asarray(target+delta,dtype=np.float32)
+            # 行列積による独立比較。C++逐次float累算との差は小さな許容差で扱う。
+            error=state-target
+            error[2]=np.clip(error[2],-max_error,max_error)
+            expected=eq.astype(float)-gain.astype(float)@error.astype(float)
+            lines.extend(['{',f'LqrState state={{{values(state)}}};',
+                          'assert(balance_math::computeLqr(cfg,state,target,out));',
+                          f'assert(std::fabs(out.wheel_total_nm-({lit(expected[0])}))<2e-5f);',
+                          f'assert(std::fabs(out.hip_total_nm-({lit(expected[1])}))<2e-5f);',
+                          '}'])
+        lines.append('}')
+        app=ROOT/"firmware/f446/balancing_f446/App"
+        with tempfile.TemporaryDirectory() as d:
+            source,exe=Path(d)/"lqr_probe.cpp",Path(d)/"lqr_probe"
+            source.write_text("\n".join(lines))
+            subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-Werror",
+                            "-ffp-contract=off","-fsanitize=undefined",
+                            "-fno-sanitize-recover=undefined","-I",str(app/"Inc"),
+                            str(source),str(app/"Src/balancing/control/controller/BalanceControl.cpp"),
+                            str(app/"Src/balancing/control/estimator/LegKinematics.cpp"),
+                            "-o",str(exe)],check=True,timeout=30)
+            subprocess.run([str(exe)],check=True,timeout=5)
+
     def test_cli(self):
         s,t,r=sources()
         with tempfile.TemporaryDirectory() as d:
