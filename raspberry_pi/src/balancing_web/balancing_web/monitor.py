@@ -1,4 +1,4 @@
-"""ROS購読・HTTP・記録受付。操作は人工フレーム試験限定。"""
+"""ROS購読・HTTP・記録受付。操作は明示的なloopback起動時のみ。"""
 import argparse
 import ipaddress
 import re
@@ -160,7 +160,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     @app.post("/api/operation/submit")
     def operation_submit():
         if operation is None:
-            return jsonify(error="test operation disabled"), 403
+            return jsonify(error="operation disabled"), 403
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or set(body) != {"operation", "source"}:
             return jsonify(error="invalid request"), 400
@@ -201,6 +201,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
 def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording")
     parser.add_argument("--enable-operation-test", action="store_true")
+    parser.add_argument("--physical-operation-scope", choices=("robot", "power", "stop"), default=None)
     parser.add_argument("--enable-input-test", action="store_true")
     parser.add_argument("--enable-input-ros-test", action="store_true")
     parser.add_argument("--host", default="127.0.0.1", help="IPv4 listen address; 0.0.0.0 for trusted LAN")
@@ -216,6 +217,8 @@ def main():
     import sys
     from rclpy.utilities import remove_ros_args
     args = parser.parse_args(remove_ros_args(sys.argv)[1:])
+    if args.physical_operation_scope and (args.enable_operation_test or args.enable_input_test or args.enable_input_ros_test):
+        parser.error("physical operation is incompatible with artificial input or operation tests")
     if args.enable_input_ros_test and not args.enable_input_test:
         parser.error("ROS input test requires --enable-input-test")
     if not all(1 <= value <= 60000 for value in (args.status_max_age_ms,
@@ -228,14 +231,14 @@ def main():
     except ValueError:
         parser.error("--host must be an IPv4 address")
     allow_lan = args.host != "127.0.0.1"
-    if allow_lan and (args.enable_operation_test or args.enable_input_test):
+    if allow_lan and (args.enable_operation_test or args.enable_input_test or args.physical_operation_scope):
         parser.error("test controls require --host 127.0.0.1")
     try:
         selection = BenchSelection.from_strings(args.bench_motor, args.bench_motor_id,
             args.bench_host_id, args.bench_speed_range, args.bench_report_type)
     except ValueError as exc:
         parser.error(str(exc))
-    if selection is not None and (args.enable_operation_test or args.enable_input_test):
+    if selection is not None and (args.enable_operation_test or args.enable_input_test or args.physical_operation_scope):
         parser.error("bench observation is incompatible with operation tests")
     rclpy.init(args=sys.argv)
     node = None
@@ -248,7 +251,8 @@ def main():
         recorder = Recorder(args.bag_dir)
         bench = BenchMonitorState(selection, max_age_ms=args.observation_max_age_ms) if selection else None
         node = MonitorNode(state, recorder, bench)
-        operation = OperationTest(node, args.response_max_age_ms) if args.enable_operation_test else None
+        # 実機操作でも人工速度publisherを作らない。明示操作だけを同じ照合器へ渡す。
+        operation = OperationTest(node, args.response_max_age_ms, scope=args.physical_operation_scope or "test") if (args.enable_operation_test or args.physical_operation_scope) else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
         manual_input = ManualInputTest() if args.enable_input_test else None
         if args.enable_input_ros_test:

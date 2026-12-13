@@ -239,11 +239,13 @@ const opResults = document.getElementById("op-results");
 const opError = document.getElementById("op-error");
 const stopOps = [2,4,7];
 let opToken = null, opEnabled = false, opReady = false, opPending = false, opBusy = 0, opEpoch = 0;
+let opScope = null, opAllowed = [];
 function opUpdateButtons() {
   for (const button of opButtons) {
     const stop = stopOps.includes(Number(button.dataset.op));
     // 停止は他のHTTP要求や状態更新待ちで妨げない。サーバ側が受付を判定する。
-    button.disabled = !opEnabled || !opToken || (!stop && (!opReady || opBusy > 0 || opPending));
+    button.hidden = !opAllowed.includes(Number(button.dataset.op));
+    button.disabled = button.hidden || !opEnabled || !opToken || (!stop && (!opReady || opBusy > 0 || opPending));
   }
 }
 async function opPoll() {
@@ -255,10 +257,16 @@ async function opPoll() {
         opPanel.hidden = !data.enabled;
         if (!data.enabled) { opEnabled=false; opToken=null; opUpdateButtons(); return; }
         opEnabled = data.enabled;
+        opScope = data.scope;
+        opAllowed = Array.isArray(data.allowed_operations) ? data.allowed_operations : [];
+        const titles = {test:"操作試験（実機未接続）", robot:"実機操作", power:"F303単体電源操作", stop:"実機停止専用"};
+        document.getElementById("op-heading").textContent = titles[opScope] || "操作モード不明";
+        document.getElementById("monitor-mode").textContent = opScope === "test" ? "状態監視・人工操作試験" : "状態監視・明示実機操作（loopback限定）";
+        document.getElementById("op-scope").textContent = opScope === "power" ? "駆動機器を物理的に切り離したF303単体試験専用。" : opScope === "test" ? "人工試験専用。" : "物理非常停止を併用してください。速度操作はこの画面では行いません。";
         opToken = data.token;
         opReady = data.enabled && data.ready;
         opPending = data.operations.some(r=>["queued","calling","submitted"].includes(r.phase));
-        opStatus.textContent = opReady ? "試験サービス接続中" : "試験サービス未確認";
+        opStatus.textContent = opReady ? "操作サービス接続中" : "操作サービス未確認";
         opResults.replaceChildren();
         for (const r of [...data.operations].reverse()) {
           const names = ["","POWER ON","POWER OFF","ARM","DISARM","CLEAR FAULT","SELECT SOURCE","ESTOP"];
@@ -272,7 +280,7 @@ async function opPoll() {
         }
       }
     } catch (_) {
-      if (epoch === opEpoch) { opReady=false; opStatus.textContent="試験サービス未確認"; }
+      if (epoch === opEpoch) { opReady=false; opStatus.textContent="操作サービス未確認"; }
     }
     opUpdateButtons();
   }
@@ -281,7 +289,7 @@ async function opPoll() {
 for (const button of opButtons) button.addEventListener("click", async ()=>{
   if (button.disabled || !opToken) return;
   const operation = Number(button.dataset.op), source = Number(button.dataset.source ?? 0);
-  if (!stopOps.includes(operation) && !window.confirm(button.textContent + " の試験要求を送信しますか？")) return;
+  if (!stopOps.includes(operation) && !window.confirm(button.textContent + (opScope === "test" ? " の試験要求を送信しますか？" : " の実機操作要求を送信しますか？"))) return;
   ++opEpoch; ++opBusy; opUpdateButtons(); opError.textContent="";
   try {
     await bagFetch("/api/operation/submit",{method:"POST",

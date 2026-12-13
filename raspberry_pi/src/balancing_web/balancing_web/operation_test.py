@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 明示操作の試験用ROSクライアント。CAN/速度publisherなし。"""
+"""BOARD-PI-001: 明示操作のROSクライアント。CAN/速度publisherなし。"""
 import threading
 import time
 import uuid
@@ -14,7 +14,17 @@ STOP = {Operate.Request.POWER_OFF, Operate.Request.DISARM, Operate.Request.EMERG
 class OperationTest:
     """HTTP受付とROS executorを分離。操作は一回のみ、期限超過は不明扱い。"""
 
-    def __init__(self, node, response_max_age_ms=500):
+    def __init__(self, node, response_max_age_ms=500, *, scope="test"):
+        q = Operate.Request
+        # Webからは起動時に許可された型付き操作だけを受け付ける。
+        # 最終判定はC++側のOperationGateと基板が行う。
+        scopes = {"test": set(range(q.POWER_ON, q.EMERGENCY_STOP+1)),
+                  "robot": set(range(q.POWER_ON, q.EMERGENCY_STOP+1)),
+                  "power": STOP | {q.POWER_ON}, "stop": STOP}
+        if scope not in scopes:
+            raise ValueError("invalid operation scope")
+        self._scope = scope
+        self._allowed = frozenset(scopes[scope])
         if type(response_max_age_ms) is not int or not 1 <= response_max_age_ms <= 60000:
             raise ValueError("response_max_age_ms must be 1..60000")
         # CAN応答期限とWebの終端待ちを同じ設定にする。ROS配送の余裕は別。
@@ -35,18 +45,19 @@ class OperationTest:
 
     def snapshot(self):
         with self._lock:
-            return {"enabled": True, "ready": self._ready and time.monotonic()-self._ready_at < .25,
+            return {"enabled": True, "scope": self._scope, "allowed_operations": sorted(self._allowed),
+                    "ready": self._ready and time.monotonic()-self._ready_at < .25,
                     "operations": [dict(row) for row in self._rows.values()]}
 
     def submit(self, operation, source):
         q = Operate.Request
         if (type(operation) is not int or type(source) is not int or
-                operation not in range(q.POWER_ON, q.EMERGENCY_STOP+1) or
+                operation not in self._allowed or
                 source not in (0, 1) or (operation != q.SELECT_SOURCE and source != 0)):
             raise ValueError("invalid operation or source")
         with self._lock:
             if not self._ready or time.monotonic()-self._ready_at >= .25:
-                raise ValueError("test service unavailable")
+                raise ValueError("operation service unavailable")
             if operation not in STOP and any(r["phase"] in ("queued","calling","submitted")
                                              for r in self._rows.values()):
                 raise ValueError("operation in progress")

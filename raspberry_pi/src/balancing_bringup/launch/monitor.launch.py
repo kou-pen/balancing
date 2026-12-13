@@ -28,6 +28,7 @@ def generate_launch_description():
     operation_mode = LaunchConfiguration("physical_operation")
     power_bench = LaunchConfiguration("physical_power_bench")
     physical_motion = LaunchConfiguration("physical_motion_verified")
+    physical_web = LaunchConfiguration("physical_web_operation")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -56,8 +57,14 @@ def generate_launch_description():
         interface = LaunchConfiguration("can_interface").perform(context)
         if (stop or operate or bench) and not interface:
             raise RuntimeError("physical operation requires an explicit CAN interface")
+        web = IfCondition(physical_web).evaluate(context)
+        # 操作サービスの明示起動だけではWeb操作を公開しない。独立opt-inとloopbackを必須とする。
+        if web and (not (stop or operate or bench) or test or LaunchConfiguration("web_host").perform(context) != "127.0.0.1"):
+            raise RuntimeError("physical Web operation requires an explicit physical mode and loopback HTTP")
         return [SetLaunchConfiguration("stop_can_interface", interface if stop else ""),
-                SetLaunchConfiguration("operation_can_interface", interface if (operate or bench) else "")]
+                SetLaunchConfiguration("operation_can_interface", interface if (operate or bench) else ""),
+                SetLaunchConfiguration("physical_web_scope", "power" if bench else "stop" if stop else "robot"),
+                SetLaunchConfiguration("read_only_web", "false" if (test or web) else "true")]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -118,6 +125,12 @@ def generate_launch_description():
                                "--enable-input-test", "--enable-input-ros-test"],
                     output="screen", sigterm_timeout="12", sigkill_timeout="3",
                     on_exit=[stop_all("Web test monitor exited")])
+    physical_web_node = Node(package="balancing_web", executable="monitor", namespace=namespace,
+                    arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
+                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args,
+                               "--physical-operation-scope", LaunchConfiguration("physical_web_scope")],
+                    output="screen", sigterm_timeout="12", sigkill_timeout="3",
+                    on_exit=[stop_all("Physical Web monitor exited")])
     active = set()
 
     def transport_active(context, label):
@@ -128,6 +141,9 @@ def generate_launch_description():
         active.add(label)
         if IfCondition(test_mode).evaluate(context) and active == {"receiver", "motion", "operation"}:
             return [test_web]
+        # 実機操作は既存の直接SocketCANサービスへ委譲するため、受信端点のみ必要。
+        if IfCondition(physical_web).evaluate(context) and label == "receiver":
+            return [physical_web_node]
         return []
 
     transport = [receiver, *senders]
@@ -183,6 +199,8 @@ def generate_launch_description():
                               description="Explicit typed physical CAN operation service; no raw sender"),
         DeclareLaunchArgument("physical_power_bench", default_value="false", choices=["false", "true"],
                               description="Explicit F303-only bench; physically isolate all drive hardware"),
+        DeclareLaunchArgument("physical_web_operation", default_value="false", choices=["false", "true"],
+                              description="Explicit loopback-only typed Web operation; no Web motion input"),
         DeclareLaunchArgument("physical_motion_verified", default_value="false", choices=["false", "true"]),
         DeclareLaunchArgument("physical_motion_max_speed_mps", default_value="0.0"),
         DeclareLaunchArgument("physical_motion_max_yaw_rad_s", default_value="0.0"),
@@ -231,7 +249,7 @@ def generate_launch_description():
              }],
              output="screen", on_exit=[stop_all("CAN receiver exited")]),
         Node(package="balancing_web", executable="monitor", namespace=namespace,
-             condition=UnlessCondition(test_mode),
+             condition=IfCondition(LaunchConfiguration("read_only_web")),
              arguments=["--host", LaunchConfiguration("web_host"),
                         "--port", LaunchConfiguration("web_port"),
                         "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, *bench_args],
