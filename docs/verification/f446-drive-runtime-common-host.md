@@ -23,3 +23,9 @@
 ## 残件
 
 これは実機非ゼロ駆動の有効化ではない。実機用の校正・ゲイン・上限、独立機構安全判定、実機用生成境界は未接続。人工fixtureの許可を実機に昇格させず、実機依存作業として保留する。実機への書込み、通電、物理CAN送信なし。TODOの完了条件は変更しない。
+
+## 2026-12-13追補：未結合の駆動経路をARM拒否側へ接続
+
+BEHAV-001、BOARD-F446-001、T-F446-04。基準master 5cd4c15。DriveRuntimeExecution::stepの未結合分岐では停止送達のないCLEAR_FAULTを拒否していたが、上位のdriveLimitsVerifiedをそのままControlCycleへ渡していた。既存契約「未結合時は非駆動」に従い、この分岐ではdriveLimitsVerified=falseを強制する。観測・操作目標更新、既存の停止専用・SIL結合経路は変更しない。新規安全閾値・実機非ゼロ経路は追加しない。
+
+既存stop_output --readinessに人工fixtureを追加。正常な6軸推定、検証済み数学設定、上位全interlock true、人工ARM確認、複数回ARM要求でもCAN未結合ならDISARMED/StopAll、ARMセッションなし、数学指令/フレームなし。修正前にDISARMED assertionが失敗することを実証（f9632b148d0e41f8）。修正後CTest110/110（837ef8a196244414）、UBSan CMake/CTest110/110（d5780f7f80774435）、変更TUをGNU++17 Cortex-M4 hard float -Os -Werrorでクロスコンパイル成功（2de55b46f00a4057）、仕様整合（42971af590ea4e4d）。全ARM ELFリンクおよびrun_host_tests.py一括はこの枝で未実施。実機書込み・CAN送信なし。
