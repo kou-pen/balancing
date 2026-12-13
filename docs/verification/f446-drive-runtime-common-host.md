@@ -58,3 +58,9 @@ BEHAV-001、BOARD-F446-001、T-F446-04。基準master 5cd4c15。DriveRuntimeExec
 追加試験：test_f446_sil_control_cycleで人工六節幾何・6軸観測→実機用途推定→既存状態機械→LQR/VMC→6軸変換→4 Type1＋1 0x200符号化までを直接検証。幾何未照合、旧fixture、用途不一致を拒否。機構UnverifiedでARMINGを保持し、全4軸確認のみではBALANCINGに進まない。人工Safeで遷移、次周期に非ゼロ候補、Safe消失でFAULT/指令なし。test_f446_motor_frame_planで用途ごとの同じバイト列、相互拒否、停止ゼロを検査。初回試験でUnverifiedのARMINGを拒否と誤記したため既存RobotSequenceの契約へ試験を修正（706d984c25ba43cb）。安全状態機械は変更していない。
 
 通常CTest124/124（78507f9498ed401c）、UBSan CTest124/124（64b4c4bc77a64e69）、F446 CubeIDE Debug/Release/BenchDebug全構成ARM ELFリンク・排他検査PASS（e1e0b866ef5e491f exit0、3e91815c1e58412f）、仕様整合（f3b64949a54749a9）、diff check PASS。run_host_tests.py一括再実行は未実施（新しい試験の登録は更新済み）。実時間・独立機構安全・実機パラメータ・物理停止・非ゼロ送信・実機書込み・通電は未検証/未実施。
+
+## 2026-12-13追補：実機用独立機構包絡
+
+BEHAV-001、CTRL-EST-001、BOARD-F446-001、T-F446-04。#206（6afea1c）を基準に、StateEstimatorConfig::mechanismで停止余裕・成立速度・観測期限を起動固定設定に追加。jointRangesの4次元直積全体の衝突なしと、誤差・遅延・停止移動を含む各軸の最悪余裕を実機確認した場合のみverified。数値の既定値なし。実機用途の周期では現在の生RS06角/速度を校正座標に変換し、全軸が内側の厳密区間・速度上限・鮮度を満たした時だけSafe。既知逸脱を欠測に隠さず、未確認設定は上位Safeで代替不可、上位Unsafeは維持。姿勢・脚長・LQRの成立から安全を推測しない。SILの人工interlockおよび既存RobotSequenceを維持。実機への適用条件は[物理校正計画](../development/physical-calibration-plan.md)。通常送信経路・製品空設定は未変更。
+
+人工単体試験で未認定・無効余裕・速度境界・逆符号と減速比・鮮度境界・既知逸脱優先を検査。人工結合試験で上位SafeのみではARMINGから遷移不可、認定包絡では既存ARM確認後に指令候補を生成、速度逸脱でFAULT・指令なし・自動復帰なし。通常CTest124/124（c58c37cfad374226）、UBSan CTest124/124（5431c997af454d39）、CubeIDE Debug/Release/BenchDebug ARM ELF全構成合格（job 6082e09f71e14100 exit0、8145edebee6a4dcc）、仕様整合（4c06382e7ca9485e）、Doxygen（667e9e93068a41c6）、diff check PASS。run_host_tests.py一括再実行、実機衝突範囲・停止距離の認定、WCET、実機駆動・書込み・通電は未実施。
