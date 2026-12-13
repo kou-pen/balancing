@@ -10,6 +10,10 @@ std::optional<DriveSilResult> result;
 std::optional<MotorFramePlan> framePlan;
 MotorFramePreview composeFixture(const RobotSequenceResult& seq,const MotorCommandPreview& command) noexcept
 {
+    static unsigned driveFrames=0;
+    if (profile->failCompositionAfterDriveFrames && driveFrames>=profile->failCompositionAfterDriveFrames)
+        return {MotorFramePreview::Status::EncodingFailed};
+    if (seq.desiredMotorState==DesiredMotorState::DriveAllowed) ++driveFrames;
     return framePlan->compose(seq,command);
 }
 }

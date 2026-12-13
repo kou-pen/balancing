@@ -337,11 +337,12 @@ for test, extra_sources in [
             subprocess.run([str(path), "--watchdog"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-three-peer"], check=True, cwd=ROOT, timeout=30)
             for mode in ("--usb-input", "--drive-sil-usb", "--drive-sil", "--drive-sil-timeout", "--drive-sil-short-deadline", "--drive-sil-long-deadline", "--drive-sil-invalid",
-                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-estop",
+                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-compose-error", "--drive-sil-estop",
                          "--drive-sil-invalid-model", "--drive-sil-invalid-rs-deadline", "--drive-sil-invalid-wheel-deadline", "--drive-sil-rx-loss", "--drive-sil-gap",
                          "--drive-sil-imu-expiry", "--drive-sil-power-expiry",
                          "--drive-sil-wheel-reference", "--drive-sil-wheel-reference-disabled",
-                         "--drive-sil-wheel-reference-active"):
+                         "--drive-sil-wheel-reference-active", "--drive-sil-nonlinear", "--drive-sil-nonlinear-gas",
+                         "--drive-sil-nonlinear-tx", "--drive-sil-nonlinear-rx"):
                 subprocess.run([str(path), mode], check=True, cwd=ROOT, timeout=30)
 
 
