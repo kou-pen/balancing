@@ -208,8 +208,9 @@ void testFilters(unsigned bus) {
 constexpr SixAxisBenchConfig sixCfg{{{11,12,13,14},0xfd},
     {.2f,.2f,.2f,.2f,.2f,.2f},8,50000,12000,6000,true};
 constexpr float sixOutput[6]{.1f,-.1f,.1f,-.1f,.1f,-.1f};
-BF446_BenchResult sixService(unsigned seq,bool permit=true,bool start=false,bool stop=false){
-    const auto result=balancing_f446_six_axis_bench_service(seq,permit,start,stop,sixOutput);
+BF446_BenchResult sixService(unsigned seq,bool permit=true,bool start=false,bool stop=false,
+                            const float* output=sixOutput){
+    const auto result=balancing_f446_six_axis_bench_service(seq,permit,start,stop,output);
     for(unsigned bus:{1u,2u})for(unsigned i=0;i<3;++i)
         if(regs(bus).sTxMailBox[i].TIR&CAN_TI0R_TXRQ)regs(bus).TSR.bits&=~(CAN_TSR_TME0<<i);
     return result;
@@ -218,9 +219,10 @@ void sixFeedback(unsigned mode){
     for(unsigned id=11;id<=14;++id){rs(id,0xfd,mode);assert(balancing_f446_bench_capture_irq(1));}
     for(unsigned id:{0x201u,0x202u}){rx(2,id,false);assert(balancing_f446_bench_capture_irq(2));}
 }
-BF446_BenchResult sixNext(unsigned seq,unsigned mode,bool permit=true,bool start=false,bool stop=false){
+BF446_BenchResult sixNext(unsigned seq,unsigned mode,bool permit=true,bool start=false,bool stop=false,
+                         const float* output=sixOutput){
     advance(100);finish(1);finish(2);advance(100);sixFeedback(mode);
-    advance(1800);return sixService(seq,permit,start,stop);
+    advance(1800);return sixService(seq,permit,start,stop,output);
 }
 void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
     sixMode=true;
@@ -291,6 +293,27 @@ void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
         assert(canSixAxisBenchSummary()->state==BenchState::Fault);
         return;
     }
+    if(!std::strcmp(mode,"--six-axis-input-boundary")){
+        // 許可・入力値・操作イベントを独立に検査する。全て人工HALの周期入力。
+        assert(sixNext(5,0,false,true)==BF446_BENCH_REJECTED);
+        assert(sixNext(6,0,true,true,false,nullptr)==BF446_BENCH_REJECTED);
+        float invalid[6]{.1f,.1f,.1f,.1f,.1f,std::numeric_limits<float>::quiet_NaN()};
+        assert(sixNext(7,0,true,true,false,invalid)==BF446_BENCH_REJECTED);
+        assert(sixNext(8,0,true,true,true,nullptr)==BF446_BENCH_STOP_REQUESTED);
+        assert(sixNext(9,0,true,false,false,nullptr)==BF446_BENCH_NO_OPERATION);
+        assert(canSixAxisBenchSummary()->state==BenchState::Idle);
+        assert(sixNext(10,0,true,true)==BF446_BENCH_STARTED);
+        assert(sixNext(11,2,true,true)==BF446_BENCH_REJECTED);
+        sixNext(12,2);
+        assert(canSixAxisBenchSummary()->state==BenchState::Pulsing);
+        // 開始と停止が競合しても停止優先。ポインタは参照しない。
+        assert(sixNext(13,2,true,true,true,nullptr)==BF446_BENCH_STOP_REQUESTED);
+        assert(canSixAxisBenchSummary()->state==BenchState::Stopping);
+        for(unsigned seq=14;seq<=19;++seq)
+            assert(sixNext(seq,0,true,false,false,nullptr)==BF446_BENCH_NO_OPERATION);
+        assert(canSixAxisBenchSummary()->state==BenchState::Idle);
+        return;
+    }
     const auto startResult=sixNext(5,0,true,true);
     assert(startResult==(withWatchdog?BF446_BENCH_STARTED:BF446_BENCH_REJECTED));
     if(!withWatchdog){
@@ -302,6 +325,27 @@ void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
     sixNext(6,2);sixNext(7,2);
     assert(canSixAxisBenchSummary()->state==BenchState::Pulsing);
     assert(pending(1)>0&&pending(2)==1&&iwdgRefreshCalls==7);
+    if(!std::strcmp(mode,"--six-axis-permit-loss")){
+        // 一周期でも許可が消えればFAULT。復帰した許可や明示開始で再開しない。
+        const auto before=canSixAxisBenchSummary()->tx[4].sent;
+        assert(sixNext(8,2,false,false,false,nullptr)==BF446_BENCH_NO_OPERATION);
+        assert(canSixAxisBenchSummary()->state==BenchState::Fault);
+        for(unsigned seq=9;seq<=14;++seq){
+            assert(sixNext(seq,0,true,true)==BF446_BENCH_REJECTED);
+            // 旧非ゼロは前周期のfinishで終端済み。新規受付は停止/ゼロだけ。
+            for(const auto& box:regs(1).sTxMailBox) if(box.TIR&CAN_TI0R_TXRQ)
+                assert((box.TIR>>27u)==4u);
+            for(const auto& box:regs(2).sTxMailBox) if(box.TIR&CAN_TI0R_TXRQ)
+                assert((box.TIR>>21u)==0x200u && box.TDLR==0 && box.TDHR==0);
+        }
+        const auto summary=canSixAxisBenchSummary();
+        assert(summary->state==BenchState::Fault);
+        // 周期末には次のゼロが受付中なのでstopDeliveryReadyは要求しない。
+        // 各RS06の停止送達後のReset確認と、車輪のゼロ送達累計を照合する。
+        for(const auto& axis:summary->rs06) assert(axis.disableConfirmed);
+        assert(summary->tx[4].sent>before+1); // 旧非ゼロ1件の終端だけでは不足
+        return;
+    }
     // IWDG更新失敗は永久に駆動許可を失う。
     iwdgRefreshResult=HAL_ERROR;
     sixNext(8,2);

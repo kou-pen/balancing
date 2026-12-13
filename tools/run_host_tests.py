@@ -306,7 +306,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
     for mode in ("--rs","--wheel","--failures","--rollback","--gap","--iwdg",
                  "--operation-rs","--operation-wheel","--operation-fault",
                  "--six-axis","--six-axis-no-iwdg","--six-axis-failures","--six-axis-rollback",
-                 "--six-axis-start-fault"):
+                 "--six-axis-start-fault","--six-axis-input-boundary","--six-axis-permit-loss"):
         subprocess.run([str(executable),mode], check=True, cwd=ROOT, timeout=30)
 
 for test, extra_sources in [
