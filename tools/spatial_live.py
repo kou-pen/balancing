@@ -58,6 +58,35 @@ SPAWNS={"center":(0.,0.,0.),"hill":(.25,0.,0.),"ridge":(0.,.25,math.pi/2),
         "rough":(-.25,0.,math.pi),"bank":(0.,-.25,-math.pi/2)}
 ZONES=[dict(name=n,x=z[0],y=z[1],wx=z[2],wy=z[3]) for n,z in zip(("坂・丘","長い丘","波状路","横傾斜","小丘"),ARENA_ZONES)]
 LIMIT=3.5
+# 実機前方は既存CAD候補の -X。Z軸回り180°の座標変換で扱う。
+# 内部物理モデルの座標・質量・LQRは変更しない。
+FRONT_OFFSET=math.pi
+
+def body_coordinates(q, velocity=False):
+    """内部CAD座標から実機前方基準へ。世界位置/速度は変えない。"""
+    result=q.copy()
+    result[ROLL:PITCH+1]=-q[ROLL:PITCH+1]
+    if not velocity: result[YAW]=q[YAW]-FRONT_OFFSET
+    result[AL:AR+1]=-q[AL:AR+1][::-1]
+    result[LL:LR+1]=q[LL:LR+1][::-1]
+    result[10:12]=-q[10:12][::-1]
+    return result
+
+def body_scene(plant,s):
+    scene=plant.render(s)
+    forward=np.asarray(scene["forward"]);up=np.asarray(scene["up"])
+    # スポークは元の世界座標で求める。新しい前方基準で車輪位相を反転しない。
+    marker=[]
+    for i in (1,0):
+        angle=s[10+i]-s[AL+i]+math.acos(s[LL+i]/.44)
+        center=np.asarray(scene["legs"][i]["W"])
+        marker.append((center+plant.r*.85*(forward*math.cos(angle)+up*math.sin(angle))).tolist())
+    for key in ("hip","legs","contact_points","contact_normals"):
+        scene[key]=scene[key][::-1]
+    for key in ("forward","axle"):
+        scene[key]=[-x for x in scene[key]]
+    scene["wheel_markers"]=marker
+    return scene
 def map_mesh():
     xs=np.linspace(-LIMIT,LIMIT,141);ys=xs
     return dict(x=xs.tolist(),y=ys.tolist(),z=[[arena_height_gradient(x,y)[0] for x in xs] for y in ys],zones=ZONES,limit=LIMIT)
@@ -72,7 +101,7 @@ class Arena:
     def reset(self,spawn):
         if spawn not in SPAWNS:raise ValueError("未知の開始地点")
         x,y,yaw=SPAWNS[spawn]
-        self.s=self.p.initial(lengths=[.3,.3]);self.s[0:2]=[x,y];self.s[YAW]=yaw
+        self.s=self.p.initial(lengths=[.3,.3]);self.s[0:2]=[x,y];self.s[YAW]=yaw+FRONT_OFFSET
         self.s[:N]=self.p.grounded(self.s[:N])
         self.controller=Controller(self.p,self.s)
         self.length=np.array([.3,.3]);self.speed=0.;self.yaw=0.
@@ -92,9 +121,9 @@ class Arena:
         self.speed+=float(np.clip(command["speed"]-self.speed,-.8*DT,.8*DT))
         self.yaw+=float(np.clip(command["yaw"]-self.yaw,-2*DT,2*DT))
         self.level_enabled=command.get("level",True)
-        manual=np.asarray(command["length"])
+        manual=np.asarray(command["length"])[::-1] # 操作側の左/右→内部CADの右/左
         if self.level_enabled:
-            # Roll>0: 左腰が高い。接地幾何の一次近似で必要左右長差を推定。
+            # 内部CADのRoll>0: 内部左腰（実機右）が高い。
             # 地形の真値は参照せず、IMU姿勢と脚長だけを用いる。
             diff=float(self.s[LL]-self.s[LR]-self.p.cfg.track*math.tan(self.s[ROLL]))
             diff=float(np.clip(diff,LEVEL_MIN-LEVEL_MAX,LEVEL_MAX-LEVEL_MIN))
@@ -108,7 +137,7 @@ class Arena:
             self.level_difference=0.;self.level_integral=0.;self.level_goal=manual.copy()
         rate=.06 if self.level_enabled else .03
         self.length+=np.clip(self.level_goal-self.length,-rate*DT,rate*DT)
-        u,sat=self.controller.command(self.s,self.speed,self.yaw,design_override=self.design())
+        u,sat=self.controller.command(self.s,-self.speed,self.yaw,design_override=self.design())
         force=self.force if self.push_ticks else np.zeros(3)
         try:
             out=self.native.step(self.s,u,force)
@@ -122,9 +151,10 @@ class Arena:
         self.push_ticks=max(0,self.push_ticks-1)
     def snapshot(self):
         s=self.s;m=self.metrics
-        return dict(t_s=self.tick*DT,q=s[:N].tolist(),v=s[N:].tolist(),u=self.u.tolist(),
-                    normal=m[:2].tolist(),slip=m[2:4].tolist(),traction_ratio=m[4:6].tolist(),
-                    gap=m[6:8].tolist(),long_slip=m[8:10].tolist(),long_force=m[10:12].tolist(),lat_force=m[12:14].tolist(),mu_effective=m[14:16].tolist(),scene=self.p.render(s),length_ref=self.length.tolist(),level_enabled=self.level_enabled,level_goal=self.level_goal.tolist(),
+        return dict(t_s=self.tick*DT,q=body_coordinates(s[:N]).tolist(),v=body_coordinates(s[N:],velocity=True).tolist(),
+                    u=(-self.u[[2,3,0,1,5,4]]).tolist(),
+                    normal=m[:2][::-1].tolist(),slip=(-m[2:4][::-1]).tolist(),traction_ratio=m[4:6][::-1].tolist(),
+                    gap=m[6:8][::-1].tolist(),long_slip=(-m[8:10][::-1]).tolist(),long_force=(-m[10:12][::-1]).tolist(),lat_force=(-m[12:14][::-1]).tolist(),mu_effective=m[14:16][::-1].tolist(),scene=body_scene(self.p,s),length_ref=self.length[::-1].tolist(),level_enabled=self.level_enabled,level_goal=self.level_goal[::-1].tolist(),
                     failure=self.failure,saturated_ticks=self.saturated,speed_ref=self.speed,yaw_ref=self.yaw)
 
 def number(value,lo,hi):

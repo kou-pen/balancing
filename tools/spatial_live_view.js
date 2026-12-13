@@ -26,10 +26,10 @@ function draw(){
  const edges=[["A","B"],["A","D"],["B","C"],["D","C"],["C","E"],["D","G"],["E","F"],["F","G"],["G","W"]];
  const order=[0,1].sort((a,b)=>dot(s.hip[a],depth)-dot(s.hip[b],depth));
  function leg(i){let l=s.legs[i],col=i?C.right:C.left;for(const [a,b] of edges)line(l[a],l[b],col,4);for(const pt of Object.values(l)){let p=project(pt);c.fillStyle=col;c.beginPath();c.arc(...p,3,0,Math.PI*2);c.fill();}
- const center=l.W,ring=[];for(let k=0;k<48;k++){let a=k*Math.PI/24;ring.push(add(center,add(scale(s.forward,s.radius*Math.cos(a)),scale(s.up,s.radius*Math.sin(a)))));}poly(ring,C.wheel,col,2);let a=frame.q[10+i]-frame.q[6+i]+Math.acos(frame.q[8+i]/.44);line(center,add(center,add(scale(s.forward,s.radius*.85*Math.cos(a)),scale(s.up,s.radius*.85*Math.sin(a)))),col,2);
+ const center=l.W,ring=[];for(let k=0;k<48;k++){let a=k*Math.PI/24;ring.push(add(center,add(scale(s.forward,s.radius*Math.cos(a)),scale(s.up,s.radius*Math.sin(a)))));}poly(ring,C.wheel,col,2);line(center,s.wheel_markers[i],col,2);
  if(s.contact_points&&frame.normal){let pt=s.contact_points[i];line(pt,add(pt,scale(s.contact_normals[i],frame.normal[i]*.0015)),C.yellow,3);}}
  leg(order[0]);bodyfaces.sort((a,b)=>dot(a.reduce((s,p)=>add(s,scale(p,.25)),[0,0,0]),depth)-dot(b.reduce((s,p)=>add(s,scale(p,.25)),[0,0,0]),depth));for(const f of bodyfaces)poly(f,f===top?"#59758f":"#344b60","#8297ad");leg(order[1]);
- line(s.body,add(s.body,scale(s.forward,.22)),"#ffb570",3);
+ const nose=add(s.body,scale(s.forward,.23));line(s.body,nose,"#ffb570",3);const tip=project(nose);c.fillStyle="#ffb570";c.font="bold 12px system-ui";c.fillText("FRONT",tip[0]+5,tip[1]-5);
  drawMini();drawGraphs();
 }
 function drawMini(){const {c,w,h}=canvas("mini");c.clearRect(0,0,w,h);if(!mesh||!frame)return;const r=mesh.limit,sz=Math.min(w-12,h-12)/(2*r),p=(x,y)=>[w/2+x*sz,h/2-y*sz];for(const z of mesh.zones){let [x,y]=p(z.x,z.y);c.fillStyle="#254358";c.fillRect(x-z.wx*sz,y-z.wy*sz,2*z.wx*sz,2*z.wy*sz);c.fillStyle=C.text;c.font="10px system-ui";c.textAlign="center";c.fillText(z.name,x,y+3);}c.strokeStyle="#425a70";c.strokeRect(w/2-r*sz,h/2-r*sz,2*r*sz,2*r*sz);c.strokeStyle="#6da6b9";c.beginPath();trail.forEach((t,i)=>i?c.lineTo(...p(t[0],t[1])):c.moveTo(...p(t[0],t[1])));c.stroke();let [x,y]=p(frame.q[0],frame.q[1]),a=frame.q[5];c.fillStyle=C.left;c.beginPath();c.arc(x,y,4,0,Math.PI*2);c.fill();c.strokeStyle=C.left;c.lineWidth=2;c.beginPath();c.moveTo(x,y);c.lineTo(x+11*Math.cos(a),y-11*Math.sin(a));c.stroke();c.textAlign="left";}
