@@ -15,27 +15,35 @@ sudoパスワードは必要に応じ端末で入力する。スクリプト全�
 
 試験本体はipのJSON情報で、インターフェースがUPのloとカーネルvcan型のvcanbaltestの2個のみであることを確認する。root実行、物理CAN、追加NIC、未起動vcan、任意のインターフェース指定を拒否する。通常のVM名前空間でPython本体を直接実行しない。
 
-## 自動実行（VM専用・#130統合済み）
+## 自動実行（専用worktree方式、移行準備）
 
-一度だけVM通常端末で登録する。実行場所は既存のdev-adminのbalancing-bench-operation checkout固定。
+旧方式（#130）は開発用 `balancing-bench-operation` を固定試験対象としていた。開発中の未コミット変更と衝突するため、専用のdetached worktree `balancing-vcan-runner` に分離する。既存のMCP許可済みコマンド名は維持する。
+
+初回移行は、移行PRの確定コミットから専用worktreeを作成し、VMの通常端末で一度だけ実施する。既に専用worktreeが作成済みなら作成操作は不要。
 
 ```bash
+cd ~/chatgpt-workspace/balancing-vcan-runner
 bash tools/install_pi_vcan_runner.sh
 ```
 
-以降、管理者権限のない通常端末や開発エージェントから、次のコマンドで同じ試験を要求できる。
+管理者パスワードが求められる場合は端末で入力する。旧runnerが要求中・実行中なら移行しない。旧開発checkoutを切り替えたり未コミット変更を上書きしたりしない。systemdの固定ユニットと制御スクリプトをroot所有で登録し、コマンド名 `/usr/local/bin/balancing-vcan-test` を維持する。MCP許可リスト・sudoersは変更しない。
+
+以降は開発対象のclean worktreeで、次の操作を行う（MCPからはそれぞれPython実行と引数なし専用コマンドのstart_job）。
 
 ```bash
-bash tools/request_pi_vcan_test.sh
+python3 tools/stage_pi_vcan_target.py
+balancing-vcan-test
 ```
 
-systemd pathが空の要求ファイルの存在を検出し、固定のoneshot serviceを起動する。管理者処理はvcanモジュール読込みと新規netns内のlo/vcanbaltest作成だけ。リポジトリのスクリプト・ROS環境・Python試験はすべてdev-adminに権限を落として実行する。要求にコマンドやインターフェースを指定できない。MCPの権限制約、sudoers、既存CAN・NICの設定は変更しない。定期実行ではなく明示要求時だけ起動する。
+stageは同一リポジトリの確定HEADを専用detached worktreeに配置する。両worktreeの未コミット変更、別リポジトリ、要求中・実行中、ロック競合を拒否する。強制切替や削除はしない。試験前後のSHAとclean状態を照合し、別コミットのPASSを採用しない。対象checkoutの更新と試験要求は同じflockを使用する。直接Git操作で専用checkoutを試験中に変更しない。
 
-`build/pi-vcan-runner/status` に状態、`build/pi-vcan-runner/latest.log` に最新試験ログを保存。service成功と最終VCAN integration PASSの両方で要求コマンドが終了コード0を返す。未確認・失敗は非0。サービスの起動上限は150秒、要求側待機は180秒。次の要求で最新ログを置き換える。runnerを含むブランチで使用する。VMでサービス登録済み（path active/enabled）。通常端末からsudoなしの要求実行と自動本試験に合格（2026-12-07）。2026-12-08にVM管理者が専用コマンド balancing-vcan-test を /usr/local/bin に登録し、Workerのallowed_executablesへ追加して再起動した。MCPのstart_jobから引数なしの balancing-vcan-test を指定する自動本試験に合格。bash・sudoの全面許可は行わない。
+systemd pathが空の要求ファイルの存在を検出し、固定のoneshot serviceを起動する。管理者処理はvcanモジュール読込みと新規netns内のlo/vcanbaltest作成だけ。ROS環境読込み、コミット別colcon overlayのビルド、Python試験はすべてdev-adminに権限を落として同じ隔離名前空間内で実行する。ビルド前にも隔離条件を検査する。インターネットからの依存導入はしない。任意コマンドやCAN名を要求に渡せない。物理CAN・NICの設定は変更しない。
 
-開発時は現在のブランチのcolconビルド完了後に実行する。MCPからは専用コマンドを直接指定し、終了コードと最終PASSを確認する。製品変更に応じた回帰試験として使用し、定期実行や追加の試験用機能は不要。
+専用worktreeの `build/pi-vcan-runner/` に `status`、`target.sha`、`latest.log` およびSHA別のROS生成物を保存する。サービス成功、対象SHA一致、clean状態、最終VCAN integration PASSの全条件が揃った場合のみ要求コマンドが終了0を返す。サービスの上限は600秒、要求側660秒。次の要求で最新ログを置き換える。明示要求のみで動作し、定期実行は行わない。
 
-管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path` を実行する。通常の手動試験も残す。
+管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path`。手動試験は引き続き使用できる。
+
+旧固定runnerは2026-12-07/08に本試験合格済み（[検証記録](../verification/pi-vcan-host.md)）。新方式は通常ユーザーによる要求・結果・stagingの回帰6/6（64d7a70bdfe54648）、隔離guard4/4（cd26ccfd70574a92）、Python構文検査、全CMake Debugビルド（job 230217e749414762）・全CTest 136/136（e21195fd106441f9）、仕様整合・差分検査合格。管理者登録・新サービスによるcolconと隔離vcan本試験は未実施であり、移行後の確認が必要。
 
 ## 接続
 

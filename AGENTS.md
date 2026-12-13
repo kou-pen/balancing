@@ -78,7 +78,7 @@
 - 脚RS06側は各軸最終トルク制限を優先し、複雑なRoll残余トルク配分を初期実装しない（MOTOR-163）。
 - 3周期分（6 ms以上）の更新停止を稼働中FAULTとして検証する。未知の実機定数は捏造しない。
 - PCでは `python3 tools/run_host_tests.py` とCMake/CTestを実行し、未実装の機構はTODOに残す。
-- PiのCAN・ROS・Web・記録・Launchまたは結合試験を変更した場合は、colconで現在のブランチをビルドし、関連ROS結合試験と隔離vcan本試験を実行する。Balancing VMのMCPでは `start_job` のargvに引数なしの `balancing-vcan-test` を指定する。手順・合格条件は[Pi vcan試験](docs/development/pi-vcan-test.md)。MCP終了コード0と最終PASSを確認し、試験コミット・job ID・未検証事項を記録する。実行できなければ未実施とする。文書だけの変更は既存合格記録を参照し、毎回の製品試験再実行を要求しない。
+- PiのCAN・ROS・Web・記録・Launchまたは結合試験を変更した場合は、現在のコミットのcolconビルドと関連ROS結合試験・隔離vcan本試験を実行する。専用runner移行後はclean worktreeで `python3 tools/stage_pi_vcan_target.py` を実行し、Balancing VMのMCPの `start_job` に引数なしの `balancing-vcan-test` を指定する（runner内でROS環境読込み・ビルド・隔離本試験を実施）。[Pi vcan試験](docs/development/pi-vcan-test.md)の手順に従い、対象SHA・終了コード0・最終PASS・job IDを確認し、未検証事項を記録する。旧開発checkoutを強制切替しない。未移行・実行不能なら未実施とする。文書のみの変更は既存検証結果を参照する。
 
 ## 数学シミュレーションの前提
 
