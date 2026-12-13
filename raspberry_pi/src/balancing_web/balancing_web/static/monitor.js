@@ -259,7 +259,7 @@ async function opPoll() {
         opEnabled = data.enabled;
         opScope = data.scope;
         opAllowed = Array.isArray(data.allowed_operations) ? data.allowed_operations : [];
-        const titles = {test:"操作試験（実機未接続）", robot:"実機操作", power:"F303単体電源操作", stop:"実機停止専用"};
+        const titles = {test:"操作試験（実機未接続）", robot:"実機操作", power:"F303単体電源操作", stop:"実機停止専用", bench_estop:"試運転CAN非常停止専用"};
         document.getElementById("op-heading").textContent = titles[opScope] || "操作モード不明";
         document.getElementById("monitor-mode").textContent = opScope === "test" ? "状態監視・人工操作試験" : "状態監視・明示実機操作（loopback限定）";
         document.getElementById("op-scope").textContent = opScope === "power" ? "駆動機器を物理的に切り離したF303単体試験専用。" : opScope === "test" ? "人工試験専用。" : "物理非常停止を併用してください。速度操作は別途明示設定した場合のみ有効です。";

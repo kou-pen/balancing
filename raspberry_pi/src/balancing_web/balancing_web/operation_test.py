@@ -20,7 +20,8 @@ class OperationTest:
         # 最終判定はC++側のOperationGateと基板が行う。
         scopes = {"test": set(range(q.POWER_ON, q.EMERGENCY_STOP+1)),
                   "robot": set(range(q.POWER_ON, q.EMERGENCY_STOP+1)),
-                  "power": STOP | {q.POWER_ON}, "stop": STOP}
+                  "power": STOP | {q.POWER_ON}, "stop": STOP,
+                  "bench_estop": {q.EMERGENCY_STOP}}
         if scope not in scopes:
             raise ValueError("invalid operation scope")
         self._scope = scope

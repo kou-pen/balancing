@@ -78,8 +78,12 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     """状態取得・記録受付・明示試験モードの操作受付。"""
     if bench is not None and six_axis is not None:
         raise ValueError("single and six-axis observation are exclusive")
-    if (bench is not None or six_axis is not None) and (operation is not None or manual_input is not None):
+    bench_view = bench is not None or six_axis is not None
+    bench_estop = operation is not None and operation.snapshot().get("scope") == "bench_estop"
+    if bench_view and (manual_input is not None or (operation is not None and not bench_estop)):
         raise ValueError("bench observation is incompatible with operation tests")
+    if bench_estop and not bench_view:
+        raise ValueError("bench ESTOP requires a bench observation")
     if allow_lan and (operation is not None or manual_input is not None):
         raise ValueError("test controls require loopback")
     if motion_limits is not None and (manual_input is None or operation is None or
@@ -133,7 +137,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     def motor_bench():
         if bench is None:
             abort(404)
-        return render_template("motor_bench.html")
+        return render_template("motor_bench.html", bench_estop=bench_estop)
 
     @app.get("/api/motor-bench")
     def motor_bench_state():
@@ -145,7 +149,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     def six_axis_page():
         if six_axis is None:
             abort(404)
-        return render_template("six_axis_monitor.html")
+        return render_template("six_axis_monitor.html", bench_estop=bench_estop)
 
     @app.get("/api/six-axis-monitor")
     def six_axis_state():
@@ -236,7 +240,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
 def main():
     parser = argparse.ArgumentParser(description="Balancing monitor and recording")
     parser.add_argument("--enable-operation-test", action="store_true")
-    parser.add_argument("--physical-operation-scope", choices=("robot", "power", "stop"), default=None)
+    parser.add_argument("--physical-operation-scope", choices=("robot", "power", "stop", "bench_estop"), default=None)
     parser.add_argument("--physical-web-motion", choices=("true", "false"), default="false")
     parser.add_argument("--physical-motion-max-speed-mps", type=float, default=0.)
     parser.add_argument("--physical-motion-max-yaw-rad-s", type=float, default=0.)
@@ -296,8 +300,12 @@ def main():
         parser.error(str(exc))
     if selection is not None and six_selection is not None:
         parser.error("single and six-axis observation are exclusive")
-    if (selection is not None or six_selection is not None) and (args.enable_operation_test or args.enable_input_test or args.physical_operation_scope):
+    bench_view = selection is not None or six_selection is not None
+    if bench_view and (args.enable_operation_test or args.enable_input_test or
+                       args.physical_operation_scope not in (None, "bench_estop")):
         parser.error("bench observation is incompatible with operation tests")
+    if args.physical_operation_scope == "bench_estop" and not bench_view:
+        parser.error("bench ESTOP requires a bench observation")
     rclpy.init(args=sys.argv)
     node = None
     server = None

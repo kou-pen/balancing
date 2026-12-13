@@ -31,6 +31,7 @@ def generate_launch_description():
     physical_motion = LaunchConfiguration("physical_motion_verified")
     physical_web = LaunchConfiguration("physical_web_operation")
     web_motion = LaunchConfiguration("physical_web_motion")
+    bench_estop_if = LaunchConfiguration("bench_estop_can_interface")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -45,7 +46,17 @@ def generate_launch_description():
         selection = BenchSelection.from_strings(*(LaunchConfiguration(n).perform(context) for n in bench_names))
         if selection is not None and (IfCondition(test_mode).evaluate(context) or IfCondition(stop_mode).evaluate(context) or IfCondition(operation_mode).evaluate(context) or IfCondition(power_bench).evaluate(context)):
             raise RuntimeError("bench monitor is incompatible with operation test")
-        return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters)]
+        stop_if = bench_estop_if.perform(context)
+        if stop_if:
+            motor_if = LaunchConfiguration("can_interface").perform(context)
+            if (selection is None or not motor_if or LaunchConfiguration("web_host").perform(context) != "127.0.0.1"
+                    or IfCondition(physical_web).evaluate(context) or IfCondition(web_motion).evaluate(context)
+                    or any(IfCondition(mode).evaluate(context) for mode in (test_mode, stop_mode, operation_mode, power_bench, physical_motion))):
+                raise RuntimeError("bench ESTOP requires explicit bench observation and loopback only")
+            if (selection.motor == "rs06") == (motor_if == stop_if):
+                raise RuntimeError("bench ESTOP CAN2 must differ from RS06 CAN1 and match C620 CAN2")
+        return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters),
+                SetLaunchConfiguration("bench_estop_enabled", "true" if stop_if else "false")]
 
     def configure_stop(context):
         stop = IfCondition(stop_mode).evaluate(context)
@@ -73,11 +84,12 @@ def generate_launch_description():
                 float(LaunchConfiguration("physical_motion_max_yaw_rad_s").perform(context)),
                 int(LaunchConfiguration("physical_motion_max_age_ms").perform(context)))
             timeout = limits.age_ms / 1000
+        bench_stop = bool(bench_estop_if.perform(context))
         return [SetLaunchConfiguration("physical_web_mux_timeout_s", str(timeout)),
-                SetLaunchConfiguration("stop_can_interface", interface if stop else ""),
+                SetLaunchConfiguration("stop_can_interface", bench_estop_if.perform(context) if bench_stop else interface if stop else ""),
                 SetLaunchConfiguration("operation_can_interface", interface if (operate or bench) else ""),
-                SetLaunchConfiguration("physical_web_scope", "power" if bench else "stop" if stop else "robot"),
-                SetLaunchConfiguration("read_only_web", "false" if (test or web) else "true")]
+                SetLaunchConfiguration("physical_web_scope", "bench_estop" if bench_stop else "power" if bench else "stop" if stop else "robot"),
+                SetLaunchConfiguration("read_only_web", "false" if (test or web or bench_stop) else "true")]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -140,7 +152,7 @@ def generate_launch_description():
                     on_exit=[stop_all("Web test monitor exited")])
     physical_web_node = Node(package="balancing_web", executable="monitor", namespace=namespace,
                     arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
-                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args,
+                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, *bench_args,
                                "--physical-operation-scope", LaunchConfiguration("physical_web_scope"),
                                "--physical-web-motion", web_motion,
                                "--physical-motion-max-speed-mps", LaunchConfiguration("physical_motion_max_speed_mps"),
@@ -159,7 +171,7 @@ def generate_launch_description():
         if IfCondition(test_mode).evaluate(context) and active == {"receiver", "motion", "operation"}:
             return [test_web]
         # 実機操作は既存の直接SocketCANサービスへ委譲するため、受信端点のみ必要。
-        if IfCondition(physical_web).evaluate(context) and label == "receiver":
+        if (IfCondition(physical_web).evaluate(context) or bench_estop_if.perform(context)) and label == "receiver":
             return [physical_web_node]
         return []
 
@@ -224,6 +236,8 @@ def generate_launch_description():
         DeclareLaunchArgument("physical_motion_max_speed_mps", default_value="0.0"),
         DeclareLaunchArgument("physical_motion_max_yaw_rad_s", default_value="0.0"),
         DeclareLaunchArgument("physical_motion_max_age_ms", default_value="0"),
+        DeclareLaunchArgument("bench_estop_can_interface", default_value="",
+                              description="Explicit bench CAN2 ESTOP only; loopback HTTP, no start"),
         DeclareLaunchArgument("bench_motor", default_value="off", choices=["off", "c620", "rs06"]),
         *[DeclareLaunchArgument(name, default_value="") for name in bench_names[1:]],
         DeclareLaunchArgument("can_interface", default_value="",
@@ -255,6 +269,7 @@ def generate_launch_description():
                  **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
                  "stop_can_interface": ParameterValue(LaunchConfiguration("stop_can_interface"), value_type=str),
+                 "bench_estop_only": ParameterValue(LaunchConfiguration("bench_estop_enabled"), value_type=bool),
                  "operation_can_interface": ParameterValue(LaunchConfiguration("operation_can_interface"), value_type=str),
                  "power_bench_only": ParameterValue(power_bench, value_type=bool),
                  "physical_motion_verified": ParameterValue(physical_motion, value_type=bool),

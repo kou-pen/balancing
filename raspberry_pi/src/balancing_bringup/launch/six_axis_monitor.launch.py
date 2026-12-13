@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 2バス・6軸の独立した受信監視。操作サービスやsenderなし。"""
+"""BOARD-PI-001: 2バス・6軸の受信監視。明示時のみ既存CAN2非常停止サービス。"""
 from balancing_web.six_axis_monitor import SixAxisSelection
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable
@@ -13,9 +13,9 @@ from lifecycle_msgs.msg import Transition
 
 def generate_launch_description():
     names = ("can1_interface", "can2_interface", "rs06_ids", "rs06_host_id", "rs06_speed_ranges",
-             "namespace", "web_host", "web_port", "bag_dir", "observation_max_age_ms")
+             "namespace", "web_host", "web_port", "bag_dir", "observation_max_age_ms", "bench_web_estop")
     defaults = ("", "", "", "", "", "six_axis_bench", "127.0.0.1", "8080",
-                PathJoinSubstitution([EnvironmentVariable("HOME"), "balancing-bags"]), "250")
+                PathJoinSubstitution([EnvironmentVariable("HOME"), "balancing-bags"]), "250", "false")
 
     def configure(context):
         cfg = {name: LaunchConfiguration(name).perform(context) for name in names}
@@ -27,6 +27,11 @@ def generate_launch_description():
         selection = SixAxisSelection.from_strings(cfg["rs06_ids"], cfg["rs06_host_id"], cfg["rs06_speed_ranges"])
         if not 1 <= int(cfg["observation_max_age_ms"]) <= 60000:
             raise ValueError("invalid observation age")
+        if cfg["bench_web_estop"] not in ("true", "false"):
+            raise ValueError("bench_web_estop must be true or false")
+        estop = cfg["bench_web_estop"] == "true"
+        if estop and cfg["web_host"] != "127.0.0.1":
+            raise RuntimeError("bench ESTOP requires loopback only")
         shutdown = False
         active = set()
 
@@ -51,7 +56,8 @@ def generate_launch_description():
             arguments=["--host", cfg["web_host"], "--port", cfg["web_port"], "--bag-dir", cfg["bag_dir"],
                        "--observation-max-age-ms", cfg["observation_max_age_ms"],
                        "--six-axis-rs06-ids", cfg["rs06_ids"], "--six-axis-host-id", cfg["rs06_host_id"],
-                       "--six-axis-speed-ranges", cfg["rs06_speed_ranges"]],
+                       "--six-axis-speed-ranges", cfg["rs06_speed_ranges"],
+                       *(["--physical-operation-scope", "bench_estop"] if estop else [])],
             output="screen", sigterm_timeout="12", sigkill_timeout="3",
             on_exit=[OpaqueFunction(function=lambda c: stop_all("bench Web exited"))])
 
@@ -92,7 +98,10 @@ def generate_launch_description():
                 return []
 
         # 2端点がACTIVEとなってからWebを起動する。既存CANの設定変更はしない。
-        return [RegisterEventHandler(ReceiverHandler()), *receivers]
+        stop_node = Node(package="balancing_can", executable="balancing_can_receive",
+            namespace=cfg["namespace"], parameters=[{"stop_can_interface": b, "bench_estop_only": True}],
+            output="screen", on_exit=[OpaqueFunction(function=lambda c: stop_all("bench ESTOP service exited"))])
+        return [RegisterEventHandler(ReceiverHandler()), *receivers, *([stop_node] if estop else [])]
 
     return LaunchDescription([
         *[DeclareLaunchArgument(name, default_value=value) for name, value in zip(names, defaults)],

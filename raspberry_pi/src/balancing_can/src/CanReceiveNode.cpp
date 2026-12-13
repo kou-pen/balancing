@@ -121,6 +121,10 @@ public:
         stopMode.read_only=true;
         stopMode.description="Explicit stop-only SocketCAN interface; empty disables physical transmission.";
         const auto stopInterface=declare_parameter<std::string>("stop_can_interface","",stopMode);
+        stopMode.description="Bench emergency stop only; no other operation.";
+        benchEstopOnly_=declare_parameter<bool>("bench_estop_only",false,stopMode);
+        if(benchEstopOnly_ && stopInterface.empty())
+            throw std::invalid_argument("bench ESTOP requires explicit stop CAN interface");
         stopMode.description="Explicit physical operation interface; empty disables non-stop physical transmission.";
         const auto operationInterface=declare_parameter<std::string>("operation_can_interface","",stopMode);
         const bool enableMotion=declare_parameter<bool>("enable_motion_test",false,testMode);
@@ -387,6 +391,11 @@ private:
             res.detail="invalid ROS correlation id";
             return;
         }
+        // Benchからは既存broadcast ESTOPだけ。ROS直接呼出しでも通常停止やARMを拒否。
+        if (benchEstopOnly_ && op!=Operation::EmergencyStop) {
+            res.detail="bench emergency stop only";
+            return;
+        }
         if (const auto reason = operationRejection(op, req.source, peer_.snapshot(clock.steadyUs),scope_)) {
             res.detail = reason;
             return;
@@ -645,6 +654,7 @@ private:
     OperationCanSocket operationSocket_;
     PeerState peer_;
     OperationScope scope_{OperationScope::Robot};
+    bool benchEstopOnly_{};
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
     std::uint64_t responseAgeUs_{};
