@@ -218,9 +218,9 @@ void sixFeedback(unsigned mode){
     for(unsigned id=11;id<=14;++id){rs(id,0xfd,mode);assert(balancing_f446_bench_capture_irq(1));}
     for(unsigned id:{0x201u,0x202u}){rx(2,id,false);assert(balancing_f446_bench_capture_irq(2));}
 }
-void sixNext(unsigned seq,unsigned mode,bool permit=true,bool start=false,bool stop=false){
+BF446_BenchResult sixNext(unsigned seq,unsigned mode,bool permit=true,bool start=false,bool stop=false){
     advance(100);finish(1);finish(2);advance(100);sixFeedback(mode);
-    advance(1800);sixService(seq,permit,start,stop);
+    advance(1800);return sixService(seq,permit,start,stop);
 }
 void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
     sixMode=true;
@@ -279,7 +279,20 @@ void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
     // 旧単軸ABIから6軸の開始はできない。
     advance(100);finish(1);finish(2);advance(100);sixFeedback(0);advance(1800);
     assert(service(4,true)==BF446_BENCH_REJECTED);
-    sixNext(5,0,true,true);
+    if(!std::strcmp(mode,"--six-axis-start-fault")){
+        // 開始要求を受理できる周期でも、その周期のIWDG更新失敗は成功と報告しない。
+        iwdgRefreshResult=HAL_ERROR;
+        const auto result=sixNext(5,0,true,true);
+        assert(canSixAxisBenchSummary()->state==BenchState::Fault);
+        assert(f446WatchdogSummary().refreshFailed);
+        assert(result==BF446_BENCH_REJECTED);
+        iwdgRefreshResult=HAL_OK;
+        assert(sixNext(6,0,true,true)==BF446_BENCH_REJECTED);
+        assert(canSixAxisBenchSummary()->state==BenchState::Fault);
+        return;
+    }
+    const auto startResult=sixNext(5,0,true,true);
+    assert(startResult==(withWatchdog?BF446_BENCH_STARTED:BF446_BENCH_REJECTED));
     if(!withWatchdog){
         assert(canSixAxisBenchSummary()->state==BenchState::Idle);
         assert(!pending(1)&&iwdgRefreshCalls==0);
