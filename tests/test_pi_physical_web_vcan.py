@@ -93,6 +93,11 @@ def run(directory):
 
                 state = until(lambda: s if (s := get())["ready"] else None, "Web ready")
                 assert state["scope"] == scope and state["allowed_operations"] == allowed
+                # サービス発見だけでは受信・状態購読の接続完了を保証しない。
+                until(lambda: node.count_publishers("from_can_bus") == 1 and
+                      node.count_subscribers("from_can_bus") >= 1 and
+                      node.count_publishers("power/status") == 1 and
+                      node.count_subscribers("power/status") >= 1, "receive graph ready")
                 assert not get("/api/input-test")["enabled"]
                 assert not node.count_publishers("operation_frame_candidate")
                 assert not node.count_publishers("motion_frame_candidate")
@@ -110,8 +115,21 @@ def run(directory):
                     until(lambda: row(key, "rejected"), "unobserved ARM rejected")
                 assert not frames
                 if scope == "power":
-                    report(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 1, 0))
-                    until(lambda: get("/api/state")["power"]["quality"] == "fresh", "fresh F303 OFF")
+                    # 実基板と同じく状態報告を周期的に送る人工対向局。
+                    # 起動直後の一枚の欠落を製品異常とせず、明示操作前に新規OFFを観測する。
+                    next_report = 0.0
+                    sequence = 0
+                    def fresh_off():
+                        nonlocal next_report, sequence
+                        now = time.monotonic()
+                        if now >= next_report:
+                            sequence += 1
+                            report(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, sequence, 0))
+                            next_report = now + .1
+                        power = get("/api/state")["power"]
+                        return power["quality"] == "fresh" and power["values"]["state"] == 0
+                    until(fresh_off, "fresh F303 OFF")
+                    # ここから状態報告を止め、応答だけでONを捏造しないことを検査する。
                     key = post(q.POWER_ON, token)["id"]
                     result = until(lambda: row(key, "submitted"), "power ON submitted")
                     until(lambda: len(frames) == 1, "power ON frame")
