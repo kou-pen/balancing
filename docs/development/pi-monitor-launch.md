@@ -91,3 +91,5 @@ BOARD-PI-001、PROTO-REMOTE-001、PROTO-PWR-001。通常運転・F303単体・�
 Webの表示・HTTP受付の両方でscopeを制限し、明示操作を一度だけ既存robot/operateへ渡す。CANワイヤ生成、状態・応答照合、最終安全判断は既存C++サービスと基板側に委譲する。HTTP受付・ROS応答・CAN照合済み受理・物理状態成立は別。未確認時に自動再送しない。ESTOPは物理非常停止の代替ではない。速度publisher・任意CAN送信topicは追加せず、未認定の速度設定も採用しない。F303単体では物理的な駆動系切離しが必須であり、F446観測不在だけでは証明できない。
 
 隔離vcan本試験に `tests/test_pi_physical_web_vcan.py` を追加。製品Launchの3 scopeそれぞれでHTTP受付、scope外操作、token/Origin拒否、直接vcanのPOWER_OFF/ESTOP、F303単体のPOWER_ONと応答照合、未観測ARM拒否、速度・任意候補publisher不在、再送なしを検査する。物理CANは開かない。実機起動、LAN経由の認証、実機速度操作、単軸/6軸の試運転入力結線は別作業。
+
+検証（2026-12-13）：初回 `3c5479c` のrunner job `cb1e0a38008347dd` はrobot scope合格後、F303 OFFの一回報告がWebへ到達せず失敗。試験側で受信・状態購読graphの成立と人工対向局の100ms周期OFF報告を追加し、製品コード・安全条件は変更せず再試験した。対象 `102cfb3f8f74bfe3cb793ffe01494bc8e5889038`、runner job `2ce143c86dbf44a1`、colcon 4/4、robot/power/stop全scopeと既存全隔離試験合格、最終 `VCAN integration PASS`、終了0、status=pass、SHA一致（74063a1b10f343f8 / 7f2a0b511e40474d / 069227f0eaf643bb）。runner単体6/6、隔離guard4/4、Python構文、仕様整合、diff check合格。ブラウザの実画面・実機・物理CAN・通電・速度操作は未検証。
