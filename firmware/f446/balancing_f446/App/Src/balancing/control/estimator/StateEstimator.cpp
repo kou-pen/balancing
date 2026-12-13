@@ -20,14 +20,19 @@ float convertJointAngle(const LegMotorTransform& motor, unsigned joint,
 }
 } // namespace
 
-StateEstimator::StateEstimator(const StateEstimatorConfig& config) noexcept
-    : config_{config}, odometry_{config.wheels}
+StateEstimator::StateEstimator(const StateEstimatorConfig& config,ControlDomain domain) noexcept
+    : config_{config}, domain_{domain}, odometry_{config.wheels}
 {
     for (std::size_t leg = 0; leg < config_.legs.size(); ++leg) {
         const auto& motor = config_.legs[leg].motor;
         legCalibValid_[leg] = LegKinematics::validCalibration(motor);
         // モデル選択は構築時に固定し、周期内で別の幾何へ切り替えない。
         legGeomValid_[leg] = LegKinematics::validMathGeometry(config_.legs[leg]);
+        // 実機計算は照合済み六節モデルだけ。人工の円交点fixtureは昇格させない。
+        if (domain_==ControlDomain::Physical) {
+            legGeomValid_[leg] &= config_.legs[leg].model==LegGeometryModel::CadSixbarCandidate &&
+                                  config_.legs[leg].geometryVerified;
+        }
         if (legCalibValid_[leg]) {
             const float ratio = motor.drivingTeeth / motor.drivenTeeth;
             for (unsigned joint = 0; joint < 2; ++joint) {
@@ -153,7 +158,7 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
         nowUs, elapsed, imu.receivedAtUs, rsStamps, wheelStamps,
         {imu.pitchRad, imu.rollRad, imu.pitchRateRadS,
          imu.rollRateRadS, imu.yawRateRadS},
-        chassis, legs, wheels, true
+        chassis, legs, wheels, domain_==ControlDomain::Fixture
     };
 }
 

@@ -58,7 +58,7 @@ struct WheelState {
 };
 
 /** @brief 1つの周期の入力から得た、読み取り専用の数学的な制御状態。
- *  @warning fixtureOnly=trueの結果を実機の駆動許可に使わない。
+ *  @warning fixtureOnlyは起動固定の用途。Physicalの結果も駆動許可・機構安全証明ではない。
  *  @spec{CTRL-EST-001}
  */
 struct ControlSnapshot {
@@ -99,6 +99,11 @@ struct JointRange {
  */
 enum class JointRangeResult : std::uint8_t { NotConfigured, Unverified, Within, Outside };
 
+/** @brief 起動時に固定する計算の用途。物理用途の選択は駆動許可ではない。
+ * @spec{CTRL-EST-001}
+ */
+enum class ControlDomain : std::uint8_t { Fixture, Physical };
+
 struct StateEstimatorConfig {
     std::array<LegKinematicsConfig, 2> legs{};
     std::array<WheelOdometryConfig, 2> wheels{};
@@ -107,16 +112,18 @@ struct StateEstimatorConfig {
 
 /** @brief 500 Hz周期に固定したIMU姿勢、RS06脚4軸、C620車輪2軸を結合する。
  *  @note 受信・センサ新規性は上流で判定。EstimatorはHAL/CAN送信をしない。
- *  @warning 数学fixtureの幾何を使う現実装は、実機BALANCINGを許可しない。
+ *  @warning Physicalは照合済み六節幾何が両脚必要。数学fixtureの幾何を昇格させない。
  *  @spec{CTRL-EST-001}
  */
 class StateEstimator final {
 public:
     /** @brief 検証状態が明示された脚・車輪の設定を構築時に固定する。
      *  @param[in] config 左右脚と車輪の独立した変換・幾何設定。
+     *  @param[in] domain 起動固定の用途。既定は数学fixture。
      *  @spec{CTRL-EST-001}
      */
-    explicit StateEstimator(const StateEstimatorConfig& config) noexcept;
+    explicit StateEstimator(const StateEstimatorConfig& config,
+                            ControlDomain domain=ControlDomain::Fixture) noexcept;
 
     /** @brief 一周期の同じ観測時刻から制御スナップショットを作る。
      *  @param[in] input MotorServiceと姿勢フィルタの最新コピー。
@@ -162,6 +169,7 @@ private:
     };
 
     StateEstimatorConfig config_;
+    ControlDomain domain_;
     WheelOdometry odometry_;
     std::array<bool, 2> legCalibValid_{};
     std::array<bool, 2> legGeomValid_{};

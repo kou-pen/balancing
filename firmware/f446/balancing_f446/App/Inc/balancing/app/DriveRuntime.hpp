@@ -14,6 +14,7 @@ struct DriveControlConfig {
     ArmTimeoutConfig arm{};
     BalanceControlConfig controller{};
     MotorCommandConfig converter{};
+    ControlDomain domain{ControlDomain::Fixture}; ///< 実機設定で明示選択。駆動許可は別
 };
 
 /** @brief 固定数学設定の形式検査。人工設定でも実機駆動未接続を必ず報告する。

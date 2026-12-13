@@ -69,7 +69,8 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
     const bool hasEstimate = result.estimate.has_value();
     decision.interlocks.imuReady &= hasEstimate;
     decision.interlocks.motorsReady &= hasEstimate;
-    decision.interlocks.driveLimitsVerified &= converter_.hasVerifiedConfiguration();
+    decision.interlocks.driveLimitsVerified &= converter_.hasVerifiedConfiguration() &&
+        hasEstimate && converter_.acceptsDomain(result.estimate->fixtureOnly);
 
     // 明示設定された関節範囲は上流の機構安全入力を拒否側にだけ補強する。
     // 不完全な設定や欠測で旧Safeを引き継がない。範囲内からSafeは作らない。

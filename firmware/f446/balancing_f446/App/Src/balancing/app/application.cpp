@@ -37,9 +37,12 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg) noexcep
     for (unsigned i=0;i<2;++i) {
         require(issues,LegKinematics::validCalibration(cfg.estimator.legs[i].motor),
                 i==0?Issue::LeftLegCalibration:Issue::RightLegCalibration);
-        // CAD候補は数学的に解けても未認定。旧fixtureの形式合格で代用しない。
-        require(issues,cfg.estimator.legs[i].model==LegGeometryModel::Fixture &&
-                LegKinematics::validFixtureGeometry(cfg.estimator.legs[i].fixture),
+        // 実機用途は両脚の六節幾何の照合を別途要求する。旧fixtureの形式合格で代用しない。
+        const auto& leg=cfg.estimator.legs[i];
+        const bool geometryOk=cfg.domain==ControlDomain::Physical
+            ? leg.model==LegGeometryModel::CadSixbarCandidate && leg.geometryVerified && LegKinematics::validMathGeometry(leg)
+            : leg.model==LegGeometryModel::Fixture && LegKinematics::validFixtureGeometry(leg.fixture);
+        require(issues,geometryOk,
                 i==0?Issue::LeftLegGeometry:Issue::RightLegGeometry);
         require(issues,WheelOdometry::validConfig(cfg.estimator.wheels[i]),
                 i==0?Issue::LeftWheelCalibration:Issue::RightWheelCalibration);
@@ -160,8 +163,8 @@ struct ObservationCycle {
                       profile.communication.tokenOrigin},
           can2{power,remote,diagnostics,profile.communication},
           indicator{profile.indicator},indicatorOutput{profile.indicator.verified?profile.indicatorOutput:IndicatorOutputConfig{}},
-          estimator{config.estimator},sequence{config.arm},controller{config.controller},
-          converter{config.converter}
+          estimator{config.estimator,config.domain},sequence{config.arm},controller{config.controller,config.domain},
+          converter{config.converter,config.domain}
     {}
 
     void breakTiming() noexcept

@@ -240,8 +240,7 @@ struct BalanceControlConfig {
 };
 
 /** @brief 機構側トルクの純粋な数学計算結果でありCAN指令ではない。
- *  @warning 脚のCAD、摩擦、ガスシリンダの実モデル、変速比、電流換算、実機限界は未結合。
- *           fixtureOnlyの結果をモータへ配送するAPIは存在しない。
+ *  @warning 用途は起動時に固定し推定結果と照合する。実機上限・機構安全・送信許可は別の責務。
  *  @spec{CTRL-LQR-001}
  */
 struct BalanceControlOutput {
@@ -256,16 +255,18 @@ struct BalanceControlOutput {
 
 /** @brief 検証済みのLQR/脚PD/Roll PD/VMC/Yaw PIと任意の補償を組み合わせる。
  *  @note 制御目標の生成や実トルク上限の決定は行わない。
- *  @warning SIL数値比較のみ。MotorCommand、MotorService、CAN/HALへ接続しない。
+ *  @warning SILと実機用途で数値演算を共用する。MotorService、CAN/HALへの送信は行わない。
  *  @spec{CTRL-LQR-001}
  */
 class BalanceControl final {
 public:
     /** @brief 実機値と別に、数学fixtureのゲインを持つ計算器を組み立てる。
-     *  @param[in] config LQRとPD/PI係数、車輪の数学上限。
+     *  @param[in] config LQRとPD/PI係数、車輪の上限。
+     *  @param[in] domain 推定器と同一の起動固定用途。
      *  @spec{CTRL-LQR-001}
      */
-    explicit BalanceControl(const BalanceControlConfig& config) noexcept;
+    explicit BalanceControl(const BalanceControlConfig& config,
+                            ControlDomain domain=ControlDomain::Fixture) noexcept;
 
     /** @brief ARM前の左右脚長を固定目標として保持し、Yaw積分を初期化する。
      *  @param[in] snapshot すべての観測が成立した、DISARMED中の周期コピー。
@@ -296,6 +297,7 @@ public:
 
 private:
     BalanceControlConfig config_;
+    ControlDomain domain_;
     LegPdReference legReference_{};
     YawPiState yawState_{};
     bool positionRefConfigValid_{false};
