@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from spatial_live import Arena,Native,Session,parse_command,LIMIT,SPAWNS,level_targets,LEVEL_MIN,LEVEL_MAX
-from spatial_balance import N,YAW,ROLL,LL,LR,arena_height_gradient
+from spatial_live import Arena,Native,Session,parse_command,LIMIT,SPAWNS,level_targets,LEVEL_MIN,LEVEL_MAX,FRONT_OFFSET,body_coordinates,body_scene
+from spatial_balance import N,YAW,ROLL,PITCH,AL,AR,LL,LR,arena_height_gradient,rx,ry,rz
 
 class ArenaTests(unittest.TestCase):
     @classmethod
@@ -42,8 +42,8 @@ class ArenaTests(unittest.TestCase):
         for i in range(4000):
             a.advance(dict(speed=.15 if i<2000 else -.15,yaw=.5 if i<2000 else -.5,length=[.325,.30] if i<2000 else [.30,.33],pause=False,level=False))
             self.assertIsNone(a.failure)
-        self.assertLess(abs(a.s[LR]-.33),.005)
-        self.assertGreater(a.s[YAW],.05)
+        self.assertLess(abs(a.snapshot()["q"][LR]-.33),.005)
+        self.assertGreater(a.snapshot()["q"][YAW],.05)
     def test_level_targets_bounds(self):
         np.testing.assert_allclose(level_targets(.3,-.02),[.28,.30])
         np.testing.assert_allclose(level_targets(.3,.02),[.30,.28])
@@ -82,6 +82,37 @@ class ArenaTests(unittest.TestCase):
             self.assertFalse(a.level_enabled)
             self.assertEqual(a.level_integral,0.)
             np.testing.assert_allclose(a.level_goal,[.3,.3])
+    def test_actual_front_and_left_right_mapping(self):
+        a=self.a;a.reset("center")
+        q=a.s[:N].copy()
+        q[ROLL]=.12;q[PITCH]=-.08;q[YAW]=.72+FRONT_OFFSET
+        q[AL:AR+1]=[.02,.09];q[LL:LR+1]=[.28,.33]
+        s=np.r_[a.p.grounded(q),np.zeros(N)]
+        raw=a.p.render(s);view=body_scene(a.p,s);pub=body_coordinates(s[:N])
+        R=rz(pub[YAW])@ry(pub[PITCH])@rx(pub[ROLL])
+        np.testing.assert_allclose(view["forward"],R[:,0],atol=1e-12)
+        np.testing.assert_allclose(view["axle"],R[:,1],atol=1e-12)
+        np.testing.assert_allclose(view["up"],R[:,2],atol=1e-12)
+        self.assertEqual(view["legs"][0],raw["legs"][1])
+        self.assertEqual(view["legs"][1],raw["legs"][0])
+        np.testing.assert_allclose(pub[LL:LR+1],[.33,.28])
+        for i in range(2):
+            self.assertAlmostEqual(np.linalg.norm(np.array(view["wheel_markers"][i])-view["legs"][i]["W"]),a.p.r*.85)
+        a.reset("center")
+        self.assertAlmostEqual(a.snapshot()["q"][YAW],0.)
+        np.testing.assert_allclose(a.snapshot()["scene"]["forward"],[1,0,0],atol=1e-12)
+        for speed in (.2,-.2):
+            a.reset("center")
+            for _ in range(1000):
+                a.advance(dict(speed=speed,yaw=0.,length=[.3,.3],pause=False,level=False))
+                self.assertIsNone(a.failure)
+            self.assertGreater(a.snapshot()["q"][0]*np.sign(speed),.2)
+        a.reset("center")
+        for _ in range(2000):
+            a.advance(dict(speed=0.,yaw=0.,length=[.29,.325],pause=False,level=False))
+            self.assertIsNone(a.failure)
+        np.testing.assert_allclose(a.snapshot()["length_ref"],[.29,.325],atol=1e-9)
+        np.testing.assert_allclose(a.snapshot()["q"][LL:LR+1],[.285,.325],atol=.006)
     def test_low_grip_and_friction_circle(self):
         a=Arena(mu_static=.2,mu_dynamic=.1)
         s=a.s.copy();u=a.u.copy();u[4:]=3
