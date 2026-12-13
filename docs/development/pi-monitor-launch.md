@@ -93,3 +93,15 @@ Webの表示・HTTP受付の両方でscopeを制限し、明示操作を一度�
 隔離vcan本試験に `tests/test_pi_physical_web_vcan.py` を追加。製品Launchの3 scopeそれぞれでHTTP受付、scope外操作、token/Origin拒否、直接vcanのPOWER_OFF/ESTOP、F303単体のPOWER_ONと応答照合、未観測ARM拒否、速度・任意候補publisher不在、再送なしを検査する。物理CANは開かない。実機起動、LAN経由の認証、実機速度操作、単軸/6軸の試運転入力結線は別作業。
 
 検証（2026-12-13）：初回 `3c5479c` のrunner job `cb1e0a38008347dd` はrobot scope合格後、F303 OFFの一回報告がWebへ到達せず失敗。試験側で受信・状態購読graphの成立と人工対向局の100ms周期OFF報告を追加し、製品コード・安全条件は変更せず再試験した。対象 `102cfb3f8f74bfe3cb793ffe01494bc8e5889038`、runner job `2ce143c86dbf44a1`、colcon 4/4、robot/power/stop全scopeと既存全隔離試験合格、最終 `VCAN integration PASS`、終了0、status=pass、SHA一致（74063a1b10f343f8 / 7f2a0b511e40474d / 069227f0eaf643bb）。runner単体6/6、隔離guard4/4、Python構文、仕様整合、diff check合格。ブラウザの実画面・実機・物理CAN・通電・速度操作は未検証。
+
+## 認定済み通常運転向けWeb手動速度入力（レビュー版）
+
+BOARD-PI-001 / PI-04・PI-05、PROTO-REMOTE-001。通常監視、F303単体、停止専用、隔離試験と混用しない。既存の `physical_operation:=true`、`physical_web_operation:=true`、明示CAN IF、loopback HTTPに加え、`physical_motion_verified:=true` と `physical_web_motion:=true` が揃う場合だけ起動。認定済みの `physical_motion_max_speed_mps`、`physical_motion_max_yaw_rad_s`、`physical_motion_max_age_ms` の正の有限値をLaunch・Web・C++で照合し、同一設定を使用する。既定値は無効。Webからの設定変更は不可。物理条件・認定値を推測しない。
+
+Webの正規化された前後・旋回入力を明示上限で換算し、HTTP受理時のstamp付きTwistStampedを既存 `cmd_vel_manual` → 手動専用twist_mux → `cmd_vel` → C++ MotionCandidate → 直接SocketCAN経路へ渡す。mux期限は認定済み通信期限を使用。人工試験の速度倍率・mux timeoutは実機用に採用しない。任意CANフレームtopic、通常運転以外への速度publisher、C++・FWの安全条件変更なし。
+
+手動セッションは新規中立入力が必須。正規化入力は有限・範囲内・新しい連番のみ、未送信は最新1件、旧値再送なし。Webの既存250msセッション期限・100ms配送期限を拡大せず、認定期限が短い場合は縮める。ブラウザは押下中のみ約60ms間隔で新規要求を生成するため、短い通信期限では入力が成立しない場合がある。ブラウザの生成時刻とHTTP受理時刻は別であり、ネットワーク越しの実機制御の成立を保証しない。Web表示キャッシュの鮮度、ON/BALANCING/CAN_REMOTE、故障なし、操作待ちなしの条件が崩れた場合に非ゼロ入力を破棄する。中立はDISARMED/ARMING時にも既存C++判定に委ねる。状態が復帰しても旧セッションを再利用しない。
+
+ブラウザの解放・離脱、入力途絶、明示停止と操作元切替で旧セッションを破棄し、入力受理済みならゼロ候補を一度だけ用意する。C++の鮮度・状態検査によってゼロ候補も拒否され得る。物理停止を保証する仕組みではなく、既存F446の入力喪失時の減速・中立確認と独立停止が必要。実機起動、物理CAN、速度・期限の認定、実ブラウザ、arm64検証は未実施。
+
+人工時計の既存5件＋新規3件で範囲・換算、中立・非ゼロ拒否・期限・旧入力拒否・停止を確認（d3a47ad84531479c）。Python構文・diff check合格。隔離vcanでは人工上限0.8 m/s、1.6 rad/s、200msで製品Launchを試験する。これらは試験fixtureであり実機推奨値ではない。
