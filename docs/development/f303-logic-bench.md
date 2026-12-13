@@ -38,3 +38,30 @@ python3 tools/build_f303_project.py --configuration LogicBench --logic-tx-deadli
 通常CTest 110/110（build d125881d27dc4b09、test 265da28e0a3b45df）、UBSan CMake CTest 110/110（build 1d7e8158845a4731、test cc00ac1f5b6a42e2）。ARM Debug/Release/LogicBenchのリンク・ベクタ検査合格（68a4bf7601d14c8c、人工期限5 ms）。期限省略の終了コード2を確認。実機CAN・ADC・IWDG・書込み・通電は未実施。F446/Pi製品コード変更なし。実際の48 V電源試験は保留。
 
 [基板仕様](../specs/boards/f303_power.md)、[実機TODO](../todo/f303.md)、[機体完成前試験](preassembly-bench.md)。
+
+## ADC校正候補の算出（2026-12-13追補）
+
+対象はBOARD-F303-001、電源校正準備（実測ADC検証）。実測のVBAT・DRIVE_BUS・IMONと計器値を対応付け、既存PowerMonitorConfigの3つのAdcCalibration（battery/driveBus/current）へ転記する候補だけを算出する。保護電圧・電流・過電流保持時間・観測期限・バスゼロ許容幅は自動決定しない。ロジック単体試験で測れない主電力経路の値は空欄のまま保留する。
+
+~~~sh
+cp tools/f303_adc_calibration.example.json adc-measured.json
+# 別途承認された測定結果のみ入力する。空欄のままでは算出を拒否。
+python3 tools/calibrate_f303_adc.py adc-measured.json --output adc-candidate.json
+~~~
+
+| 入力欄 | 内容 |
+|---|---|
+| battery / driveBus / current | VBAT / DRIVE_BUS / IMON。単位はV / V / A |
+| minCount, maxCount | 使用を検討する生値範囲（12bit、0..4095）。測定根拠が必要。物理保護閾値とは別 |
+| max_abs_error | 計器精度と必要な判定精度を考慮して指定する許容誤差（VまたはA） |
+| fit | 校正係数の計算用。異なるcountの3点以上 |
+| validation | 独立した検証用計測。異なるcountの3点以上、fitと証跡を共有しない |
+| count, reference, evidence | 対応する生値、計器測定値、記録ID/条件等 |
+
+両測定群が指定count範囲を覆う必要がある。最小二乗で count * scale + offset を求め、電圧の正係数・電流の符号付き非ゼロ係数、float32の係数と乗算・加算の丸め、両測定群の残差を確認する。validationを再フィットには使わない。範囲外への外挿・証跡重複・誤差超過・非有限値・係数ゼロは拒否する。既存出力は上書きせず、入力不備時には結果ファイルを生成しない。
+
+出力は候補のminCount/maxCount/scale/offset、測定点と残差を含むJSON。PowerMonitorConfig_candidate.verifiedは常にfalse。未入力の安全設定を補完せず、productionConfigへ書き込まない。証跡の文字列照合は測定の独立性そのものの証明ではない。計器精度・ADCリファレンス・温度・給電・再現性・電流符号・負荷条件・実機保護条件をレビューしてから別途採用する。電池0Vを含む校正測定と、PowerMonitorが稼働時に要求する正の電池電圧は別条件。
+
+試験：`python3 tests/test_f303_adc_calibration.py`。人工データのみ7/7（c201750ac0ac41b8）。負の電流係数、外挿、独立検証での誤差超過、退化・逆符号・不正count、float32誤差、未記入雛形と既存ファイルの保護を確認。実機のデータ収集・書込み・通電・保護条件の変更は未実施。
+
+CMakeビルド終了0（job e21148d9ecfd409f）、CTest 111/111（f2dd33a7202442eb）、仕様整合/diff check PASS。追加の一時ホストプローブで、Python出力から生成したfloat32係数を実際のPowerMonitor.cppに渡し、3 count×3チャネルの9値が一致すること、未検証候補と指定範囲外の観測が拒否されることを確認（117dfbb08c5c4ed3、乗算加算の融合なし）。プローブの出力区切りを初回に誤ってエスケープしたため比較時に修正した。製品FW/ROSソース変更なし。今回の枝では通常/UBSan一括ホストスクリプトとARMクロスビルドを再実行していない（追加Pythonテスト単独・CTest全件を実行）。
