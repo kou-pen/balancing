@@ -326,25 +326,41 @@ def run_stop_only(directory, power_bench=False):
     import rclpy
     from ament_index_python.packages import get_package_prefix
     from balancing_interfaces.srv import Operate
-    from balancing_interfaces.msg import OperationResult
+    from balancing_interfaces.msg import OperationResult, PowerStatus, RobotStatus
     from can_msgs.msg import Frame
+    from lifecycle_msgs.srv import ChangeState
+    from lifecycle_msgs.msg import Transition
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
     from test_pi_ros_receive import peer_config, stop
     peer_config()
-    ns = f"/balancing_stop_only_{os.getpid()}"
+    # 同一プロセスで停止専用と単体電源試験を順に実行しても旧graphを混ぜない。
+    mode = "power_bench" if power_bench else "stop_only"
+    ns = f"/balancing_{mode}_{os.getpid()}"
     executable = Path(get_package_prefix("balancing_can")) / "lib/balancing_can/balancing_can_receive"
-    node = bus = proc = None
-    with (directory / "stop-only.log").open("w+") as log:
+    node = bus = proc = receiver = None
+    with (directory / "stop-only.log").open("w+") as log, \
+            (directory / "receiver.log").open("w+") as rx_log:
         try:
             proc = subprocess.Popen([str(executable), "--ros-args", "-r", f"__ns:={ns}",
                                      *(["-p", f"operation_can_interface:={INTERFACE}",
                                         "-p", "power_bench_only:=true"] if power_bench else
                                        ["-p", f"stop_can_interface:={INTERFACE}"])],
                                     stdout=log, stderr=subprocess.STDOUT)
+            # 人工応答も実vcanからカーネルstamp付き受信経路へ流す。
+            rx_exe = Path(get_package_prefix("ros2_socketcan")) / "lib/ros2_socketcan/socket_can_receiver_node_exe"
+            receiver = subprocess.Popen([str(rx_exe), "--ros-args", "-r", f"__ns:={ns}",
+                                         "-r", "__node:=bus_receiver", "-p", f"interface:={INTERFACE}",
+                                         "-p", "enable_can_fd:=false", "-p", "use_bus_time:=true",
+                                         "-p", "warn_on_receive_timeout:=false"],
+                                        stdout=rx_log, stderr=subprocess.STDOUT)
             rclpy.init()
             node = rclpy.create_node("test_stop", namespace=ns)
             client = node.create_client(Operate, "robot/operate")
-            pub = node.create_publisher(Frame, "from_can_bus", 10)
-            results = []
+            latest, results, raw = {}, [], []
+            observers = [node.create_subscription(PowerStatus, "power/status", lambda m: latest.update(power=m), 10),
+                         node.create_subscription(RobotStatus, "robot/status", lambda m: latest.update(robot=m), 10),
+                         node.create_subscription(Frame, "from_can_bus", raw.append,
+                                                  QoSProfile(depth=64, reliability=ReliabilityPolicy.BEST_EFFORT))]
             sub = node.create_subscription(OperationResult, "robot/operation_result", results.append, 10)
             bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
             bus.bind((INTERFACE,))
@@ -352,7 +368,7 @@ def run_stop_only(directory, power_bench=False):
             frames = []
 
             def pump():
-                assert proc.poll() is None
+                assert proc.poll() is None and receiver.poll() is None
                 rclpy.spin_once(node, timeout_sec=0.01)
                 while True:
                     try:
@@ -378,16 +394,29 @@ def run_stop_only(directory, power_bench=False):
                 return f.result()
 
             def receive(identifier, payload):
-                # 人工の基板応答をROS受信境界へ渡す。物理CAN送信口とは別。
-                f = Frame(id=identifier, is_extended=True, dlc=len(payload),
-                          data=list(payload.ljust(8, b"\0")))
-                f.header.stamp.sec, f.header.stamp.nanosec = divmod(time.time_ns(), 10**9)
-                pub.publish(f)
+                before = len(raw)
+                stamp = time.time_ns()
+                ident = identifier | socket.CAN_EFF_FLAG
+                assert bus.send(struct.pack("=IB3x8s", ident, len(payload), payload.ljust(8, b"\0"))) == 16
+                until(lambda: any(f.id == identifier and bytes(f.data[:f.dlc]) == payload for f in raw[before:]))
+                received = next(f for f in raw[before:] if f.id == identifier and bytes(f.data[:f.dlc]) == payload)
+                assert stamp // 1000 * 1000 <= received.header.stamp.sec * 10**9 + received.header.stamp.nanosec <= time.time_ns()
 
-            until(lambda: client.service_is_ready() and pub.get_subscription_count() > 0
-                  and sub.get_publisher_count() > 0, 12)
+            lifecycle = node.create_client(ChangeState, "bus_receiver/change_state")
+            until(lifecycle.service_is_ready, 12)
+            for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
+                req = ChangeState.Request()
+                req.transition.id = transition
+                future = lifecycle.call_async(req)
+                until(future.done)
+                assert future.result().success
+            node.destroy_client(lifecycle)
+            until(lambda: client.service_is_ready() and node.count_publishers("from_can_bus") == 1
+                  and sub.get_publisher_count() > 0 and all(k in latest for k in ("power", "robot")), 12)
+            drain(1.0)
             assert node.count_publishers("operation_frame_candidate") == 0
             assert node.count_publishers("motion_frame_candidate") == 0
+            assert node.count_subscribers("cmd_vel") == 0
             q = Operate.Request
             for op in (q.POWER_ON, q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE, 255):
                 assert call(op).submission == Operate.Response.REJECTED
@@ -397,7 +426,7 @@ def run_stop_only(directory, power_bench=False):
             if power_bench:
                 # F303の状態だけで明示ONを受理。応答と状態は別。
                 receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 1, 0))
-                drain(0.1)
+                until(lambda: latest["power"].fresh and latest["power"].sequence == 1)
                 res = call(q.POWER_ON)
                 assert res.submission == Operate.Response.SUBMITTED
                 until(lambda: len(frames) == 1)
@@ -405,10 +434,16 @@ def run_stop_only(directory, power_bench=False):
                 assert call(q.POWER_ON).submission == Operate.Response.REJECTED
                 receive(0x08408C04, struct.pack(">HHBBBB", res.request_id, 1, 0, 2, 0, 0))
                 until(lambda: any(m.request_id == res.request_id and m.completion == OperationResult.MATCHED for m in results))
-                # F446報告が一度でもあれば単体構成とみなさない。
-                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 2, 0))
+                # 受理応答だけでONにしない。新規状態報告を待つ。
+                until(lambda: not latest["power"].fresh)
+                assert latest["power"].state == PowerStatus.OFF
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                # F446報告が一度でもあれば単体構成とみなさない。鮮度失効後も拒否。
                 receive(0x0CC04C01, struct.pack(">BBHHH", 0, 1, 0, 0, 0))
-                drain(0.1)
+                until(lambda: latest["robot"].has_sample)
+                until(lambda: not latest["robot"].fresh)
+                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 2, 0))
+                until(lambda: latest["power"].fresh and latest["power"].sequence == 2)
                 assert call(q.POWER_ON).submission == Operate.Response.REJECTED
                 for op in (q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE):
                     assert call(op).submission == Operate.Response.REJECTED
@@ -444,9 +479,11 @@ def run_stop_only(directory, power_bench=False):
                 node.destroy_node()
             if rclpy.ok():
                 rclpy.shutdown()
+            stop(receiver)
             stop(proc)
-            log.seek(0)
-            print(log.read()[-2000:])
+            for output in (log, rx_log):
+                output.seek(0)
+                print(output.read()[-2000:])
 
 
 if __name__ == "__main__":
