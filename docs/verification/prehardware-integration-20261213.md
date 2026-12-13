@@ -37,3 +37,18 @@ master 5cd4c158f931e7b5c06dbd976d7129f9d7722d3d を基準とし、専用 integra
 ## 追加検証（2026-12-13）
 
 コード不変の文書追加後HEAD 5b1e6e528ccb1d2b06f1ef8f61eb6ac79d5686ab で実行。F303 `python3 tools/build_f303_project.py` job 88bbd2f7a55942b8 exit0（103588a99b83425b、5a5e5d8980194790）。Debug/Release両ARM ELF・割込みベクタ・GPIO OFF境界の検査PASS。size Debug text/data/bss=31468/40/5536 B、Release=29500/40/5536 B。DO_NOT_FLASH、実機書込み禁止。Doxygen job 82bd403d6b9a4eb4 exit0（既存日本語言語警告のみ）。Piの登録済みbalancing-pi-buildも既存balancing-bench-operation固定（baffda7f63034d2b）。統合版colcon/vcanは引き続き未検証。専用コマンドや既存worktreeを書換えない。独立レビュー入口は[統合版レビュー依頼](../ai/prehardware-review-20261213.md)。
+
+## 独立レビュー指摘対応（2026-12-13）
+
+対象レビュー：ユーザー提示の「実機移行前統合版・独立レビュー結果」、対象cbfc3c914d1eaceff449ba52d9be48754ab6529d。実装不備2件に対応。レビューは読み取り専用であり、実機認定ではない。
+
+| 指摘 | 修正 |
+|---|---|
+| 1 High / CTRL-LQR-001 | physical_candidate.deriveの未分類片脚質量を実際の入力リンク6質量・車輪質量から算出。片脚総質量内の再配分で、部品質量を二重加算しない |
+| 2 Low / PROTO-C620-001 | assemble_runtime_calibrationの半周境界を元の校正器と同じDecimal十進演算へ変更。RPM×us >= 30000000を拒否 |
+
+修正前に追加回帰試験が失敗（10b194f883c94d0b、質量1.25278 vs 1.15278kg、917us境界直下の誤拒否）。人工例はwheel_mass=.54、leg1=.13、leg6=.09、leg_assembly=2.11223、cad_mass=10.53425で、修正後total_mass=14.18535kg（旧式14.38535kg）。元のtest_physical_candidateに部品質量更新で総質量が増える期待値があったため、総量を別途更新する契約に修正。負の未分類質量を拒否し、既定質量・物理モデルの再計算を維持。
+
+半周条件は15000us/2000RPMのちょうど境界、直下、917us/32715.376226826607RPM（旧式誤拒否）、1457us/20590.25394646534RPM（旧式誤受理、d9524ad9d7674ac0）等を検証。人工校正レポートの統合境界の試験であり、速度上限を実機認定しない。
+
+検証：設定統合8/8（b49183bd8e704ffe）、物理候補7/7（715a223e44b24ea7）、物理感度1/1（0d68e3a7854d4404）、車輪校正8/8（92df611759dc4eb9）、CMake build e3de55b6652843cc exit0、CTest124/124（00d808c46e0c4679）、仕様整合（72b54ded8a6943cb）PASS。変更はPython設計/校正ツール・試験・文書のみ。新枝のUBSan全体、一括ホストスクリプト、ARMクロスビルド、統合版Pi colcon/vcanは未再実施。製品FW・閾値・実機駆動許可は不変。通常非ゼロ生成境界・独立機構安全・6軸同時非ゼロ試運転の別承認事項は保留。実機書込み・通電・物理CAN・masterマージなし。独立再レビュー未実施。
