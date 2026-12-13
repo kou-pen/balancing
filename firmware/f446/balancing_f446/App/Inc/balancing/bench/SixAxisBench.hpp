@@ -76,4 +76,18 @@ private:
     std::uint64_t requestedAt_{},pulseAt_{},stopAt_{};
     ArmSessionId session_{};
 };
+
+/** @brief BenchDebugの固定起動選択。単軸との同時開始は禁止。
+ * @spec{BOARD-F446-001}
+ */
+bool startCanSixAxisBench(CAN_HandleTypeDef*,CAN_HandleTypeDef*,const SixAxisBenchConfig&) noexcept;
+/** @brief TIM7周期の6軸操作。毎周期の外部許可と健全なIWDG更新を要求。
+ * @spec{BEHAV-001}
+ */
+BenchOperationResult serviceCanSixAxisBench(std::uint32_t sequence,bool permit=false,
+                                          SixAxisBenchOperation operation={}) noexcept;
+/** @brief 主ループ専用。起動成功時のみ取得。
+ * @spec{BOARD-F446-001}
+ */
+std::optional<SixAxisBenchSummary> canSixAxisBenchSummary() noexcept;
 }

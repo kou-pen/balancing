@@ -1,5 +1,8 @@
 #include "balancing_f446_bench_bridge.h"
 #include "balancing/bench/MotorBench.hpp"
+#include "balancing/bench/SixAxisBench.hpp"
+#include "balancing/device/F446Watchdog.hpp"
+#include "balancing/communication/can/ProtocolId.hpp"
 
 #ifdef BALANCING_BENCH_BUILD
 namespace balancing {
@@ -8,7 +11,14 @@ constexpr auto notifications=CAN_IT_TX_MAILBOX_EMPTY | CAN_IT_RX_FIFO0_MSG_PENDI
     CAN_IT_RX_FIFO0_OVERRUN | CAN_IT_BUSOFF | CAN_IT_ERROR;
 // 実機IDや上限を推測で設定しない。検証済み設定への変更は別承認。
 // 既定は無効。物理操作元からの入力も既定は接続しない。
-constexpr MotorBenchConfig boardConfig{};
+enum class BenchProfile { Single, SixAxis };
+struct BoardConfig {
+    BenchProfile profile{BenchProfile::Single};
+    MotorBenchConfig single{};
+    SixAxisBenchConfig six{};
+};
+// 既定では単軸も6軸も未認定。明示採用時だけ起動選択する。
+constexpr BoardConfig boardConfig{};
 
 bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
 {
@@ -54,12 +64,62 @@ struct Runtime {
 };
 std::optional<Runtime> runtime;
 bool started=false,rollbackFailed=false;
+struct SixRuntime {
+    SixRuntime(CAN_HandleTypeDef& a,CAN_HandleTypeDef& b,const SixAxisBenchConfig& cfg) noexcept:
+        clock{SystemCoreClock/1000000u},port1{a},port2{b},bench{port1,port2,cfg} {}
+    CanClock clock;
+    CanPort port1,port2;
+    SixAxisBench bench;
+    std::optional<std::uint32_t> sequence{};
+    std::optional<std::uint64_t> lastUs{};
+    CycleHealthMonitor health{};
+    WatchdogPort watchdog{};
+};
+std::optional<SixRuntime> sixRuntime;
+bool sixStarted=false;
+// 共有フィルタRAMを各バス14バンクずつ設定する。停止IDも正確に受ける。
+bool sixFilters(CAN_HandleTypeDef& handle,bool rs,const SixAxisBenchConfig& cfg) noexcept {
+    using namespace protocol;
+    for(unsigned i=0;i<14;++i){
+        CAN_FilterTypeDef f{};
+        f.FilterBank=(rs?0u:14u)+i;f.SlaveStartFilterBank=14;
+        f.FilterMode=CAN_FILTERMODE_IDMASK;f.FilterScale=CAN_FILTERSCALE_32BIT;
+        f.FilterFIFOAssignment=CAN_FILTER_FIFO0;
+        std::uint32_t word{},mask{};
+        if(rs && i<8){
+            const auto motor=cfg.rs06.motorIds[i/2];
+            word=(((i%2?24u:2u)<<24u)|(std::uint32_t{motor}<<8u)|cfg.rs06.hostId)<<3u;
+            word|=CAN_RI0R_IDE;
+            mask=(0x1f00ffffu<<3u)|CAN_RI0R_IDE|CAN_RI0R_RTR;
+        }else if(!rs && i<2){
+            word=(0x201u+i)<<21u;mask=(0x7ffu<<21u)|CAN_RI0R_IDE|CAN_RI0R_RTR;
+        }else if(!rs && i<4){
+            const auto id=encodeId({0,DataType::Common,i==2?NodeId::F303:NodeId::Pi,NodeId::Broadcast,1});
+            if(!id) return false;
+            word=(*id<<3u)|CAN_RI0R_IDE;
+            mask=(0x1fffffffu<<3u)|CAN_RI0R_IDE|CAN_RI0R_RTR;
+        }
+        f.FilterActivation=mask?ENABLE:DISABLE;
+        f.FilterIdHigh=word>>16u;f.FilterIdLow=word&0xffffu;
+        f.FilterMaskIdHigh=mask>>16u;f.FilterMaskIdLow=mask&0xffffu;
+        if(HAL_CAN_ConfigFilter(&handle,&f)!=HAL_OK) return false;
+    }
+    return true;
+}
+BF446_BenchResult wireResult(BenchOperationResult r) noexcept {
+    switch(r){
+    case BenchOperationResult::None:return BF446_BENCH_NO_OPERATION;
+    case BenchOperationResult::Started:return BF446_BENCH_STARTED;
+    case BenchOperationResult::StopRequested:return BF446_BENCH_STOP_REQUESTED;
+    default:return BF446_BENCH_REJECTED;
+    }
+}
 }
 bool startCanBench(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2,
                    const MotorBenchConfig& cfg) noexcept
 {
     // 一度の起動に固定。通常起動との混用はビルド構成で排除する。
-    if (runtime || started || rollbackFailed || !MotorBench::validConfig(cfg) ||
+    if (runtime || started || sixRuntime || sixStarted || rollbackFailed || !MotorBench::validConfig(cfg) ||
         !can1 || !can2 || can1->Instance!=CAN1 || can2->Instance!=CAN2 ||
         HAL_CAN_GetState(can1)!=HAL_CAN_STATE_READY ||
         HAL_CAN_GetState(can2)!=HAL_CAN_STATE_READY || !CanClock::enable()) return false;
@@ -88,8 +148,37 @@ bool startCanBench(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2,
     started=true;
     return true;
 }
+bool startCanSixAxisBench(CAN_HandleTypeDef* a,CAN_HandleTypeDef* b,const SixAxisBenchConfig& cfg) noexcept {
+    if(runtime || started || sixRuntime || sixStarted || rollbackFailed ||
+       !SixAxisBench::validConfig(cfg) || !a || !b || a->Instance!=CAN1 || b->Instance!=CAN2 ||
+       HAL_CAN_GetState(a)!=HAL_CAN_STATE_READY || HAL_CAN_GetState(b)!=HAL_CAN_STATE_READY ||
+       !CanClock::enable()) return false;
+    if(!sixFilters(*a,true,cfg)||!sixFilters(*b,false,cfg)) return false;
+    auto rollback=[&]{
+        const auto old=__get_PRIMASK();__disable_irq();
+        __HAL_CAN_DISABLE_IT(a,notifications);__HAL_CAN_DISABLE_IT(b,notifications);
+        sixRuntime.reset();
+        __set_PRIMASK(old);
+        for(auto* h:{b,a}) if(HAL_CAN_GetState(h)!=HAL_CAN_STATE_READY && HAL_CAN_Stop(h)!=HAL_OK)
+            rollbackFailed=true;
+    };
+    if(HAL_CAN_Start(a)!=HAL_OK || HAL_CAN_Start(b)!=HAL_OK){rollback();return false;}
+    const auto old=__get_PRIMASK();__disable_irq();
+    sixRuntime.emplace(*a,*b,cfg);
+    __set_PRIMASK(old);
+    if(HAL_CAN_ActivateNotification(a,notifications)!=HAL_OK ||
+       HAL_CAN_ActivateNotification(b,notifications)!=HAL_OK){rollback();return false;}
+    sixStarted=true;
+    return true;
+}
 bool bindBenchWatchdog(WatchdogConfig config) noexcept
 {
+    if(sixStarted){
+        if(sixRuntime->sequence || sixRuntime->watchdog.summary().configured ||
+           !config.verified || !config.refresh) return false;
+        sixRuntime->watchdog=WatchdogPort{config};
+        return true;
+    }
     // 起動済みの選択バスにのみ結合する。周期開始後は上書きできない。
     if (!started || runtime->sequence || runtime->watchdog.summary().configured ||
         !config.verified || !config.refresh) return false;
@@ -101,13 +190,59 @@ std::optional<MotorBenchSummary> canBenchSummary() noexcept
     if (!started) return std::nullopt;
     return runtime->bench.summary(runtime->clock.sample());
 }
+// 固定構成の選択だけを行う。失敗時に別モードへフォールバックしない。
+bool startConfiguredBench(CAN_HandleTypeDef* a,CAN_HandleTypeDef* b,const BoardConfig& cfg) noexcept {
+    return cfg.profile==BenchProfile::SixAxis?startCanSixAxisBench(a,b,cfg.six):
+                                             startCanBench(a,b,cfg.single);
+}
+std::optional<SixAxisBenchSummary> canSixAxisBenchSummary() noexcept {
+    if(!sixStarted) return std::nullopt;
+    return sixRuntime->bench.summary(sixRuntime->clock.sample());
+}
+BenchOperationResult serviceCanSixAxisBench(std::uint32_t sequence,bool permit,SixAxisBenchOperation op) noexcept {
+    if(!sixStarted) return (op.start||op.stop)?BenchOperationResult::Rejected:BenchOperationResult::None;
+    auto& r=*sixRuntime;
+    const auto now=r.clock.sample();
+    bool continuous=r.sequence.has_value();
+    if(r.sequence){
+        const auto delta=static_cast<std::uint32_t>(sequence-*r.sequence);
+        const bool badClock=r.lastUs && (now<=*r.lastUs || now-*r.lastUs>=6000u);
+        if(!delta || delta>=3u || badClock) r.bench.fault();
+        continuous=delta==1u && !badClock;
+    }
+    const CycleTicket ticket{sequence,now};
+    const bool begun=r.health.begin(ticket);
+    r.sequence=sequence;r.lastUs=now;
+    const auto hw=f446WatchdogSummary();
+    const auto wd=r.watchdog.summary();
+    // IWDG実起動・健全な過去完了・デバッグ停止なしを要求。許可は保存しない。
+    const bool safe=permit && hw.state==BF446_WATCHDOG_STARTED && !hw.debugFrozen &&
+        !hw.refreshFailed && wd.configured && wd.successes>0 && !wd.failures;
+    const bool rejected=op.start && !op.stop && !(safe && begun && continuous);
+    if(!(safe && begun && continuous)) op.start=false;
+    const auto result=r.bench.poll(now,safe&&begun,op);
+    if(begun){
+        const auto end=r.clock.sample();
+        const bool within=end>=now && end-now<6000u;
+        if(!within) r.bench.fault();
+        if(const auto proof=r.health.complete(ticket,end,within)){
+            if(wd.configured && !r.watchdog.refresh(*proof)) r.bench.fault();
+        }
+    }
+    return rejected?BenchOperationResult::Rejected:result;
+}
 }
 extern "C" bool balancing_f446_bench_start(CAN_HandleTypeDef* c1,CAN_HandleTypeDef* c2)
-{ return balancing::startCanBench(c1,c2,balancing::boardConfig); }
+{ return balancing::startConfiguredBench(c1,c2,balancing::boardConfig); }
 
 extern "C" bool balancing_f446_bench_capture_irq(std::uint8_t bus)
 {
     using namespace balancing;
+    if(sixRuntime && (bus==1u||bus==2u)){
+        auto& port=bus==1u?sixRuntime->port1:sixRuntime->port2;
+        port.captureInterrupt(sixRuntime->clock.sample());
+        return true;
+    }
     if (!runtime || runtime->bus!=bus) return false;
     runtime->port.captureInterrupt(runtime->clock.sample());
     return true;
@@ -148,11 +283,19 @@ balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequenc
 extern "C" BF446_BenchResult balancing_f446_bench_service(std::uint32_t sequence,bool start,bool stop,float output)
 {
     using namespace balancing;
-    switch (serviceCanBench(sequence,{start,stop,output})) {
-    case BenchOperationResult::None: return BF446_BENCH_NO_OPERATION;
-    case BenchOperationResult::Started: return BF446_BENCH_STARTED;
-    case BenchOperationResult::StopRequested: return BF446_BENCH_STOP_REQUESTED;
-    default: return BF446_BENCH_REJECTED;
+    if(sixStarted){
+        // 旧単軸ABIから6軸開始を生成しない。mainの無操作周期と停止だけを配送。
+        const auto result=balancing_f446_six_axis_bench_service(sequence,false,false,stop,nullptr);
+        return start&&!stop?BF446_BENCH_REJECTED:result;
     }
+    return wireResult(serviceCanBench(sequence,{start,stop,output}));
+}
+extern "C" BF446_BenchResult balancing_f446_six_axis_bench_service(std::uint32_t sequence,
+    bool permit,bool start,bool stop,const float output[6]){
+    using namespace balancing;
+    SixAxisBenchOperation op{start&&output,stop,{}};
+    if(op.start&&!op.stop) for(unsigned i=0;i<6;++i) op.output[i]=output[i];
+    const auto result=serviceCanSixAxisBench(sequence,permit,op);
+    return start&&!stop&&!output?BF446_BENCH_REJECTED:wireResult(result);
 }
 #endif
