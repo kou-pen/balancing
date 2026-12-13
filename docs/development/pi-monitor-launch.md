@@ -77,3 +77,17 @@ BOARD-PI-001 / PI-05、PROTO-REMOTE-001、PROTO-PWR-001。#208に積層。通常
 physical_power_bench（既定false）は通常操作、停止専用、人工隔離試験、単軸監視と排他。CANインターフェースの明示が必要。速度設定の採用不可。OperationScope::PowerBenchではPOWER_ONにF303単体の新規状態を要求し、F446の観測履歴がある場合は拒否する。非停止の運転操作は許可しない。全停止操作は状態不明でも許可。正常な通常運転のOperationScope::Robotは従来通り両基板の鮮度を要求する。[F303 PowerBench](f303-logic-bench.md)の物理切離しと認定済み電源設定が前提。Webは監視のみ。隔離vcan追加試験は未実行で、物理CANの送達は未検証。
 
 統合worktreeのROS 2 Jazzy colcon全4パッケージ合格（227e1905a4464331 exit0、13970163114e4345）。通常/UBSan CTest各128/128、仕様整合合格。一括ホストスクリプトの再実行、隔離vcan、実機操作、arm64実機ビルドは未実施。
+
+## 実機用Web明示操作（レビュー版）
+
+BOARD-PI-001、PROTO-REMOTE-001、PROTO-PWR-001。通常運転・F303単体・停止専用の既存型付きROSサービスに対するWebクライアントを追加した。従来の通常監視・人工試験は既定のまま。実機用Webは対応するphysical_operation / physical_power_bench / physical_stop_onlyのいずれか一つと `physical_web_operation:=true`、明示CANインターフェース、`web_host:=127.0.0.1` が揃う場合だけ開始する。既存receiverのLifecycle ACTIVE後に操作画面を起動し、receiver終了・異常遷移時はLaunch全体の終了を要求する。LAN操作・人工手動入力との混用は拒否。実機起動許可ではない。
+
+| Web scope | 操作範囲 |
+|---|---|
+| robot | 既存全7操作 |
+| power | POWER_ON / POWER_OFF / DISARM / ESTOP |
+| stop | POWER_OFF / DISARM / ESTOP |
+
+Webの表示・HTTP受付の両方でscopeを制限し、明示操作を一度だけ既存robot/operateへ渡す。CANワイヤ生成、状態・応答照合、最終安全判断は既存C++サービスと基板側に委譲する。HTTP受付・ROS応答・CAN照合済み受理・物理状態成立は別。未確認時に自動再送しない。ESTOPは物理非常停止の代替ではない。速度publisher・任意CAN送信topicは追加せず、未認定の速度設定も採用しない。F303単体では物理的な駆動系切離しが必須であり、F446観測不在だけでは証明できない。
+
+隔離vcan本試験に `tests/test_pi_physical_web_vcan.py` を追加。製品Launchの3 scopeそれぞれでHTTP受付、scope外操作、token/Origin拒否、直接vcanのPOWER_OFF/ESTOP、F303単体のPOWER_ONと応答照合、未観測ARM拒否、速度・任意候補publisher不在、再送なしを検査する。物理CANは開かない。実機起動、LAN経由の認証、実機速度操作、単軸/6軸の試運転入力結線は別作業。
