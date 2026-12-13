@@ -2,6 +2,7 @@
 #include "balancing_app_bridge.h"
 #include "balancing/app/ApplicationObservation.hpp"
 #include "balancing/app/F446RuntimeConfig.hpp"
+#include "balancing/app/DriveExecution.hpp"
 #include "balancing/device/ImuObservation.hpp"
 #include "balancing/device/F446Watchdog.hpp"
 #include "balancing/communication/can/PowerBoardCodec.hpp"
@@ -80,6 +81,59 @@ void tick(unsigned seq,bool collect=true,unsigned dt=2000){
     balancing_app_control_tick();own();
 }
 StopOutputSummary summary(){return applicationObservation()->stopOutput;}
+
+// Deliberately give the unbound runtime otherwise valid mathematical inputs.
+// No CAN owner exists. The upstream readiness flags cannot substitute for it.
+void testUnboundDriveGate(){
+    StateEstimatorConfig ec{};
+    for(auto& leg:ec.legs){
+        leg.motor={{0,0},{0,0},{1,1},1,1,true};
+        leg.fixture={.2f,.15f,.15f,.25f,.25f,.02f,.01f,-1};
+    }
+    ec.wheels={{{.1f,10,1,true},{.1f,10,-1,true}}};
+    BalanceControlConfig bc{};
+    bc.lqr.verified=true;bc.lqr.max_position_error_m=.2f;
+    bc.lqr.gain[LqrWheelTotal][LqrPitch]=2;
+    bc.legPd={100,10,2,.5f,4,true};
+    bc.yawPi={3,4,2,true};bc.wheelTorqueLimitNm={5,5};
+    MotorCommandConfig mc{};
+    for(auto& a:mc.rs06)a={1,1,4,true};
+    mc.c620={{{.5f,1,10,true},{.5f,-1,10,true}}};
+    StateEstimator estimator{ec};BalanceControl control{bc};
+    MotorCommand converter{mc};RobotSequence seq{{200000,true}};
+    ControlCycle cycle{estimator,seq,control,converter};
+    RemoteControlService remote{};DriveRuntimeExecution runtime;
+    ApplicationObservation obs{};DriveExecutionResult result{};
+    std::array<C620Motor,2> wheels{C620Motor{{4000,true}},C620Motor{{4000,true}}};
+    assert(!runtime.bound());
+    for(unsigned n=1;n<=3;++n){
+        const auto now=2000ull*n;
+        ControlTickInput tick{};
+        tick.firstElapsed=std::chrono::microseconds{2000};
+        tick.operations.arm=true;
+        tick.interlocks={true,true,true,true,true,true,MechanismSafety::Safe};
+        tick.observations.imu={now,.1f,0,0,0,0,true,true};
+        tick.observations.motors.sampledAtUs=now;
+        for(unsigned i=0;i<4;++i){
+            auto& a=tick.observations.motors.rs06[i];
+            a.latest=Rs06FeedbackSample{Rs06StateReport{static_cast<std::uint8_t>(i+1),0xa6,
+                Rs06Report::Status,Rs06Mode::Running,0,-1.57079632679f,0,0,30},now};
+            a.fresh=true;
+        }
+        for(unsigned i=0;i<2;++i){
+            wheels[i].onFeedback(C620Feedback{static_cast<std::uint8_t>(i+1),1000,0,0,30},now);
+            tick.observations.motors.c620[i]=wheels[i].feedback(now);
+        }
+        tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+        runtime.step(cycle,seq,remote,obs,tick,result);
+        assert(result.control.estimate);
+        assert(result.control.sequence.state==RobotState::Disarmed);
+        assert(result.control.sequence.armSession==0);
+        assert(result.control.sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!result.control.mathematicalTorques && !result.control.motorCommandPreview);
+        assert(result.outputInhibited && !result.frames);
+    }
+}
 }
 TestDwtRegisters* DWT=&dwt;
 TestCoreDebugRegisters* CoreDebug=&debug;
@@ -104,6 +158,7 @@ int main(int argc,char** argv){
     assert(argc==2);
     const char* mode=argv[1];
     if (!std::strcmp(mode,"--readiness")) {
+        testUnboundDriveGate();
         using I=ArmReadinessIssue;
         assert(validRuntimeConnections(productionRuntimeConfig));
         assert(!productionRuntimeConfig.selfDefinedCan2 &&

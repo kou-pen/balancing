@@ -25,6 +25,7 @@
 これは実機非ゼロ駆動の有効化ではない。実機用の校正・ゲイン・上限、独立機構安全判定、実機用生成境界は未接続。人工fixtureの許可を実機に昇格させず、実機依存作業として保留する。実機への書込み、通電、物理CAN送信なし。TODOの完了条件は変更しない。
 
 
+
 ## 2026-12-13追補：駆動フレーム生成異常と停止経路の分離
 
 BEHAV-001、BOARD-F446-001、T-F446-04/08/10。#191の非線形CAN SILを基準に、DriveExecution::stepで駆動フレーム生成が失敗した場合にもMotorPeriodicTx::queueZeroを必ず評価するよう修正。従来は停止プレビューの生成失敗により短絡評価でゼロ予約まで省略された。停止用の固定0x200ゼロは既存所有者が予約し、成功時だけ対応するプレビューを公開する。非ゼロ生成関数を停止処理には呼ばない。4軸停止、旧周期指令破棄、次周期FAULT、送信終端管理は従来経路を維持する。校正・安全閾値・周期・通常FWへの非ゼロ接続は変更しない。
@@ -42,3 +43,10 @@ test_f446_sil_control_cycle に10種類の不備（LQR未検証/NaN/位置誤差
 CMakeビルド終了0（job 7b1cdecb8d9d4e74）、CTest 110/110（44c6317636c440e9）、対象SIL実行PASS（5994dfd182464943）、仕様整合（767d49be67c9403d）とdiff check合格。実機・基板への書込み・CAN送信なし。通常FWの非ゼロ駆動生成経路は未接続のまま。
 通常/UBSan一括ホスト試験 `python3 tools/run_host_tests.py` も全合格・終了0（job 3c82781719584689、状態確認 e4bf00d375664cc9）。ARMクロスビルド・実機は今回未実施。
 >>>>>>> fix/f446-arm-controller-config
+
+## 2026-12-13追補：未結合の駆動経路をARM拒否側へ接続
+
+BEHAV-001、BOARD-F446-001、T-F446-04。基準master 5cd4c15。DriveRuntimeExecution::stepの未結合分岐では停止送達のないCLEAR_FAULTを拒否していたが、上位のdriveLimitsVerifiedをそのままControlCycleへ渡していた。既存契約「未結合時は非駆動」に従い、この分岐ではdriveLimitsVerified=falseを強制する。観測・操作目標更新、既存の停止専用・SIL結合経路は変更しない。新規安全閾値・実機非ゼロ経路は追加しない。
+
+既存stop_output --readinessに人工fixtureを追加。正常な6軸推定、検証済み数学設定、上位全interlock true、人工ARM確認、複数回ARM要求でもCAN未結合ならDISARMED/StopAll、ARMセッションなし、数学指令/フレームなし。修正前にDISARMED assertionが失敗することを実証（f9632b148d0e41f8）。修正後CTest110/110（837ef8a196244414）、UBSan CMake/CTest110/110（d5780f7f80774435）、変更TUをGNU++17 Cortex-M4 hard float -Os -Werrorでクロスコンパイル成功（2de55b46f00a4057）、仕様整合（42971af590ea4e4d）。全ARM ELFリンクおよびrun_host_tests.py一括はこの枝で未実施。実機書込み・CAN送信なし。
+>>>>>>> fix/f446-unbound-drive-gate
