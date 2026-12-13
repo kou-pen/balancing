@@ -292,6 +292,110 @@ def run(directory):
             log.close()
 
 
+def run_stop_only(directory):
+    """実停止経路を隔離vcanで検証。物理CANは開かない。"""
+    preflight()
+    import rclpy
+    from ament_index_python.packages import get_package_prefix
+    from balancing_interfaces.srv import Operate
+    from balancing_interfaces.msg import OperationResult
+    from can_msgs.msg import Frame
+    from test_pi_ros_receive import peer_config, stop
+    peer_config()
+    ns = f"/balancing_stop_only_{os.getpid()}"
+    executable = Path(get_package_prefix("balancing_can")) / "lib/balancing_can/balancing_can_receive"
+    node = bus = proc = None
+    with (directory / "stop-only.log").open("w+") as log:
+        try:
+            proc = subprocess.Popen([str(executable), "--ros-args", "-r", f"__ns:={ns}",
+                                     "-p", f"stop_can_interface:={INTERFACE}"],
+                                    stdout=log, stderr=subprocess.STDOUT)
+            rclpy.init()
+            node = rclpy.create_node("test_stop", namespace=ns)
+            client = node.create_client(Operate, "robot/operate")
+            pub = node.create_publisher(Frame, "from_can_bus", 10)
+            results = []
+            sub = node.create_subscription(OperationResult, "robot/operation_result", results.append, 10)
+            bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+            bus.bind((INTERFACE,))
+            bus.setblocking(False)
+            frames = []
+
+            def pump():
+                assert proc.poll() is None
+                rclpy.spin_once(node, timeout_sec=0.01)
+                while True:
+                    try:
+                        i, n, d = struct.unpack("=IB3x8s", bus.recv(16))
+                    except BlockingIOError:
+                        break
+                    frames.append((i, d[:n]))
+
+            def until(condition, timeout=5):
+                end = time.monotonic() + timeout
+                while not condition():
+                    assert time.monotonic() < end, (frames, results)
+                    pump()
+
+            def drain(seconds=0.15):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    pump()
+
+            def call(op, source=0):
+                f = client.call_async(Operate.Request(operation=op, source=source))
+                until(f.done)
+                return f.result()
+
+            def receive(identifier, payload):
+                # 人工の基板応答をROS受信境界へ渡す。物理CAN送信口とは別。
+                f = Frame(id=identifier, is_extended=True, dlc=len(payload),
+                          data=list(payload.ljust(8, b"\0")))
+                f.header.stamp.sec, f.header.stamp.nanosec = divmod(time.time_ns(), 10**9)
+                pub.publish(f)
+
+            until(lambda: client.service_is_ready() and pub.get_subscription_count() > 0
+                  and sub.get_publisher_count() > 0, 12)
+            assert node.count_publishers("operation_frame_candidate") == 0
+            assert node.count_publishers("motion_frame_candidate") == 0
+            q = Operate.Request
+            for op in (q.POWER_ON, q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE, 255):
+                assert call(op).submission == Operate.Response.REJECTED
+            assert call(q.POWER_OFF, 1).submission == Operate.Response.REJECTED
+            drain()
+            assert not frames
+            # 状態報告が不明でも停止は許可し、結果と状態成立は区別する。
+            for op, ident, response, reg in ((q.POWER_OFF, 0x0440C802, 0x08408C04, 2),
+                                              (q.DISARM, 0x0480C403, 0x08804C06, 3)):
+                before = len(frames)
+                res = call(op)
+                assert res.submission == Operate.Response.SUBMITTED
+                until(lambda: len(frames) > before)
+                assert frames[before:] == [(ident | socket.CAN_EFF_FLAG, struct.pack(">H", res.request_id))]
+                receive(response, struct.pack(">HHBBBB", res.request_id, reg, 0, 3, 0, 0))
+                until(lambda: any(m.request_id == res.request_id and m.operation == op
+                                  and m.completion == OperationResult.MATCHED for m in results))
+                drain()
+                assert len(frames) == before + 1
+            res = call(q.EMERGENCY_STOP)
+            assert res.submission == Operate.Response.SUBMITTED_UNTRACKED
+            until(lambda: len(frames) == 3)
+            assert frames[-1] == (0x0004FC01 | socket.CAN_EFF_FLAG, b"")
+            drain()
+            assert len(frames) == 3
+            print("PASS stop-only service -> direct SocketCAN / exact replies / no drive frames", flush=True)
+        finally:
+            if bus is not None:
+                bus.close()
+            if node is not None:
+                node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            stop(proc)
+            log.seek(0)
+            print(log.read()[-2000:])
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-test-") as directory:
         run(Path(directory))
@@ -320,4 +424,6 @@ if __name__ == "__main__":
     from test_pi_ros_operation import run as run_ros_operation
     with tempfile.TemporaryDirectory(prefix="balancing-ros-operation-") as directory:
         run_ros_operation(Path(directory))
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-stop-only-") as directory:
+        run_stop_only(Path(directory))
     print("VCAN integration PASS")
