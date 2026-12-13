@@ -4,7 +4,7 @@
 
 ## 実機移行前の統合検証（2026-12-13）
 
-[関連14PRの統合検証](prehardware-integration-20261213.md)。専用ブランチで通常/UBSan CTest各124/124、F446のARM 3構成PASS。統合版ROS2/vcan・実機駆動は未確認。master未反映。
+[関連14PRの統合検証](prehardware-integration-20261213.md)。専用ブランチで通常/UBSan CTest各124/124、一括ホスト全件、F446 ARM 3構成・F303 ARM 2構成PASS。統合版ROS2/vcan・実機駆動は未確認。master未反映。
 
 ## PR #182レビュー版（2026-12-11）
 

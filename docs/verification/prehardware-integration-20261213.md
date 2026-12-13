@@ -27,9 +27,13 @@ master 5cd4c158f931e7b5c06dbd976d7129f9d7722d3d を基準とし、専用 integra
 - UBSan build job 114a8e0a6d5e42c3 exit0、CTest 124/124（c60059a7b35a45b8）。
 - F446 CubeIDE Debug/Release/BenchDebug、全App翻訳単位・ARM ELF・モード排他境界、全構成PASS（eb3f0d2f3a3e4d6f exit0、c78f9750368845e7）。
 - 仕様整合（14c84df81b3648b1）、diff check（41e6e2d3379f411b）PASS。
-- 一括ホスト試験 job a6298db4ab6d46d7 は記録時点で実行中、最終結果未確認。
+- 一括ホスト試験 job a6298db4ab6d46d7 exit0、最終「ホスト試験：全件合格」（840c7451ca2b4862 / ce71c4ccee3540bb）。
 - 隔離vcan専用コマンド job 4b93d69650bd488d はexit0/VCAN integration PASS。ただし実際のラッパーとsystemd serviceはbalancing-bench-operation固定（f77090b9783f4ad9）。この結果は統合版のvcan合格に数えない。統合worktreeでROS環境をsourceしてcolconを起動するコマンドはMCPに拒否されたため、統合版colcon・隔離vcanは未実施。既存ランナー、許可コマンド、ネットワーク、実機CANは変更しない。
 
 ## 再開条件
 
 通常FWの非ゼロ駆動生成境界・独立機構安全判定、実測校正/上限、6軸同時非ゼロ試運転の安全設計・承認、実機WCET/停止、統合版ROS2/vcan、独立レビューは未完。実機通電・書込み・駆動、masterへのマージなし。個別PRはレビュー用に維持。統合ブランチを次の検証基準として利用できるが実機採用版ではない。
+
+## 追加検証（2026-12-13）
+
+コード不変の文書追加後HEAD 5b1e6e528ccb1d2b06f1ef8f61eb6ac79d5686ab で実行。F303 `python3 tools/build_f303_project.py` job 88bbd2f7a55942b8 exit0（103588a99b83425b、5a5e5d8980194790）。Debug/Release両ARM ELF・割込みベクタ・GPIO OFF境界の検査PASS。size Debug text/data/bss=31468/40/5536 B、Release=29500/40/5536 B。DO_NOT_FLASH、実機書込み禁止。Doxygen job 82bd403d6b9a4eb4 exit0（既存日本語言語警告のみ）。Piの登録済みbalancing-pi-buildも既存balancing-bench-operation固定（baffda7f63034d2b）。統合版colcon/vcanは引き続き未検証。専用コマンドや既存worktreeを書換えない。独立レビュー入口は[統合版レビュー依頼](../ai/prehardware-review-20261213.md)。
