@@ -20,6 +20,7 @@ from .operation_test import OperationTest
 from .manual_input_test import ManualInputTest
 from .motor_feedback import BenchSelection
 from .bench_monitor import BenchMonitorState
+from .six_axis_monitor import SixAxisSelection, SixAxisMonitorState
 
 
 class MonitorRequestHandler(WSGIRequestHandler):
@@ -30,7 +31,7 @@ class MonitorRequestHandler(WSGIRequestHandler):
 class MonitorNode(Node):
     """ROS側の型・QoSを受信ノードと揃える。publisher/service/clientなし。"""
 
-    def __init__(self, state, recorder, bench=None):
+    def __init__(self, state, recorder, bench=None, six_axis=None):
         super().__init__("balancing_web_monitor")
         reliable = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                               durability=DurabilityPolicy.VOLATILE)
@@ -58,14 +59,25 @@ class MonitorNode(Node):
                 depth=64, reliability=ReliabilityPolicy.BEST_EFFORT,
                 durability=DurabilityPolicy.VOLATILE))
 
+        if six_axis is not None:
+            from can_msgs.msg import Frame
+            # 物理バス由来をtopicで保持する。別バスへの流用・送信はしない。
+            for bus in (1, 2):
+                self.create_subscription(Frame, f"bench/can{bus}/from_can_bus",
+                    lambda frame, b=bus: six_axis.update(b, frame), QoSProfile(
+                        depth=64, reliability=ReliabilityPolicy.BEST_EFFORT,
+                        durability=DurabilityPolicy.VOLATILE))
+
         self.create_timer(0.5, lambda: recorder.update_graph({
             name: types for name, types in self.get_topic_names_and_types()
             if self.count_publishers(name) > 0}))
 
 
-def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False, bench=None):
+def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=False, bench=None, six_axis=None):
     """状態取得・記録受付・明示試験モードの操作受付。"""
-    if bench is not None and (operation is not None or manual_input is not None):
+    if bench is not None and six_axis is not None:
+        raise ValueError("single and six-axis observation are exclusive")
+    if (bench is not None or six_axis is not None) and (operation is not None or manual_input is not None):
         raise ValueError("bench observation is incompatible with operation tests")
     if allow_lan and (operation is not None or manual_input is not None):
         raise ValueError("test controls require loopback")
@@ -111,7 +123,7 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
 
     @app.get("/")
     def index():
-        return render_template("index.html", bench_enabled=bench is not None)
+        return render_template("index.html", bench_enabled=bench is not None, six_axis_enabled=six_axis is not None)
 
     @app.get("/motor-bench")
     def motor_bench():
@@ -124,6 +136,18 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
         if bench is None:
             abort(404)
         return jsonify(bench.snapshot())
+
+    @app.get("/six-axis-monitor")
+    def six_axis_page():
+        if six_axis is None:
+            abort(404)
+        return render_template("six_axis_monitor.html")
+
+    @app.get("/api/six-axis-monitor")
+    def six_axis_state():
+        if six_axis is None:
+            abort(404)
+        return jsonify(six_axis.snapshot())
 
     @app.get("/api/state")
     def status():
@@ -210,6 +234,9 @@ def main():
     parser.add_argument("--observation-max-age-ms", type=int, default=250)
     parser.add_argument("--response-max-age-ms", type=int, default=500)
     parser.add_argument("--bag-dir", type=Path, default=Path.home() / "balancing-bags")
+    parser.add_argument("--six-axis-rs06-ids", default="")
+    parser.add_argument("--six-axis-host-id", default="")
+    parser.add_argument("--six-axis-speed-ranges", default="")
     parser.add_argument("--bench-motor", choices=("off", "c620", "rs06"), default="off")
     for field in ("motor-id", "host-id", "speed-range", "report-type"):
         parser.add_argument("--bench-" + field, default="")
@@ -238,7 +265,14 @@ def main():
             args.bench_host_id, args.bench_speed_range, args.bench_report_type)
     except ValueError as exc:
         parser.error(str(exc))
-    if selection is not None and (args.enable_operation_test or args.enable_input_test or args.physical_operation_scope):
+    try:
+        six_selection = (SixAxisSelection.from_strings(args.six_axis_rs06_ids, args.six_axis_host_id, args.six_axis_speed_ranges)
+                         if any((args.six_axis_rs06_ids, args.six_axis_host_id, args.six_axis_speed_ranges)) else None)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if selection is not None and six_selection is not None:
+        parser.error("single and six-axis observation are exclusive")
+    if (selection is not None or six_selection is not None) and (args.enable_operation_test or args.enable_input_test or args.physical_operation_scope):
         parser.error("bench observation is incompatible with operation tests")
     rclpy.init(args=sys.argv)
     node = None
@@ -250,7 +284,8 @@ def main():
                              observation_limit_us=args.observation_max_age_ms * 1000)
         recorder = Recorder(args.bag_dir)
         bench = BenchMonitorState(selection, max_age_ms=args.observation_max_age_ms) if selection else None
-        node = MonitorNode(state, recorder, bench)
+        six_axis = SixAxisMonitorState(six_selection, max_age_ms=args.observation_max_age_ms) if six_selection else None
+        node = MonitorNode(state, recorder, bench, six_axis)
         # 実機操作でも人工速度publisherを作らない。明示操作だけを同じ照合器へ渡す。
         operation = OperationTest(node, args.response_max_age_ms, scope=args.physical_operation_scope or "test") if (args.enable_operation_test or args.physical_operation_scope) else None
         # LAN向けは監視・記録だけ。試験操作を有効にした場合はloopbackのみ。
@@ -272,7 +307,7 @@ def main():
                 publisher.publish(message)
 
             node.create_timer(.01, lambda: manual_input.publish_pending(publish_input))
-        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan, bench=bench),
+        server = make_server(args.host, args.port, create_app(state, recorder, operation, manual_input, allow_lan=allow_lan, bench=bench, six_axis=six_axis),
                              threaded=True, request_handler=MonitorRequestHandler)
         server.block_on_close = False
         worker = threading.Thread(target=server.serve_forever, daemon=True)
