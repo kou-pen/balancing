@@ -15,7 +15,7 @@ sudoパスワードは必要に応じ端末で入力する。スクリプト全�
 
 試験本体はipのJSON情報で、インターフェースがUPのloとカーネルvcan型のvcanbaltestの2個のみであることを確認する。root実行、物理CAN、追加NIC、未起動vcan、任意のインターフェース指定を拒否する。通常のVM名前空間でPython本体を直接実行しない。
 
-## 自動実行（専用worktree方式、移行準備）
+## 自動実行（専用worktree方式、移行済み）
 
 旧方式（#130）は開発用 `balancing-bench-operation` を固定試験対象としていた。開発中の未コミット変更と衝突するため、専用のdetached worktree `balancing-vcan-runner` に分離する。既存のMCP許可済みコマンド名は維持する。
 
@@ -43,7 +43,7 @@ systemd pathが空の要求ファイルの存在を検出し、固定のoneshot 
 
 管理者側の失敗調査はVM通常端末で `systemctl status balancing-vcan-test.path balancing-vcan-test.service` と `journalctl -u balancing-vcan-test.service -n 50` を用いる。自動実行を無効にする場合は `sudo systemctl disable --now balancing-vcan-test.path`。手動試験は引き続き使用できる。
 
-旧固定runnerは2026-12-07/08に本試験合格済み（[検証記録](../verification/pi-vcan-host.md)）。新方式は通常ユーザーによる要求・結果・stagingの回帰6/6（64d7a70bdfe54648）、隔離guard4/4（cd26ccfd70574a92）、Python構文検査、全CMake Debugビルド（job 230217e749414762）・全CTest 136/136（e21195fd106441f9）、仕様整合・差分検査合格。管理者登録・新サービスによるcolconと隔離vcan本試験は未実施であり、移行後の確認が必要。
+旧固定runnerは2026-12-07/08に本試験合格済み（[検証記録](../verification/pi-vcan-host.md)）。新方式は通常ユーザーによる要求・結果・stagingの回帰6/6（64d7a70bdfe54648）、隔離guard4/4（cd26ccfd70574a92）、Python構文検査、全CMake Debugビルド（job 230217e749414762）・全CTest 136/136（e21195fd106441f9）、仕様整合・差分検査合格。2026-12-13に管理者が移行登録を実施。対象コミット `5a1a65ec48a7dd6d1bb5f77a8552237ba151f519` のMCP staging成功（7893dfecdf1c4c25）、runner job `694a9941a09b400b` でROS 4/4パッケージのビルド、全隔離結合試験、F303単体・停止専用・物理操作経路の仮想CAN試験に合格。最終 `VCAN integration PASS`、終了コード0、status=pass、SHA一致を確認（fa5d2db828b44762 / b02879b0426b4fb2）。物理CAN・実機・通電なし。
 
 ## 接続
 
@@ -78,7 +78,7 @@ flowchart LR
 
 検証済み: Python構文検査、隔離条件4/4（e4098398c8f24d3a）、F303ランタイム4件・Pi OperationGate/PeerState計6/6（49e7af60ca114d5e）。現行のcolcon実行はROS環境未読込みによるament_cmake探索失敗（job 3f677345f3434635）。登録済みrunnerは別checkout `balancing-bench-operation` (38e8d48) に固定され、未コミットのWeb変更があるため上書き・切替・実行を行わなかった。新規vcan受信経路の実行結果は未確認。現在のcheckoutを対象とする管理者承認済みrunnerとROS環境でcolconおよび隔離本試験を実行する必要がある。物理CAN、書込み、通電なし。
 
-追試: 統合基点 cbfc3c9 の後継 c00a746 であることを確認し、全CMake Debugビルド（job 2713e29f588b4891）と全CTest 136/136（628fba8f77e2450f）に合格。colconに `/opt/ros/jazzy` のCMake prefixを明示する追試ではament_cmakeを発見したが、Pythonのament_package importが失敗（job 845dad0d23854d17）。ROS setupのsourceが必要であり、再インストールや許可コマンド変更は実施しない。過去の固定runnerでのdetached checkout手順は[Gemini修正の検証記録](../verification/gemini-975e893-opt-and-fixes-host.md)を参照。現状は別作業を保全し、現在のworktreeの通常端末から既存の隔離試験手順を使用する。vcan本試験は未実施のまま。
+追試: 統合基点 cbfc3c9 の後継 c00a746 であることを確認し、全CMake Debugビルド（job 2713e29f588b4891）と全CTest 136/136（628fba8f77e2450f）に合格。colconに `/opt/ros/jazzy` のCMake prefixを明示する追試ではament_cmakeを発見したが、Pythonのament_package importが失敗（job 845dad0d23854d17）。ROS setupのsourceが必要であり、再インストールや許可コマンド変更は実施しない。過去の固定runnerでのdetached checkout手順は[Gemini修正の検証記録](../verification/gemini-975e893-opt-and-fixes-host.md)を参照。当時は別作業を保全するためvcan本試験を実施できなかった。後継 `5a1a65e` で専用runnerへ移行し、2026-12-13に上述の結合試験を合格確認した。
 
 ## 合格条件
 
