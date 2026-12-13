@@ -107,3 +107,9 @@ Webの正規化された前後・旋回入力を明示上限で換算し、HTTP�
 人工時計の既存5件＋新規3件で範囲・換算、中立・非ゼロ拒否・期限・旧入力拒否・停止を確認（d3a47ad84531479c）。Python構文・diff check合格。隔離vcanでは人工上限0.8 m/s、1.6 rad/s、200msで製品Launchを試験する。これらは試験fixtureであり実機推奨値ではない。
 
 検証（2026-12-13）：対象 `d9da003ae3f510bb9366592617088e3e69196d46`、固定runner job `80a55fe28875458e`、colcon 4/4、既存回帰および新規Web速度経路の未認定起動拒否、中立、状態制限、認定上限換算、mux、直接vcan、解放・途絶・停止、旧入力拒否に合格。最終 `VCAN integration PASS`、終了0（ac05d5ec0e8f4bbc）。既存3機器SIL終了時にWebノードのrcl_shutdown二重呼出例外が1件出た（当該試験・全runner終了は0、新規Web速度Launchは各ノード正常終了）。既存終了処理の独立修正・再検証を残件とする。通常CMake Debug build job `7a1c4fd9b7d14427` 終了0、CTest137/137（4b0034a6393144fe）、仕様整合・Python構文・diff check合格。一括ホストスクリプト、UBSan、実ブラウザ、実機、物理CANは未実施。
+
+## Webノード終了時の競合修正（2026-12-13）
+
+BOARD-PI-001。前節の終了時例外は `rclpy.ok()` と `rclpy.shutdown()` の間でsignal handler側のcontext終了が競合する経路。`monitor.py` の終了処理を `rclpy.try_shutdown()` に置換し、context側の排他で終了済み判定と処理を一体化した。node破棄後にcontextを終了する順序を維持する。記録確定・HTTP受付終了・運転条件・CAN契約は変更しない。既存監視Launchの不完全HTTPヘッダ保持中のSIGINT、3機器SIL後のSIGINT、隔離送信端点のdeactivateによる全体終了試験で、Launch終了0だけでなくWeb子プロセスの正常終了ログと二重shutdown例外の不存在を要求する。実機・物理CAN・通電は対象外。
+
+対象 `eea831166369939010be55d16eac0309a59ed16a` の固定runner job `4a0cf77dbc984293`：colcon 4/4、強化した終了検査3経路と全既存・新規Web速度結合に合格、最終 `VCAN integration PASS`、終了0（7790812b0849411d）。二重shutdown例外は今回のログにはない。Python構文、仕様整合、diff check合格。繰返しストレス試験・物理CAN・実機は未実施。
