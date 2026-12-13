@@ -770,4 +770,7 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_motor_bench.py")]
                check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
                check=True, cwd=ROOT, timeout=30)
+# F303 ADC校正候補は独立の人工計器値で確認する。実機設定は変更しない。
+subprocess.run([sys.executable, str(ROOT / "tests/test_f303_adc_calibration.py")],
+               check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

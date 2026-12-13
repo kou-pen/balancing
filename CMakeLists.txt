@@ -610,3 +610,7 @@ add_test(NAME balancing_motor_bench_log_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_motor_bench.py)
 add_test(NAME balancing_pi_bench_monitor_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_bench_monitor.py)
+
+# F303 ADC校正候補の入力・float32誤差・出力境界を検証。
+add_test(NAME balancing_f303_adc_calibration_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_f303_adc_calibration.py)
