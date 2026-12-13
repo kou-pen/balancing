@@ -209,9 +209,15 @@ BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation
     return result;
 }
 
-void MotorBench::onCanReceive(CanBus b,CanRxTarget,const CanFrame& frame,std::uint64_t at) noexcept
+void MotorBench::onCanReceive(CanBus b,CanRxTarget target,const CanFrame& frame,std::uint64_t at) noexcept
 {
     if (b!=bus()) return;
+    // CAN2の固定ID・IDE・DLCをRouterが確認した既存非常停止。
+    // 同周期の操作処理より先にFAULTを保持し、復帰による再始動を禁止する。
+    if(b==CanBus::Can2 && target==CanRxTarget::EmergencyStop){
+        stop(true);
+        return;
+    }
     if (b==CanBus::Can1) {
         // IDの軸/主機とType2/24を照合。他軸を試運転に混ぜない。
         if (!frame.extended || ((frame.id>>8u)&0xffu)!=config_.motorId ||

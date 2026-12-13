@@ -32,16 +32,25 @@ bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
         f.FilterMode=CAN_FILTERMODE_IDMASK;
         f.FilterScale=CAN_FILTERSCALE_32BIT;
         f.FilterFIFOAssignment=CAN_FILTER_FIFO0;
-        const bool enabled=i<(rs?2u:1u);
+        const bool enabled=i<(rs?2u:3u);
         f.FilterActivation=enabled?ENABLE:DISABLE;
         if (enabled) {
             // RS06の状態/故障ビットだけはマスク。軸/主機IDとIDE/RTRは厳密。
-            const std::uint32_t word=rs?
+            std::uint32_t word=rs?
                 (((i==0?2u:24u)<<24u | (std::uint32_t{cfg.motorId}<<8u) | cfg.hostId)<<3u)|CAN_RI0R_IDE:
                 (0x200u+cfg.motorId)<<21u;
-            const std::uint32_t mask=rs?
+            std::uint32_t mask=rs?
                 ((0x1f00ffffu<<3u)|CAN_RI0R_IDE|CAN_RI0R_RTR):
                 ((0x7ffu<<21u)|CAN_RI0R_IDE|CAN_RI0R_RTR);
+            // C620単軸では既に使用するCAN2上の既存非常停止だけを追加受信する。
+            // DLCはRouterで確認する。通常運転のARM/速度要求は許可しない。
+            if(!rs && i>0){
+                using namespace protocol;
+                const auto id=encodeId({0,DataType::Common,i==1?NodeId::F303:NodeId::Pi,NodeId::Broadcast,1});
+                if(!id) return false;
+                word=(*id<<3u)|CAN_RI0R_IDE;
+                mask=(0x1fffffffu<<3u)|CAN_RI0R_IDE|CAN_RI0R_RTR;
+            }
             f.FilterIdHigh=word>>16u;f.FilterIdLow=word&0xffffu;
             f.FilterMaskIdHigh=mask>>16u;f.FilterMaskIdLow=mask&0xffffu;
         }
