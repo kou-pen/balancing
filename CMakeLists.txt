@@ -631,4 +631,3 @@ add_test(NAME balancing_runtime_calibration_bundle_tests
 # F303 ADC校正候補の入力・float32誤差・出力境界を検証。
 add_test(NAME balancing_f303_adc_calibration_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_f303_adc_calibration.py)
->>>>>>> feat/f303-adc-calibration
