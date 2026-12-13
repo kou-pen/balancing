@@ -85,15 +85,15 @@ flowchart TB
     SNAP -->|失敗| SEQ["RobotSequence.update"]
     MATH --> CMD["MotorCommand.evaluate"]
     CMD --> SEQ
-    IN --> LIMIT["StateEstimator.checkJointRanges: 設定時のみ拒否側へ反映"]
+    IN --> LIMIT["関節範囲・実機用途の独立停止包絡判定"]
     LIMIT --> SEQ
     IN --> SEQ
     SEQ --> RES["ControlTickResult"]
-    RES --> PREVIEW["条件成立時のみ数学プレビュー"]
-    PREVIEW -. PC上のSILだけ .-> FRAME["MotorFramePlan → 模擬CAN"]
+    RES --> PREVIEW["条件成立時のみ用途付き指令候補"]
+    PREVIEW --> FRAME["DriveExecution → MotorFramePlan → CAN送信所有者"]
 </pre>
 
-演算はARM前の脚長初期化や、既にBALANCINGの場合など必要なときだけ行います。状態機械は一周期に一度更新します。関節範囲外・設定済み範囲の確認不能は既存の機構安全条件へ反映し、範囲内でもSafeを生成しません（レビュー版）。現行通常実機設定ではARM条件は成立せず、数学プレビューを実機へ送りません。
+演算はARM前の脚長初期化や、既にBALANCINGの場合など必要なときだけ行います。状態機械は一周期に一度更新します。関節範囲に加え、実機用途では独立した認定済み停止包絡から当該周期の機構安全を評価します。通常FWは認定済み固定設定から実機用結合を選択できますが、現在の製品設定は空で駆動は許可されません。
 
 ## 5. 共通駆動実行と停止専用出力
 
@@ -101,12 +101,15 @@ flowchart TB
 flowchart TB
     NORMAL["通常 DriveRuntime"] --> CHECK{"明示停止設定"}
     CHECK -->|未設定| OFF["ControlCycleのみ・送信なし"]
-    CHECK -->|成立、生成関数なし| EXEC["DriveExecution"]
+    CHECK -->|成立| ELIGIBLE{"実機用固定設定が成立?"}
+    ELIGIBLE -->|いいえ| EXEC["DriveExecution"]
+    ELIGIBLE -->|はい・実機用途| PHYSICAL["実機用MotorFramePlan"]
+    PHYSICAL --> EXEC
     SIL["PCのみ: 人工設定とフレーム生成"] --> EXEC
     EXEC --> CYCLE["ControlCycle: 1回の状態判定"]
     EXEC --> STOP["MotorService: 状態要求"]
     STOP --> LINK["MotorCanLink"]
-    EXEC --> TX["MotorPeriodicTx: ゼロ、SILのみ4/2ms指令"]
+    EXEC --> TX["MotorPeriodicTx: ゼロ、駆動許可時4/2ms指令"]
     LINK --> S1["CAN1 Scheduler"]
     TX --> S1
     TX --> S2["CAN2 Scheduler"]
@@ -115,7 +118,7 @@ flowchart TB
     ACK --> EXEC
 </pre>
 
-通常の明示停止設定では生成関数を渡さずStopAllとC620全ゼロに限定します。SILは人工設定とMotorFramePlanを接続しますが、実機用のフレーム生成は未接続です。共通DriveExecutionは状態判定を一周期に一度だけ実行し、MotorPeriodicTxの世代・終端管理を再利用します。RS06は3メールボックスで4軸を停止します。
+停止専用設定ではStopAllとC620全ゼロに限定します。実機用固定構成の成立時だけ共通実行所有者に実機用途のMotorFramePlanを結合します。人工設定・人工生成コールバックはSIL専用です。現在の空の製品設定では結合しません。共通DriveExecutionは状態判定を一周期に一度だけ実行し、MotorPeriodicTxの世代・終端管理を再利用します。RS06は3メールボックスで4軸を停止します。
 
 ## 6. 操作・電源・表示
 
@@ -151,7 +154,7 @@ stateDiagram-v2
     FAULT --> DISARMED: 明示CLEAR_FAULTと現周期観測・停止送達・保護条件成立
 </pre>
 
-これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。FAULT解除（#147）ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常FWとSILの周期実行所有者を共用するレビュー版を追加しました。実機ARMING・非ゼロ駆動には実機検証済みパラメータと独立機構安全判定・実機用生成境界が必要で、引き続き未接続です。物理非常停止は別系統です。
+これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。FAULT解除（#147）ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常FWとSILの周期実行所有者を共用するレビュー版を追加しました。実機用生成境界と独立機構判定のコードは結合済み。実機ARMING・非ゼロ駆動には検証済みパラメータ・停止包絡・送達期限・IWDG・新規観測の確認が必要で、製品設定の採用は未実施です。物理非常停止は別系統です。
 
 ## 8. IWDG
 
