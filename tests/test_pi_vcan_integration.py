@@ -520,4 +520,7 @@ if __name__ == "__main__":
         run(Path(directory), physical=True)
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-power-bench-") as directory:
         run_stop_only(Path(directory), power_bench=True)
+    from test_pi_physical_web_vcan import run as run_physical_web
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-web-") as directory:
+        run_physical_web(Path(directory))
     print("VCAN integration PASS")
