@@ -69,7 +69,7 @@ Web画面 `/six-axis-monitor`、JSON `GET /api/six-axis-monitor` で6軸個別�
 
 両モードとも既存 `balancing_can_receive` の型付き `robot/operate` を直接SocketCAN停止専用設定で使用し、追加の読取専用パラメータ `bench_estop_only=true` でESTOP以外をC++でも拒否する。Webも `bench_estop` scopeで同じ制約を適用。HTTP token・loopback・明示クリック・自動再送なしを維持する。操作の受付はCAN kernelへの引渡しであり、TX終端・F446受理・実際の停止の証明ではない。サービス未確認時はボタンを無効化し、物理停止を使用するよう表示。通常の監視・記録、単軸/6軸の受信フィルタを維持。試運転開始用の新規通信契約・独立駆動許可の物理入力は未確定のため、開始操作は追加しない。
 
-検証対象 `7c2ce9d2ce01fe486c724ea4648b3f63032e37e4`。固定runner job `6df9cfb6186d46bf` に既存隔離試験と新規C620製品LaunchのHTTP/ROS/CAN結合を登録。RS06同一IF、LAN公開、通常物理操作併用の拒否、HTTP/直接ROSから非ESTOPの拒否、正規CAN IDとDLC0、自動再送なしを試験。Python構文・仕様整合・diff check合格。固定runner最終結果は未確認。6軸/RS06の2物理IF構成、実ブラウザ、実機停止性能は未検証。実機への送信・通電・書込み・駆動なし。
+検証対象 `7c2ce9d2ce01fe486c724ea4648b3f63032e37e4`。固定runner job `6df9cfb6186d46bf` に既存隔離試験と新規C620製品LaunchのHTTP/ROS/CAN結合を登録。RS06同一IF、LAN公開、通常物理操作併用の拒否、HTTP/直接ROSから非ESTOPの拒否、正規CAN IDとDLC0、自動再送なしを試験。Python構文・仕様整合・diff check合格。初回は新規C620試験に合格したが既存LAN拒否試験でAttributeError（禁止操作オブジェクトのsnapshotを拒否前に参照）。LAN拒否を先行しscopeを起動時固定propertyから取得するよう修正。再試験対象 `04edc87e07b82849cc9ac51343b2f0c32795f07f`、job `ecb63de9e50e4e2f` exit0（573c74118c3746ba）、colcon4/4、全結合試験・新規ESTOP・LAN拒否合格、最終VCAN integration PASS。操作キュー7/7、単軸キャッシュ5/5、6軸キャッシュ3/3、手動入力8/8合格。JS構文のnode --checkはMCPから実行できず、HTTP配信のみ確認。FW無変更のためARM/全ホスト再実行なし。6軸/RS06の2物理IF構成、実ブラウザ、実機停止性能は未検証。実機への送信・通電・書込み・駆動なし。
 
 ## 回転開始の次段設計案（未承認・未実装）
 
