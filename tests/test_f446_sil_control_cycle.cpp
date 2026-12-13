@@ -169,7 +169,7 @@ void testControllerMathAndReset()
     auto invalid = controlFixture();
     invalid.lqr.verified = false;
     BalanceControl unverified{invalid};
-    assert(unverified.initialize(snapshot));
+    assert(!unverified.initialize(snapshot));
     assert(!unverified.compute(snapshot, reference)); // ゲイン未検証なら数学出力なし
 }
 
@@ -648,6 +648,49 @@ void testMotorConversionFailureTriggersSameCycleFault()
     assert(sequence.currentFault()->primaryCause == FaultFlags::ExternalFault);
 }
 
+// 上位の人工interlockが全てtrueでも、固定制御設定の不備が
+// RS06 Enableを開始する前に拒否されることを確認する。
+// 物理ゲイン・許容範囲の新規判定は追加しない。
+void testInvalidControllerConfigPreventsArm()
+{
+    const auto verify=[](const BalanceControlConfig& cfg) {
+        ObservationFixture samples;
+        StateEstimator estimator{estimatorFixture()};
+        BalanceControl control{cfg};
+        RobotSequence sequence{{2000000, true}};
+        MotorCommand converter{motorFixture()};
+        ControlCycle cycle{estimator,sequence,control,converter};
+        ControlTickInput tick{};
+        tick.firstElapsed=2000us;
+        tick.interlocks=simulatedInterlocks().interlocks;
+        tick.operations.arm=true;
+        tick.observations=samples.observation(2000);
+        auto result=cycle.step(tick);
+        assert(result.estimate);
+        assert(result.sequence.state==RobotState::Disarmed);
+        assert(result.sequence.armSession==0);
+        assert(result.sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!result.mathematicalTorques && !result.motorCommandPreview);
+        // 後続の人工確認応答や再ARM要求も無効な固定設定を救済しない。
+        tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+        tick.observations=samples.observation(4000);
+        result=cycle.step(tick);
+        assert(result.sequence.state==RobotState::Disarmed);
+        assert(result.sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!result.motorCommandPreview);
+    };
+    auto cfg=controlFixture();cfg.lqr.verified=false;verify(cfg);
+    cfg=controlFixture();cfg.lqr.gain[0][0]=std::numeric_limits<float>::quiet_NaN();verify(cfg);
+    cfg=controlFixture();cfg.lqr.max_position_error_m=0;verify(cfg);
+    cfg=controlFixture();cfg.legPd.verified=false;verify(cfg);
+    cfg=controlFixture();cfg.legPd.length_kp_n_m=-1;verify(cfg);
+    cfg=controlFixture();cfg.yawPi.verified=false;verify(cfg);
+    cfg=controlFixture();cfg.yawPi.integral_limit_nm=-1;verify(cfg);
+    cfg=controlFixture();cfg.wheelTorqueLimitNm[1]=0;verify(cfg);
+    cfg=controlFixture();cfg.positionReturnTimeS=0;verify(cfg);
+    cfg=controlFixture();cfg.gasCylinder.installed=true;verify(cfg);
+}
+
 void testUnverifiedMotorConfigPreventsArm()
 {
     ObservationFixture samples;
@@ -864,6 +907,7 @@ int main()
     testSilSensorFaultAndClockRegression();
     testMotorConversionFailureTriggersSameCycleFault();
     testUnverifiedMotorConfigPreventsArm();
+    testInvalidControllerConfigPreventsArm();
     testFirstTickNeedsMeasuredElapsedAndDisarmedPause();
     testKnownEmergencyStopDoesNotAppendUnrelatedArithmeticFault();
     testWheelContinuityLossStopsSil();
