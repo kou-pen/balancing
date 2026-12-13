@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from spatial_live import Arena,Native,Session,parse_command,LIMIT,SPAWNS
+from spatial_live import Arena,Native,Session,parse_command,LIMIT,SPAWNS,level_targets,LEVEL_MIN,LEVEL_MAX
 from spatial_balance import N,YAW,ROLL,LL,LR,arena_height_gradient
 
 class ArenaTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class ArenaTests(unittest.TestCase):
         for sp in SPAWNS:
             a.reset(sp);max_roll=0.;max_load_diff=0.
             for i in range(6000):
-                a.advance(dict(speed=.22 if i<5000 else 0.,yaw=0.,length=[.3,.3],pause=False))
+                a.advance(dict(speed=.22 if i<5000 else 0.,yaw=0.,length=[.3,.3],pause=False,level=False))
                 self.assertIsNone(a.failure,sp)
                 self.assertTrue(np.all(a.metrics[4:6]<=a.metrics[14:16]+1e-7))
                 max_roll=max(max_roll,abs(a.s[ROLL]));max_load_diff=max(max_load_diff,abs(a.metrics[0]-a.metrics[1]))
@@ -40,10 +40,48 @@ class ArenaTests(unittest.TestCase):
                 self.assertGreater(max_roll,.02);self.assertGreater(max_load_diff,3)
         a.reset("center")
         for i in range(4000):
-            a.advance(dict(speed=.15 if i<2000 else -.15,yaw=.5 if i<2000 else -.5,length=[.325,.30] if i<2000 else [.30,.33],pause=False))
+            a.advance(dict(speed=.15 if i<2000 else -.15,yaw=.5 if i<2000 else -.5,length=[.325,.30] if i<2000 else [.30,.33],pause=False,level=False))
             self.assertIsNone(a.failure)
         self.assertLess(abs(a.s[LR]-.33),.005)
         self.assertGreater(a.s[YAW],.05)
+    def test_level_targets_bounds(self):
+        np.testing.assert_allclose(level_targets(.3,-.02),[.28,.30])
+        np.testing.assert_allclose(level_targets(.3,.02),[.30,.28])
+        np.testing.assert_allclose(level_targets(.3,-.08),[LEVEL_MIN,LEVEL_MIN+.08])
+        for base in (.26,.3,.36):
+            for d in (-.2,-.02,0.,.02,.2):
+                goal=level_targets(base,d)
+                self.assertGreaterEqual(min(goal),LEVEL_MIN-1e-12)
+                self.assertLessEqual(max(goal),LEVEL_MAX+1e-12)
+    def test_auto_level_both_sides_and_driving(self):
+        from spatial_balance import Controller
+        a=self.a
+        cmd=dict(speed=0.,yaw=0.,length=[.3,.3],pause=False,level=True)
+        for yaw in (-math.pi/2,math.pi/2):
+            a.reset("center");a.s[:2]=[0.,-1.65];a.s[YAW]=yaw
+            a.s[:N]=a.p.grounded(a.s[:N]);a.controller=Controller(a.p,a.s)
+            initial=a.s[ROLL]
+            for _ in range(4000):
+                a.advance(cmd)
+                self.assertIsNone(a.failure)
+            self.assertLess(abs(a.s[ROLL]),math.radians(.1))
+            self.assertLess((a.length[0]-a.length[1])*initial,0)
+            self.assertLess((a.s[LL]-a.s[LR])*initial,0)
+        for sp in ("bank","rough"):
+            peaks=[]
+            for enabled in (False,True):
+                a.reset(sp);peak=0.
+                for i in range(6000):
+                    a.advance({**cmd,"speed":.22 if i<5000 else 0.,"level":enabled})
+                    self.assertIsNone(a.failure)
+                    peak=max(peak,abs(a.s[ROLL]))
+                    self.assertTrue(np.all(a.metrics[:2]>0))
+                peaks.append(peak)
+            self.assertLess(peaks[1],.7*peaks[0])
+            a.advance({**cmd,"level":False})
+            self.assertFalse(a.level_enabled)
+            self.assertEqual(a.level_integral,0.)
+            np.testing.assert_allclose(a.level_goal,[.3,.3])
     def test_low_grip_and_friction_circle(self):
         a=Arena(mu_static=.2,mu_dynamic=.1)
         s=a.s.copy();u=a.u.copy();u[4:]=3
@@ -77,8 +115,9 @@ class ArenaTests(unittest.TestCase):
             s.thread.join(2)
     def test_command_bounds(self):
         c=dict(speed=0.,yaw=0.,length=[.3,.3],pause=False)
-        self.assertEqual(parse_command(c),c)
-        for bad in ({**c,"speed":.51},{**c,"yaw":2},{**c,"length":[.2,.3]},{**c,"speed":float("nan")},{**c,"pause":1}):
+        self.assertEqual(parse_command(c),{**c,"level":True})
+        self.assertFalse(parse_command({**c,"level":False})["level"])
+        for bad in ({**c,"speed":.51},{**c,"yaw":2},{**c,"length":[.2,.3]},{**c,"speed":float("nan")},{**c,"pause":1},{**c,"level":1}):
             with self.assertRaises(ValueError):parse_command(bad)
 if __name__=="__main__":
     unittest.main()
