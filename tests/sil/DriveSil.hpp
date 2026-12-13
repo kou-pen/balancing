@@ -4,6 +4,7 @@
 #error "The SIL drive adapter must never be built for ARM firmware."
 #endif
 #include "balancing/app/DriveExecution.hpp"
+#include "balancing/app/F446RuntimeConfig.hpp"
 
 namespace balancing {
 using DriveSilConfig=DriveExecutionConfig;
@@ -19,6 +20,7 @@ struct DriveSilProfile {
     ArmTimeoutConfig arm{};
     SequenceInterlocks interlocks{};
     DriveSilConfig tx{};
+    std::optional<F446RuntimeConfig> physicalProfile{}; // 人工値で通常の結合検査を通すホスト専用入力
     unsigned failCompositionAfterDriveFrames{}; // 0: 無効。ホスト故障注入のみ
 };
 /** @brief 模擬CAN起動前の一回限りのSIL設定。

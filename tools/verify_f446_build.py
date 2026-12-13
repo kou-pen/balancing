@@ -105,13 +105,16 @@ NORMAL_SYMBOLS = ("balancing_app_init", "balancing_app_begin_control_tick",
 BENCH_SYMBOLS = ("balancing_f446_bench_start", "balancing_f446_bench_service",
                  "balancing_f446_bench_capture_irq", "balancing::startCanBench(",
                  "balancing::MotorBench::poll(")
-FORBIDDEN_SYMBOLS = ("DriveCycle::", "balancing::MotorFramePlan::compose(",
-                     "driveSilObservation", "initializeDriveSil")
+FORBIDDEN_SYMBOLS = ("DriveCycle::", "driveSilObservation", "initializeDriveSil",
+                     "composeFixture", "DriveSilProfile")
+# 通常の物理指令符号化は製品側に結合済み。BenchDebugへの混入だけを禁止。
+NORMAL_DRIVE_SYMBOLS = ("balancing::MotorFramePlan::compose(",
+                        "balancing::DriveRuntimeExecution::bindPhysical(")
 
 
 def verify_mode_symbols(symbols: str, configuration: str) -> list[str]:
     required = BENCH_SYMBOLS if configuration == "BenchDebug" else NORMAL_SYMBOLS
-    forbidden = (NORMAL_SYMBOLS if configuration == "BenchDebug" else
+    forbidden = (NORMAL_SYMBOLS + NORMAL_DRIVE_SYMBOLS if configuration == "BenchDebug" else
                  BENCH_SYMBOLS + ("balancing::MotorBench::requestPulse(",)) + FORBIDDEN_SYMBOLS
     # Only definitions (addresses and symbol types) count, not an incidental
     # mention in a global constructor name or an undefined reference.
@@ -123,7 +126,7 @@ def verify_mode_symbols(symbols: str, configuration: str) -> list[str]:
     def present(entry: str) -> bool:
         if entry.endswith("("):
             return any(name.startswith(entry) for name in definitions)
-        if entry.endswith("::") or entry in ("driveSilObservation", "initializeDriveSil"):
+        if entry.endswith("::") or entry in FORBIDDEN_SYMBOLS:
             return any(entry in name for name in definitions)
         return entry in definitions
     return [f"{configuration}: missing linked entry {x}" for x in required if not present(x)] + [

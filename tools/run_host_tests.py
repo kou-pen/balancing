@@ -79,6 +79,7 @@ cpp_common = [
     str(F446_APP / "Src" / "balancing" / "app" / "application.cpp"),
     str(app_source / "app" / "DriveRuntime.cpp"),
     str(app_source / "app" / "DriveExecution.cpp"),
+    str(app_source / "communication/can/MotorFramePlan.cpp"),
     *motor_codec_sources,
     *[str(app_source / n) for n in ("app/MotorCanLink.cpp","app/MotorService.cpp","device/Rs06Motor.cpp","device/C620Motor.cpp")],
     str(ROOT / "tests" / "test_cpp_app.cpp"),
@@ -318,7 +319,7 @@ for test, extra_sources in [
         subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
         if test == "test_f446_can1_runtime":
             # Reuse the runtime source list but never compile/link the SIL implementation.
-            production=[x for x in extra_sources if "/tests/sil/" not in x and not x.endswith("/MotorFramePlan.cpp")]
+            production=[x for x in extra_sources if "/tests/sil/" not in x]
             stop_path=OUT / f"test_f446_stop_output{suffix}"
             subprocess.run(can_dispatch_common + production +
                 [str(rs06_source / "app/DriveRuntime.cpp"),str(ROOT / "tests/test_f446_stop_output.cpp")] +
@@ -337,7 +338,7 @@ for test, extra_sources in [
             subprocess.run([str(path), "--watchdog"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-three-peer"], check=True, cwd=ROOT, timeout=30)
             for mode in ("--usb-input", "--drive-sil-usb", "--drive-sil", "--drive-sil-timeout", "--drive-sil-short-deadline", "--drive-sil-long-deadline", "--drive-sil-invalid",
-                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-compose-error", "--drive-sil-estop",
+                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-compose-error", "--drive-sil-physical", "--drive-sil-physical-unverified", "--drive-sil-physical-no-watchdog", "--drive-sil-estop",
                          "--drive-sil-invalid-model", "--drive-sil-invalid-rs-deadline", "--drive-sil-invalid-wheel-deadline", "--drive-sil-rx-loss", "--drive-sil-gap",
                          "--drive-sil-imu-expiry", "--drive-sil-power-expiry",
                          "--drive-sil-wheel-reference", "--drive-sil-wheel-reference-disabled",

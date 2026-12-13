@@ -36,10 +36,12 @@ namespace drive_runtime {
 DriveControlConfig configuration() noexcept
 {
     if (!profile) return {};
+    if (profile->physicalProfile) return profile->physicalProfile->drive;
     return {profile->estimator,profile->arm,profile->controller,profile->converter};
 }
 void beginCycle() noexcept { result.reset(); }
 bool handlesInvalidTiming() noexcept { return runtime.handlesInvalidTiming(); }
+bool physicalDriveBound() noexcept { return runtime.physicalDriveBound(); }
 
 void step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remote,
           ApplicationObservation& observation,ControlTickInput& input,ControlTickResult& out) noexcept
@@ -60,11 +62,20 @@ void step(ControlCycle& cycle,RobotSequence& sequence,RemoteControlService& remo
     runtime.step(cycle,sequence,remote,observation,input,result.emplace());
     out=result->control;
 }
-bool validateStopOutput(const MotorObservationConfig& c,bool,std::uint32_t) noexcept { return !c.stopOutput.enabled; }
+bool validateStopOutput(const MotorObservationConfig& c,bool can2,std::uint32_t origin) noexcept {
+    if (profile && profile->physicalProfile)
+        return c.stopOutput.enabled && c.stopOutput.verified && can2 && origin!=0xD000u && origin!=0xD001u;
+    return !c.stopOutput.enabled;
+}
 void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLink& link,
-          CanTxScheduler& tx1,CanTxScheduler& tx2,StopOutputConfig) noexcept
+          CanTxScheduler& tx1,CanTxScheduler& tx2,StopOutputConfig stop) noexcept
 {
     if (profile && !runtime.bound()) {
+        if (profile->physicalProfile) {
+            if (!runtime.bindPhysical(sequence,motors,link,tx1,tx2,*profile->physicalProfile,stop))
+                (void)runtime.bind(sequence,motors,link,tx1,tx2);
+            return;
+        }
         framePlan.emplace(motors.rs06BusConfig().motorIds);
         (void)runtime.bind(sequence,motors,link,tx1,tx2,profile->tx,composeFixture);
     }

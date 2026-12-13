@@ -457,6 +457,9 @@ int main(int argc, char** argv)
         const bool rsTimeout=std::strcmp(argv[1],"--drive-sil-rs-timeout")==0;
         const bool txError=std::strcmp(argv[1],"--drive-sil-tx-error")==0;
         const bool composeError=std::strcmp(argv[1],"--drive-sil-compose-error")==0;
+        const bool physicalUnverified=std::strcmp(argv[1],"--drive-sil-physical-unverified")==0;
+        const bool physicalNoWatchdog=std::strcmp(argv[1],"--drive-sil-physical-no-watchdog")==0;
+        const bool physical=std::strcmp(argv[1],"--drive-sil-physical")==0 || physicalUnverified || physicalNoWatchdog;
         const bool estop=std::strcmp(argv[1],"--drive-sil-estop")==0;
         const bool invalid=std::strcmp(argv[1],"--drive-sil-invalid")==0;
         const bool invalidRsDeadline=std::strcmp(argv[1],"--drive-sil-invalid-rs-deadline")==0;
@@ -522,12 +525,62 @@ int main(int argc, char** argv)
         p.communication.allowWheelReferenceReset=reference || referenceActive;
         assert(!resetApplicationWheelReference());
         if (composeError) p.failCompositionAfterDriveFrames=6;
+        if (physical) {
+            // 実機用の結合経路を模擬レジスタだけで通す。製品固定設定は変更しない。
+            F446RuntimeConfig board{};
+            board.application=p.communication;
+            board.selfDefinedCan2=true;
+            board.motors.rs06={{11,12,13,14},0x5a};
+            board.motors.rs06MappingVerified=true;
+            board.motors.wheelContinuity={{{4000,true},{4000,true}}};
+            board.motors.stopOutput={true,true};
+            board.imu.port={5000,true};
+            board.imu.sensor={30000,10000,true};
+            board.imu.filter.verified=true;
+            board.imu.calibration={nullptr,nullptr,20000,true};
+            board.watchdog.enabled=board.watchdog.verified=true;
+            board.output={true,true,12000,6000};
+            board.drive={p.estimator,p.arm,p.controller,p.converter,ControlDomain::Physical};
+            for(auto& leg:board.drive.estimator.legs) {
+                leg.model=LegGeometryModel::CadSixbarCandidate;
+                leg.geometryVerified=true;
+                // 模擬の静止角を六節モデルの正差角分岐に写す。
+                leg.motor={{-1.57079632679f,-1.57079632679f},{.8f,-.8f},{1,1},1,1,true};
+            }
+            board.drive.estimator.jointRanges=std::array<JointRange,4>{{{-2,2,true},{-2,2,true},{-2,2,true},{-2,2,true}}};
+            board.drive.estimator.mechanism={{.25f,.25f,.25f,.25f},{1,1,1,1},2000,true};
+            for(auto& a:board.drive.converter.rs06) a.motorRevsPerJointRev=1;
+            board.drive.converter.c620[1].currentDirection=-1;
+            board.drive.controller.wheelTorqueLimitNm={1.5f,1.5f};
+            assert(validPhysicalDriveConfiguration(board));
+            assert(!validPhysicalDriveConfiguration(productionRuntimeConfig));
+            auto invalidBoard=board;invalidBoard.output.verified=false;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.drive.estimator.mechanism.verified=false;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.drive.estimator.legs[0].geometryVerified=false;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.output.c620TxTimeoutUs=0;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.watchdog.verified=false;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.drive.converter.c620[1].currentDirection=1;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.application.communication.tokenOrigin=0xD000u;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            if(physicalUnverified) board.output.verified=false;
+            p.physicalProfile=board;
+            p.interlocks.mechanism=MechanismSafety::Unverified;
+        }
         assert(initializeDriveSil(p));
+        if(physical && !physicalNoWatchdog) assert(bindApplicationWatchdog({nullptr,[](void*) noexcept{return true;},true}));
         assert(!resetApplicationWheelReference());
         expectSelfDefinedCan2=true;
         silImu=true;
         MotorObservationConfig mc{{{11,12,13,14},0x5a},true,{{{4000,true},{4000,true}}}};
+        if(physical) mc=p.physicalProfile->motors;
         assert(startCanObservation(&handle,&handle2,mc,true));
+        if(physical) assert(drive_runtime::physicalDriveBound()==!physicalUnverified);
         const auto rx=[&](const CanFrame& f) {
             std::uint32_t low=0,high=0;
             for (unsigned i=0;i<4;++i) {
@@ -575,6 +628,7 @@ int main(int argc, char** argv)
         };
         const auto tick=[&](std::uint64_t at) {
             DWT->CYCCNT=static_cast<std::uint32_t>(at*168u);
+            if(physical) balancing_app_begin_control_tick(static_cast<std::uint32_t>(at/2000));
             balancing_f446_can_service();
             balancing_app_control_tick();
             assert(driveSilObservation());
@@ -1076,12 +1130,14 @@ int main(int argc, char** argv)
         auto res=tick(2000); assert(res.control.sequence.state==RobotState::Disarmed);
         auto c=drain(); assert(c.stop==4 && c.zero==1 && c.torque==0);
         pre(4000,false); rx(*encodeMotionCommand({0,0}));
-        res=tick(4000); assert(res.control.sequence.state==RobotState::Disarmed); drain();
+        if(physical) request(RemoteRequestKind::Arm,2); // 中立継続未成立
+        res=tick(4000); assert(res.control.sequence.state==RobotState::Disarmed);
+        if(physical){c=drain();assert(c.enable==0 && c.torque==0 && c.current==0);}else drain();
         pre(6000,false); rx(*encodeMotionCommand({0,0}));
         res=tick(6000); assert(applicationObservation()->operatorTarget->operator_ready); drain();
-        pre(8000,false); request(RemoteRequestKind::Arm,2);
+        pre(8000,false); request(RemoteRequestKind::Arm,physical?3:2);
         res=tick(8000);
-        if (invalid || invalidModel || invalidRsDeadline || invalidWheelDeadline) {
+        if (invalid || invalidModel || invalidRsDeadline || invalidWheelDeadline || physicalUnverified || physicalNoWatchdog) {
             assert(res.control.sequence.state==RobotState::Disarmed && res.outputInhibited);
             c=drain(); assert(c.enable==0 && c.torque==0 && c.current==0);
             std::puts("PASS: invalid conversion, model or independent deadline prevents SIL ARM");
@@ -1181,7 +1237,7 @@ int main(int argc, char** argv)
             rx(*encodeMotionCommand({0.3f,0.1f}));
             res=tick(at);
             assert(res.control.sequence.state==RobotState::Balancing && !res.outputInhibited);
-            assert(res.control.appliedReference && res.frames && res.frames->fixtureOnly);
+            assert(res.control.appliedReference && res.frames && res.frames->fixtureOnly==!physical);
             assert(res.control.appliedReference->forwardVelocityMps>0);
             if(at>14000) assert(res.control.appliedReference->positionM>previousRef);
             previousRef=res.control.appliedReference->positionM;
@@ -1190,6 +1246,16 @@ int main(int argc, char** argv)
             rsCount+=c.torque; wheelCount+=c.current;
         }
         assert(rsCount==12 && wheelCount==6);
+        if(physical) {
+            assert(applicationObservation()->cycle->mechanism==MechanismSafety::Safe);
+            pre(26000,true);rx(*encodeEmergencyStop(NodeId::F303));res=tick(26000);
+            assert(res.control.sequence.state==RobotState::Fault&&res.outputInhibited);
+            c=drain();assert(c.stop==4&&c.zero==1&&c.torque==0&&c.current==0);
+            pre(28000,false);res=tick(28000);c=drain();
+            assert(res.control.sequence.state==RobotState::Fault&&c.zero==1&&c.enable==0&&c.torque==0&&c.current==0);
+            std::puts("PASS: physical configuration to six-axis mock CAN, E-STOP and latched stop");
+            return 0;
+        }
         if (composeError) {
             // 直前の全軸指令は正常。生成境界が停止用要求も含めて故障しても、
             // 独立した4軸Type4と両輪ゼロが同周期に成立することを確認する。

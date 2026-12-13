@@ -94,6 +94,7 @@ add_executable(balancing_cpp_app_tests
     ${F446_APP}/Src/balancing/communication/can/CanTxScheduler.cpp
     ${F446_APP}/Src/balancing/app/DriveRuntime.cpp
     ${F446_APP}/Src/balancing/app/DriveExecution.cpp
+    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CONTROL_MATH_SOURCES}
     ${F446_APP}/Src/balancing/app/RobotSequence.cpp
     ${F446_APP}/Src/balancing/app/application.cpp
@@ -201,6 +202,7 @@ endforeach()
 # Startup, RX observation and IRQ ownership at both STM32F446 CAN buses.
 set(BALANCING_CAN_RUNTIME_SOURCES
     ${F446_APP}/Src/balancing/app/DriveExecution.cpp
+    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CONTROL_MATH_SOURCES}
     ${BALANCING_RS06_SERVICE_SOURCES}
     ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
@@ -236,7 +238,6 @@ endforeach()
 add_executable(balancing_f446_can1_runtime_tests
     tests/test_f446_can1_runtime.cpp
     tests/sil/DriveRuntime.cpp
-    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CAN_RUNTIME_SOURCES}
 )
 target_include_directories(balancing_f446_can1_runtime_tests PRIVATE
@@ -278,6 +279,9 @@ add_test(NAME balancing_f446_drive_sil_invalid_rs_deadline_tests COMMAND balanci
 add_test(NAME balancing_f446_drive_sil_invalid_wheel_deadline_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-wheel-deadline)
 add_test(NAME balancing_f446_drive_sil_invalid_model_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-model)
 add_test(NAME balancing_f446_drive_sil_estop_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-estop)
+add_test(NAME balancing_f446_drive_sil_physical_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical)
+add_test(NAME balancing_f446_drive_sil_physical_unverified_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical-unverified)
+add_test(NAME balancing_f446_drive_sil_physical_no_watchdog_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical-no-watchdog)
 add_test(NAME balancing_f446_drive_sil_compose_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-compose-error)
 add_test(NAME balancing_f446_drive_sil_tx_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-tx-error)
 add_test(NAME balancing_f446_drive_sil_rs_timeout_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-rs-timeout)
