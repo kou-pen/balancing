@@ -41,7 +41,19 @@ class Native:
         out=np.empty(3);self.error(self.lib.arena_height(x,y,out));return out
 
 # 人工モデルのゲイン補間域。範囲外への外挿なし。
-LENGTHS=np.array([.29,.315,.34])
+LENGTHS=np.array([.26,.285,.31,.335,.36])
+LEVEL_MIN=float(LENGTHS[0]);LEVEL_MAX=float(LENGTHS[-1])
+
+def level_targets(base,difference):
+    """正の差は左を長くする。高い側を優先して縮め、足りなければ低い側を伸ばす。"""
+    base=float(np.clip(base,LEVEL_MIN,LEVEL_MAX))
+    d=float(np.clip(difference,LEVEL_MIN-LEVEL_MAX,LEVEL_MAX-LEVEL_MIN))
+    if d>=0:
+        right=max(LEVEL_MIN,base-d);left=right+d
+    else:
+        left=max(LEVEL_MIN,base+d);right=left-d
+    return np.array([left,right])
+
 SPAWNS={"center":(0.,0.,0.),"hill":(.25,0.,0.),"ridge":(0.,.25,math.pi/2),
         "rough":(-.25,0.,math.pi),"bank":(0.,-.25,-math.pi/2)}
 ZONES=[dict(name=n,x=z[0],y=z[1],wx=z[2],wy=z[3]) for n,z in zip(("坂・丘","長い丘","波状路","横傾斜","小丘"),ARENA_ZONES)]
@@ -64,12 +76,13 @@ class Arena:
         self.s[:N]=self.p.grounded(self.s[:N])
         self.controller=Controller(self.p,self.s)
         self.length=np.array([.3,.3]);self.speed=0.;self.yaw=0.
+        self.level_difference=0.;self.level_integral=0.;self.level_enabled=True;self.level_goal=self.length.copy()
         self.force=np.zeros(3);self.push_ticks=0;self.tick=0;self.saturated=0
         self.failure=None;self.u=self.controller.held.copy()
         self.metrics=self.native.acceleration(self.s,self.u,self.force,False)[1]
     def design(self):
-        idx=np.clip((self.length-LENGTHS[0])/(LENGTHS[1]-LENGTHS[0]),0,2)
-        i,j=np.minimum(idx.astype(int),1);a,b=idx-[i,j]
+        idx=np.clip((self.length-LENGTHS[0])/(LENGTHS[1]-LENGTHS[0]),0,len(LENGTHS)-1)
+        i,j=np.minimum(idx.astype(int),len(LENGTHS)-2);a,b=idx-[i,j]
         d=[self.designs[i][j],self.designs[i+1][j],self.designs[i][j+1],self.designs[i+1][j+1]]
         weights=[(1-a)*(1-b),a*(1-b),(1-a)*b,a*b]
         return tuple(sum(w*v[k] for w,v in zip(weights,d)) for k in ("reference","gain","input"))
@@ -78,7 +91,23 @@ class Arena:
         # 操作量は毎tick更新。速度・旋回・脚長目標は連続的に変える。
         self.speed+=float(np.clip(command["speed"]-self.speed,-.8*DT,.8*DT))
         self.yaw+=float(np.clip(command["yaw"]-self.yaw,-2*DT,2*DT))
-        self.length+=np.clip(np.asarray(command["length"])-self.length,-.03*DT,.03*DT)
+        self.level_enabled=command.get("level",True)
+        manual=np.asarray(command["length"])
+        if self.level_enabled:
+            # Roll>0: 左腰が高い。接地幾何の一次近似で必要左右長差を推定。
+            # 地形の真値は参照せず、IMU姿勢と脚長だけを用いる。
+            diff=float(self.s[LL]-self.s[LR]-self.p.cfg.track*math.tan(self.s[ROLL]))
+            diff=float(np.clip(diff,LEVEL_MIN-LEVEL_MAX,LEVEL_MAX-LEVEL_MIN))
+            self.level_difference+=(diff-self.level_difference)*DT/.10
+            candidate=float(np.clip(self.level_integral-.25*self.s[ROLL]*DT,-.06,.06))
+            combined=self.level_difference+candidate
+            if abs(combined)<=LEVEL_MAX-LEVEL_MIN or abs(combined)<abs(self.level_difference+self.level_integral):
+                self.level_integral=candidate
+            self.level_goal=level_targets(np.mean(manual),self.level_difference+self.level_integral)
+        else:
+            self.level_difference=0.;self.level_integral=0.;self.level_goal=manual.copy()
+        rate=.06 if self.level_enabled else .03
+        self.length+=np.clip(self.level_goal-self.length,-rate*DT,rate*DT)
         u,sat=self.controller.command(self.s,self.speed,self.yaw,design_override=self.design())
         force=self.force if self.push_ticks else np.zeros(3)
         try:
@@ -95,7 +124,7 @@ class Arena:
         s=self.s;m=self.metrics
         return dict(t_s=self.tick*DT,q=s[:N].tolist(),v=s[N:].tolist(),u=self.u.tolist(),
                     normal=m[:2].tolist(),slip=m[2:4].tolist(),traction_ratio=m[4:6].tolist(),
-                    gap=m[6:8].tolist(),long_slip=m[8:10].tolist(),long_force=m[10:12].tolist(),lat_force=m[12:14].tolist(),mu_effective=m[14:16].tolist(),scene=self.p.render(s),length_ref=self.length.tolist(),
+                    gap=m[6:8].tolist(),long_slip=m[8:10].tolist(),long_force=m[10:12].tolist(),lat_force=m[12:14].tolist(),mu_effective=m[14:16].tolist(),scene=self.p.render(s),length_ref=self.length.tolist(),level_enabled=self.level_enabled,level_goal=self.level_goal.tolist(),
                     failure=self.failure,saturated_ticks=self.saturated,speed_ref=self.speed,yaw_ref=self.yaw)
 
 def number(value,lo,hi):
@@ -103,19 +132,19 @@ def number(value,lo,hi):
     return float(value)
 
 def parse_command(data):
-    if not isinstance(data,dict) or set(data)!={"speed","yaw","length","pause"} or type(data["pause"]) is not bool:
+    if not isinstance(data,dict) or not {"speed","yaw","length","pause"}<=set(data) or set(data)-{"speed","yaw","length","pause","level"} or type(data["pause"]) is not bool or type(data.get("level",True)) is not bool:
         raise ValueError("操作形式不正")
     lengths=data["length"]
     if not isinstance(lengths,list) or len(lengths)!=2:raise ValueError("左右脚長が必要")
     return dict(speed=number(data["speed"],-.5,.5),yaw=number(data["yaw"],-1.,1.),
-                length=[number(x,.29,.34) for x in lengths],pause=data["pause"])
+                length=[number(x,.29,.34) for x in lengths],pause=data["pause"],level=data.get("level",True))
 
 class Session:
     """One bounded, leased live simulation. Wall-time integration, no queued replay."""
     def __init__(self,spawn,mu_static=.8,mu_dynamic=.6):
         self.token=secrets.token_urlsafe(24)
         self.arena=Arena(spawn,mu_static,mu_dynamic);self.lock=threading.Lock()
-        self.command=dict(speed=0.,yaw=0.,length=[.3,.3],pause=True)
+        self.command=dict(speed=0.,yaw=0.,length=[.3,.3],pause=True,level=True)
         self.last=time.monotonic();self.closed=False;self.running=False
         self.snapshot=self.arena.snapshot();self.rate=0.;self.seq=0
         self.thread=threading.Thread(target=self.loop,daemon=True);self.thread.start()
