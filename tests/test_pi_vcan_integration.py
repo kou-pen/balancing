@@ -523,4 +523,7 @@ if __name__ == "__main__":
     from test_pi_physical_web_vcan import run as run_physical_web
     with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-web-") as directory:
         run_physical_web(Path(directory))
+    from test_pi_six_axis_monitor_vcan import run as run_six_axis_monitor
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-six-axis-monitor-") as directory:
+        run_six_axis_monitor(Path(directory))
     print("VCAN integration PASS")
