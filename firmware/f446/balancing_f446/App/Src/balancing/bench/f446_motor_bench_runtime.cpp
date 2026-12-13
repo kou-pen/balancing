@@ -280,13 +280,13 @@ extern "C" bool balancing_f446_bench_capture_irq(std::uint8_t bus)
     runtime->port.captureInterrupt(runtime->clock.sample());
     return true;
 }
-balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequence,BenchOperation operation) noexcept
+balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequence,bool permit,BenchOperation operation) noexcept
 {
     if (!started) return (operation.start || operation.stop)?BenchOperationResult::Rejected:BenchOperationResult::None;
     auto& r=*runtime;
     const auto now=r.clock.sample();
     // 周期番号とDWT進行を別に確認する。停止処理は故障後も継続する。
-    bool operationAllowed=true;
+    bool operationAllowed=r.sequence.has_value();
     if (r.sequence) {
         const auto delta=static_cast<std::uint32_t>(sequence-*r.sequence);
         // 既存6ms契約: 1回取りこぼしても6ms未満の処理は許容する。
@@ -300,17 +300,26 @@ balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequenc
     const CycleTicket ticket{sequence,now};
     const bool begun=r.health.begin(ticket);
     r.sequence=sequence;r.lastUs=now;
-    // 連続性のない周期の開始だけ捨てる。明示停止は欠落周期でも処理する。
-    const bool rejectedStart=operation.start && !operation.stop && !(begun && operationAllowed);
-    if (!(begun && operationAllowed)) operation.start=false;
+    // 6軸と同じ独立許可・実IWDG条件。入力は現在周期に限り、保存しない。
+    const auto hw=f446WatchdogSummary();
+    const auto wd=r.watchdog.summary();
+    const bool safe=permit && hw.state==BF446_WATCHDOG_STARTED && !hw.debugFrozen &&
+        !hw.refreshFailed && wd.configured && wd.successes>0 && !wd.failures;
+    const bool canStart=safe && begun && operationAllowed;
+    const bool rejectedStart=operation.start && !operation.stop && !canStart;
+    if(!canStart) operation.start=false;
+    // 許可を失った有効化/駆動中の軸はCAN回収・新規送信の前にFAULTへ。
+    const auto before=r.bench.summary(now).state;
+    if(!(safe && begun) && (before==BenchState::Enabling || before==BenchState::Pulsing))
+        r.bench.fault();
     const auto result=r.bench.poll(now,operation);
-    // CAN回収・停止処理を終えた周期のみ。FAULT中でも処理継続は健全。
-    if (begun) {
-        if (const auto proof=r.health.complete(ticket,r.clock.sample(),true)) {
-            // 認定済みIWDGの更新に失敗したら、6軸側と同様に旧駆動を
-            // 撤回しFAULTを保持する。未結合の人工試験を更新失敗と混同しない。
-            if (r.watchdog.summary().configured && !r.watchdog.refresh(*proof))
-                r.bench.fault();
+    // 6軸側と同じ周期完了時間条件。停止中の更新処理は継続する。
+    if(begun){
+        const auto end=r.clock.sample();
+        const bool within=end>=now && end-now<6000u;
+        if(!within) r.bench.fault();
+        if(const auto proof=r.health.complete(ticket,end,within)){
+            if(wd.configured && !r.watchdog.refresh(*proof)) r.bench.fault();
         }
     }
     // 同一周期の異常で開始が無効になった場合は成功を返さない。
@@ -322,7 +331,7 @@ balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequenc
 }
 
 // 実機の入力割当は未確定。生成mainは既定で操作なしを渡す。
-extern "C" BF446_BenchResult balancing_f446_bench_service(std::uint32_t sequence,bool start,bool stop,float output)
+extern "C" BF446_BenchResult balancing_f446_bench_service(std::uint32_t sequence,bool permit,bool start,bool stop,float output)
 {
     using namespace balancing;
     if(sixStarted){
@@ -330,7 +339,7 @@ extern "C" BF446_BenchResult balancing_f446_bench_service(std::uint32_t sequence
         const auto result=balancing_f446_six_axis_bench_service(sequence,false,false,stop,nullptr);
         return start&&!stop?BF446_BENCH_REJECTED:result;
     }
-    return wireResult(serviceCanBench(sequence,{start,stop,output}));
+    return wireResult(serviceCanBench(sequence,permit,{start,stop,output}));
 }
 extern "C" BF446_BenchResult balancing_f446_six_axis_bench_service(std::uint32_t sequence,
     bool permit,bool start,bool stop,const float output[6]){
