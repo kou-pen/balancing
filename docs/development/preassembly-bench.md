@@ -160,3 +160,11 @@ BOARD-F446-001、BEHAV-001。#210（06f7779）を基準に、SixAxisBenchを追�
 人工HALにより両バスフィルタ/IRQ、DWT周回、単軸との排他、未認定拒否、第二バス起動/通知失敗からの復旧、rollback失敗時の再起動禁止、IWDG未開始/更新失敗時の駆動禁止を検査。ランタイム13/13、通常/UBSan CTest各133/133（fb220c31d4fd473e、d115c7f3359345f0）、CubeIDEメタデータ26件（01c5cc40c2d1451f）、仕様整合合格。メタデータ試験を直接起動した初回はPython import path不足だったためunittest discoverで再実行した。一括ホストスクリプト全体の再実行、物理CAN、実機書込み、通電、駆動、実測定数採用は未実施。
 
 CubeIDE管理ビルド全3構成合格（6e8852fd5a154820 exit0、b6021bc3cf404535）。更新したELF検査でBenchDebugに6軸開始/周期C ABI/共通処理のリンクを要求し、通常Debug/Releaseに混入しないことを確認（47翻訳単位、14e25ba67c244978）。既定未認定の実行ファイルを実機に書き込まない。
+
+## 12. 6軸開始応答の同一周期FAULT整合（2026-12-13）
+
+BOARD-F446-001 / BEHAV-001。#212を基準に、開始要求の受理直後にIWDG更新が失敗した場合、内部状態がFAULTでもC ABIがSTARTEDを返す不整合を人工HALで再現した（修正前CTestの新規ケースでREJECTEDのassert失敗、ab3a90ca4ae64610）。周期終了時もEnablingの場合だけSTARTEDを返す。駆動許可条件、IWDG更新、FAULT遷移、停止処理、期限・出力上限、単軸ABIの動作は変更しない。STARTEDは駆動成立や物理停止の証明ではない。
+
+回帰試験 `six-axis-start-fault` でIWDG更新失敗、同周期REJECTED、FAULT保持、次周期再始動拒否を検査し、既存の正常開始・IWDGなし開始拒否の応答も照合した。通常・UBSanのランタイムCTest各14/14、仕様整合・diff check合格（UBSan 8c0f835416074e99、仕様 b04cc1ae2dff4aa4）。実機通電・書込み・物理CANなし。処理時間超過の同周期応答は同じ最終状態判定を通るが、専用の時間超過注入試験は未追加。
+
+通常/UBSanの全CMakeビルドとCTest各134/134合格（build job b2100d3cfee54f4a、e1e1a65175674a92、CTest c773ae93597641f6、441a7091984d49d1）。直接ctest起動はMCPエラーとなったためCMakeのtest targetを使用した。別の一括ホストスクリプトは修正前の実行中に停止し、全体再実行は未実施。CubeIDE ARMビルドと物理vcan統合試験も今回は未実施。
