@@ -70,6 +70,8 @@ flowchart LR
 
 検証済み: Python構文検査、隔離条件4/4（e4098398c8f24d3a）、F303ランタイム4件・Pi OperationGate/PeerState計6/6（49e7af60ca114d5e）。現行のcolcon実行はROS環境未読込みによるament_cmake探索失敗（job 3f677345f3434635）。登録済みrunnerは別checkout `balancing-bench-operation` (38e8d48) に固定され、未コミットのWeb変更があるため上書き・切替・実行を行わなかった。新規vcan受信経路の実行結果は未確認。現在のcheckoutを対象とする管理者承認済みrunnerとROS環境でcolconおよび隔離本試験を実行する必要がある。物理CAN、書込み、通電なし。
 
+追試: 統合基点 cbfc3c9 の後継 c00a746 であることを確認し、全CMake Debugビルド（job 2713e29f588b4891）と全CTest 136/136（628fba8f77e2450f）に合格。colconに `/opt/ros/jazzy` のCMake prefixを明示する追試ではament_cmakeを発見したが、Pythonのament_package importが失敗（job 845dad0d23854d17）。ROS setupのsourceが必要であり、再インストールや許可コマンド変更は実施しない。過去の固定runnerでのdetached checkout手順は[Gemini修正の検証記録](../verification/gemini-975e893-opt-and-fixes-host.md)を参照。現状は別作業を保全し、現在のworktreeの通常端末から既存の隔離試験手順を使用する。vcan本試験は未実施のまま。
+
 ## 合格条件
 
 | 項目 | 確認内容 |
