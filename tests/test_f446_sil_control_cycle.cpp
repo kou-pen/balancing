@@ -3,6 +3,7 @@
 #include "balancing/control/controller/MotorCommand.hpp"
 #include "balancing/control/estimator/StateEstimator.hpp"
 #include "balancing/app/ControlCycle.hpp"
+#include "balancing/communication/can/MotorFramePlan.hpp"
 
 #include <cassert>
 #include <chrono>
@@ -891,10 +892,103 @@ void testStationaryPositionHoldWhenPushed()
     }
 }
 
+// 実機用途の数値経路を人工データだけで通す。実機設定やCAN所有者には接続しない。
+void testPhysicalMathDomain(){
+    auto cfg=estimatorFixture();
+    for(auto& leg:cfg.legs){
+        leg.model=LegGeometryModel::CadSixbarCandidate;
+        leg.geometryVerified=true; // この試験の人工承認。製品設定に転記しない。
+    }
+    ObservationFixture samples;
+    auto sample=[&](std::uint64_t us){
+        auto in=samples.observation(us);
+        const float d=std::acos(.3f/.44f);
+        for(unsigned i=0;i<4;++i)
+            in.motors.rs06[i].latest->report.angleRad=.1f+(i%2?-d:d);
+        return in;
+    };
+    // 数学fixtureや片側未認定のCADを実機推定へ昇格させない。
+    const auto first=sample(2000);
+    StateEstimator wrong{estimatorFixture(),ControlDomain::Physical};
+    assert(std::holds_alternative<StateEstimateError>(wrong.update(first,2000us)));
+    auto partial=cfg;partial.legs[1].geometryVerified=false;
+    StateEstimator unknown{partial,ControlDomain::Physical};
+    assert(std::holds_alternative<StateEstimateError>(unknown.update(first,2000us)));
+    StateEstimator math{cfg};
+    const auto fixture=std::get<ControlSnapshot>(math.update(first,2000us));
+    assert(fixture.fixtureOnly); // 幾何確認フラグだけで用途を変えない
+    StateEstimator real{cfg,ControlDomain::Physical};
+    auto snapshot=std::get<ControlSnapshot>(real.update(first,2000us));
+    assert(!snapshot.fixtureOnly && std::fabs(snapshot.legs[0].mechanism.lengthM-.3f)<1e-6f);
+    BalanceControl fixtureControl{controlFixture()};
+    BalanceControl physicalControl{controlFixture(),ControlDomain::Physical};
+    assert(!fixtureControl.initialize(snapshot));
+    assert(!physicalControl.initialize(fixture));
+    assert(physicalControl.initialize(snapshot));
+    auto torque=physicalControl.compute(snapshot,{});
+    assert(torque&&!torque->fixtureOnly);
+    MotorCommand fixtureConverter{motorFixture()};
+    MotorCommand physicalConverter{motorFixture(),ControlDomain::Physical};
+    assert(fixtureConverter.evaluate(*torque).status==CommandStatus::InvalidInput);
+    assert(fixtureControl.initialize(fixture));
+    const auto fixtureTorque=fixtureControl.compute(fixture,{});
+    assert(fixtureTorque&&fixtureTorque->fixtureOnly);
+    assert(physicalConverter.evaluate(*fixtureTorque).status==CommandStatus::InvalidInput);
+    const auto expected=fixtureConverter.evaluate(*fixtureTorque);
+    const auto output=physicalConverter.evaluate(*torque);
+    assert(!output.fixtureOnly&&output.status==expected.status);
+    for(unsigned i=0;i<4;++i)
+        assert(output.rs06[i].limitedMotorTorqueNm==expected.rs06[i].limitedMotorTorqueNm);
+    for(unsigned i=0;i<2;++i)
+        assert(output.c620[i].limitedCurrentA==expected.c620[i].limitedCurrentA);
+    // 数値経路の成功と状態機械の許可は別。既存仕様はUnverifiedでARMINGを許すが、
+    // 全軸応答があってもSafeまでBALANCINGへ進めない。
+    RobotSequence sequence{{50000,true}};
+    ControlCycle cycle{real,sequence,physicalControl,physicalConverter};
+    ControlTickInput tick{};tick.firstElapsed=2000us;
+    tick.interlocks=simulatedInterlocks().interlocks;
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
+    tick.operations.arm=true;tick.observations=sample(4000);
+    auto result=cycle.step(tick);
+    assert(result.estimate&&!result.estimate->fixtureOnly);
+    assert(result.sequence.state==RobotState::Arming&&!result.motorCommandPreview);
+    tick.operations.arm=false;tick.armFeedback.session=result.sequence.armSession;
+    tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+    tick.observations=sample(6000);result=cycle.step(tick);
+    assert(result.sequence.state==RobotState::Arming&&!result.motorCommandPreview);
+    // 以下はホスト人工interlock。機構安全や物理停止の証明ではない。
+    tick.interlocks.mechanism=MechanismSafety::Safe;
+    tick.observations=sample(8000);result=cycle.step(tick);
+    assert(result.sequence.state==RobotState::Balancing&&!result.motorCommandPreview);
+    tick.observations=sample(10000);result=cycle.step(tick);
+    assert(result.motorCommandPreview&&!result.motorCommandPreview->fixtureOnly);
+    // 生成した実機用途の6軸値をそのままCAN符号化へ渡す。バスへの送信はしない。
+    MotorFramePlan physicalPlan{{11,12,13,14},ControlDomain::Physical};
+    const auto frames=physicalPlan.compose(result.sequence,*result.motorCommandPreview);
+    assert(frames.status==MotorFramePreview::Status::Ready&&!frames.fixtureOnly&&frames.can1Count==4);
+    for(unsigned i=0;i<4;++i) assert((frames.can1Type1[i].id&0xffu)==11u+i);
+    assert(frames.can2Current.id==0x200u&&frames.can2Current.dlc==8);
+    assert(frames.can2Current.data[0]||frames.can2Current.data[1]);
+    for(unsigned i=4;i<8;++i) assert(frames.can2Current.data[i]==0);
+    tick.interlocks.mechanism=MechanismSafety::Unverified;
+    tick.observations=sample(12000);result=cycle.step(tick);
+    assert(result.sequence.state==RobotState::Fault&&!result.motorCommandPreview);
+    // 異なる用途の変換器はARM前に拒否。
+    StateEstimator another{cfg,ControlDomain::Physical};
+    BalanceControl otherControl{controlFixture(),ControlDomain::Physical};
+    RobotSequence otherSequence{{50000,true}};
+    ControlCycle mismatch{another,otherSequence,otherControl,fixtureConverter};
+    tick.interlocks=simulatedInterlocks().interlocks;
+    tick.operations.arm=true;tick.observations=sample(14000);
+    result=mismatch.step(tick);
+    assert(result.estimate&&result.sequence.state==RobotState::Disarmed);
+}
+
 } // namespace
 
 int main()
 {
+    testPhysicalMathDomain();
     testControllerMathAndReset();
     testStationaryPositionHoldWhenPushed();
     testGasCylinderCompensation();

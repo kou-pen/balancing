@@ -142,10 +142,41 @@ void testMisconfigurationOrCodecErrorGivesNoPartialFrames()
     assert(empty(rejectedCurrent));
 }
 
+void testPhysicalFrameDomain()
+{
+    // ホスト内の人工設定。実機送信APIは呼ばない。
+    MotorCommand physical{fixture(),ControlDomain::Physical};
+    MotorCommand math{fixture()};
+    auto input=request();
+    const auto mathCommand=math.evaluate(input);
+    assert(physical.evaluate(input).status==CommandStatus::InvalidInput);
+    input.fixtureOnly=false; // この試験では物理用途の上流結果を人工入力。
+    const auto command=physical.evaluate(input);
+    assert(command.status==CommandStatus::Ready&&!command.fixtureOnly);
+    const auto driving=state(RobotState::Balancing,DesiredMotorState::DriveAllowed,4);
+    MotorFramePlan normal{{11,12,13,14},ControlDomain::Physical};
+    MotorFramePlan sil{{11,12,13,14}};
+    assert(empty(normal.compose(driving,mathCommand)));
+    assert(empty(sil.compose(driving,command)));
+    const auto frames=normal.compose(driving,command);
+    const auto expected=sil.compose(driving,mathCommand);
+    assert(frames.status==MotorFramePreview::Status::Ready&&!frames.fixtureOnly);
+    assert(frames.can1Count==4);
+    for(unsigned i=0;i<4;++i){
+        assert(frames.can1Type1[i].id==expected.can1Type1[i].id);
+        assert(frames.can1Type1[i].data==expected.can1Type1[i].data);
+    }
+    assert(frames.can2Current.data==expected.can2Current.data);
+    const auto stop=normal.compose(state(RobotState::Fault,DesiredMotorState::StopAll,4),command);
+    assert(stop.status==MotorFramePreview::Status::ZeroCurrentOnly&&stop.can1Count==0);
+    for(auto byte:stop.can2Current.data) assert(byte==0);
+}
+
 } // namespace
 
 int main()
 {
+    testPhysicalFrameDomain();
     testRegularFramePlanMatchesGoldenFrames();
     testDisarmAndArmingNeverReissueTorque();
     testMisconfigurationOrCodecErrorGivesNoPartialFrames();
