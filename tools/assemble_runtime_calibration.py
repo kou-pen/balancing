@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """実機校正の統合候補。既存FW構造に対応するJSONのみ。採用・駆動許可は生成しない。"""
 import argparse
+from decimal import Decimal
 import hashlib
 import json
 import math
@@ -142,7 +143,10 @@ def assemble(six,torque,six_hash,*,adc=None,physical=None):
             direction=sign(o["direction"]),verified=False))
         gap=candidate(w["continuity"])["maxCaptureGapUs"]
         rpm=number(w["max_rotor_rpm"],"max_rotor_rpm")
-        if type(gap) is not int or not 1<=gap<=20000 or not 0<rpm<=32767 or rpm*gap/1e6>=30:
+        # 元の車輪校正器と同じ十進演算。半周ちょうどは拒否する。
+        # 単位は RPM * us、0.5 rev の境界は30,000,000。
+        if (type(gap) is not int or not 1<=gap<=20000 or not 0<rpm<=32767
+                or Decimal(str(rpm))*Decimal(gap)>=Decimal(30_000_000)):
             raise ValueError("車輪連続性の半周条件不成立")
         continuity.append(dict(maxCaptureGapUs=gap,verified=False))
     converter=reproduced["MotorCommandConfig_candidate"]
