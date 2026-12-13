@@ -644,6 +644,8 @@ add_test(NAME balancing_wheel_calibration_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_wheel_calibration.py)
 add_test(NAME balancing_pi_bench_monitor_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_bench_monitor.py)
+add_test(NAME balancing_pi_six_axis_monitor_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_six_axis_monitor.py)
 
 # 既存6軸校正と実測トルク換算候補の結合検査。
 add_test(NAME balancing_motor_conversion_calibration_tests

@@ -799,6 +799,9 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_wheel_calibration.py")],
                check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
                check=True, cwd=ROOT, timeout=30)
+# 6軸・2バスの受信キャッシュを人工入力で確認する。
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_six_axis_monitor.py")],
+               check=True, cwd=ROOT, timeout=30)
 # 6軸変換候補を人工測定から算出し、実際の数学換算へ渡す。
 subprocess.run([sys.executable, str(ROOT / "tests/test_motor_conversion_calibration.py")],
                check=True, cwd=ROOT, timeout=45)
