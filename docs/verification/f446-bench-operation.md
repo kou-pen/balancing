@@ -27,3 +27,15 @@ MotorBench.hpp/.cppのpollに既定nullptrの操作関数を追加。旧送信�
 - 実機操作、通電、物理停止、出力の安全認定、WCET/スタックは未実施。実機操作経路は未接続。
 
 通常・UBSan全体回帰（85e7effb59704c68）PASS。ARM管理cleanBuild（af72b0fac18e4ebc）Debug/Release/BenchDebug各46 App翻訳単位、0 error/0 warning。nmでserviceCanBenchはBenchDebugのみ。全ELFに`MotorBench::requestPulse`、consumeOperation、旧DriveCycle、initializeDriveSil、`MotorFramePlan::compose` なし。Debug text226988/data2828/bss13352 B、Release text79020/data2828/bss13352 B（#94と同じ）、BenchDebug text83964/data2748/bss14336 B（text+152 B、RAM不変）。仕様530参照、CAN監査19/19、CubeIDE設定24/24、Doxygen全98ソースリンク、diff check合格。
+
+## 単軸IWDG更新失敗の同周期整合（2026-12-13）
+
+BOARD-F446-001 / BEHAV-001。#221を基準に、単軸ランタイムで認定済み・結合済みIWDG更新の失敗が駆動状態に反映されず、開始要求の成功応答・非ゼロパルス継続が残る不具合を人工HALで再現した。RS06開始、C620開始、C620パルス中の3条件とも修正前はFAULTのassertで失敗（c4c77669346a4bbc）。
+
+`serviceCanBench` は既存の完了証跡で認定済み更新に失敗した場合、`MotorBench::fault()` へ接続し、旧駆動取消要求とFAULT保持を行う。周期終了時の状態がRS06のEnablingまたはC620のPulsingでない場合、開始を成功扱いしない。既存の単軸・6軸上限、許可・時間・CAN ID、通常運転、IWDG開始設定は変更しない。未結合watchdogでの人工試験は従来通り。物理入力接続・独立停止・実機用IWDG採用は未認定のまま。
+
+初回修正後、3ケースで取消要求のassertが失敗（2acffc79d06841a8）。既存fixtureはservice復帰時にのみTXRQに対応するTMEを落としていたため、同一周期内のIWDG更新時に人工CANメールボックス占有を反映するhookを追加した。製品側の取消条件は緩和しない。修正後、開始応答拒否、FAULT保持、旧非ゼロ取消要求、停止/ゼロの新規送信、IWDG更新再試行なし、復帰後の開始拒否を確認。対象19/19（c82b5e0a5a804044）。CMake・一括ホスト試験に3ケースを登録した。停止要求と物理停止は別である。
+
+実機操作入力の結線は引き続き別作業。生成mainにはUSB HS Host初期化があるがUSB FS初期化本体は空、USART2/UART4はピンAF設定のみ。現行のCAN2通常運転契約もベンチ操作用ではない。新規通信ID/USBクラス/ピン割当・独立許可条件を推測で確定しない。単軸RS06では現行CAN1だけを起動するため、PiからCAN2で操作する構成には受信専用CAN2の所有権も検討が必要。単軸/6軸のC ABIを既存mainの無操作設定から実機入力に変更しない。実機書込み・通電・駆動なし。
+
+対象 `db4826e` の通常CMake build job `98bc414dd80540b0` exit0、CTest 140/140（fbb3a808e19c4174）、UBSan build job `91c33320923e4e37` exit0、CTest 140/140（ec3bd5578b7b483d）、仕様整合・diff check合格。F446 ARM job `c447d7c005dc4176` 終了0、全3構成・モード排他合格。 一括ホスト試験は新ケース登録のみで再実行なし。Pi製品コード・CAN契約変更なしのため今回のcolcon/vcanは再実行していない。
