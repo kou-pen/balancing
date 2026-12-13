@@ -390,10 +390,10 @@ BalanceControl::BalanceControl(const BalanceControlConfig& config) noexcept
 bool BalanceControl::initialize(const ControlSnapshot& snapshot) noexcept
 {
     reset();
-    // 装着済みなのに計算モデルが未検証なら、ARM前の初期化を拒否する。
-    // 未装着では関数やverifiedの値に関係なく従来の計算を維持する。
-    const auto& gas = config_.gasCylinder;
-    if (gas.installed && (!gas.verified || !gas.evaluate)) {
+    // 構築時の形式検査は計算開始後だけでなくARM前にも適用する。
+    // 上位がmodelVerifiedを誤ってtrueにしても、無効ゲイン等で
+    // RS06有効化セッションを開始させない。未装着ばねの扱いは従来通り。
+    if (!configValid_) {
         return false;
     }
     const auto measured = legFeedback(snapshot);

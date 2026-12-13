@@ -269,7 +269,8 @@ public:
 
     /** @brief ARM前の左右脚長を固定目標として保持し、Yaw積分を初期化する。
      *  @param[in] snapshot すべての観測が成立した、DISARMED中の周期コピー。
-     *  @return 有効な脚長ならtrue。前の初期化結果は再利用しない。
+     *  @return 構築時の数学設定検査と脚長取得が両方成立すればtrue。
+     *          未検証・無効設定ではfalse。前の初期化結果は再利用しない。
      *  @spec{CTRL-LQR-001}
      */
     bool initialize(const ControlSnapshot& snapshot) noexcept;

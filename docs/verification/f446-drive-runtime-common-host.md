@@ -24,8 +24,21 @@
 
 これは実機非ゼロ駆動の有効化ではない。実機用の校正・ゲイン・上限、独立機構安全判定、実機用生成境界は未接続。人工fixtureの許可を実機に昇格させず、実機依存作業として保留する。実機への書込み、通電、物理CAN送信なし。TODOの完了条件は変更しない。
 
+
 ## 2026-12-13追補：駆動フレーム生成異常と停止経路の分離
 
 BEHAV-001、BOARD-F446-001、T-F446-04/08/10。#191の非線形CAN SILを基準に、DriveExecution::stepで駆動フレーム生成が失敗した場合にもMotorPeriodicTx::queueZeroを必ず評価するよう修正。従来は停止プレビューの生成失敗により短絡評価でゼロ予約まで省略された。停止用の固定0x200ゼロは既存所有者が予約し、成功時だけ対応するプレビューを公開する。非ゼロ生成関数を停止処理には呼ばない。4軸停止、旧周期指令破棄、次周期FAULT、送信終端管理は従来経路を維持する。校正・安全閾値・周期・通常FWへの非ゼロ接続は変更しない。
 
 ホスト専用DriveSilProfileに生成境界の故障注入を追加。正常6周期の非ゼロ模擬送信後、以降の生成要求すべてをEncodingFailedにして、同じ周期の4軸Type4・車輪0x200ゼロ、非ゼロなし、次周期FAULTとゼロ継続を確認。修正前のゼロ送信検査失敗（c07e30c6d56d4a3f）、修正後PASS（b0677598d7184692）。通常CTest115/115（04b1d17409654897）、UBSan CTest115/115（6df5800ea1a9427e）、変更TUのCortex-M4クロスコンパイル（001415f4c00b4bfe）、仕様整合（ae2a0adae759428f）合格。全ARM ELFリンク・一括run_host_tests.pyは今回未実施。模擬送信終端であり実機の停止・安全性は未確認。書込み・通電・物理CAN送信なし。
+
+## 2026-12-13追補：制御設定不備でARM開始を拒否
+
+対象：BEHAV-001、BOARD-F446-001、CTRL-LQR-001、T-F446-04。基準master 5cd4c15、ソース102ad74、試験da0fe0e。
+
+従来の BalanceControl::initialize は装着済みガスばねの検証と脚長取得のみを判定していた。構築時 configValid_ が false でも上位が modelVerified を true として渡せば、ControlCycle は ARMING に進めた。compute はその設定を拒否するため、最初の計算周期で初めて失敗する。既存の検証済みパラメータがARM受理前に必要という仕様に従い、initialize の冒頭で構築時の configValid_ を再利用する。既存 ControlCycle の initialize 失敗時の modelVerified=false を通して、RS06 Enableを要求する前に拒否する。閾値・姿勢・脚長の許容条件・ゲイン・CAN・実機駆動許可は変更しない。未装着ばねは従来通り補償なし。
+
+test_f446_sil_control_cycle に10種類の不備（LQR未検証/NaN/位置誤差上限、脚PD未検証/負値、Yaw PI未検証/積分上限、車輪上限、位置参照時定数、装着済みばね未検証）を注入。正常推定かつ上位人工interlockが全trueでもDISARMED/StopAll、ARMセッションなし、数学トルク/指令なし。後続の再ARM要求・人工確認でも開始しないことを確認。従来の正常ARM・停止・FAULT解除試験も維持。
+
+CMakeビルド終了0（job 7b1cdecb8d9d4e74）、CTest 110/110（44c6317636c440e9）、対象SIL実行PASS（5994dfd182464943）、仕様整合（767d49be67c9403d）とdiff check合格。実機・基板への書込み・CAN送信なし。通常FWの非ゼロ駆動生成経路は未接続のまま。
+通常/UBSan一括ホスト試験 `python3 tools/run_host_tests.py` も全合格・終了0（job 3c82781719584689、状態確認 e4bf00d375664cc9）。ARMクロスビルド・実機は今回未実施。
+>>>>>>> fix/f446-arm-controller-config
