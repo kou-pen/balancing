@@ -16,19 +16,20 @@ Rs06TxResult outcome(CanTxOutcome result) noexcept
     return result==CanTxOutcome::TransmitError?Rs06TxResult::Failed:Rs06TxResult::RetryableFailure;
 }
 }
-MotorBench::MotorBench(CanPort& port,MotorBenchConfig config) noexcept
-    :port_{port},config_{config},scheduler_{port},
+MotorBench::MotorBench(CanPort& port,MotorBenchConfig config,CanPort* stopPort) noexcept
+    :port_{port},stopPort_{stopPort},config_{config},scheduler_{port},
      router_{*this,config.axis==BenchAxis::Rs06?&scheduler_:nullptr,
                   config.axis==BenchAxis::C620?&scheduler_:nullptr},
      rs06_{config.motorId,config.hostId}
 {
-    if (validConfig(config)) state_=BenchState::Stopping;
+    if (validConfig(config) && config.rs06Can2StopReceiver==(stopPort!=nullptr) &&
+        stopPort!=&port) state_=BenchState::Stopping;
 }
 bool MotorBench::validConfig(const MotorBenchConfig& config) noexcept
 {
     const bool validAxis=config.axis==BenchAxis::Rs06 ||
                          (config.axis==BenchAxis::C620 && config.motorId<=4u);
-    return (config.verified && validAxis && config.motorId && std::isfinite(config.limit) &&
+    return (config.verified && validAxis && (!config.rs06Can2StopReceiver || config.axis==BenchAxis::Rs06) && config.motorId && std::isfinite(config.limit) &&
         config.limit>0 && config.limit<=kHardLimit && config.pulseDurationMs &&
         config.pulseDurationMs<=200u && config.txTimeoutUs);
 }
@@ -41,11 +42,11 @@ bool MotorBench::fresh(std::uint64_t now) const noexcept
     return bus()==CanBus::Can1?rs06_.status(now).feedbackFresh:c620_.feedback(now).fresh;
 }
 MotorBenchSummary MotorBench::summary(std::uint64_t now) const noexcept
-{ return {state_,stopSent_,fresh(now),busOff_,pending_ && pending_->accepted,txFailures_}; }
+{ return {state_,stopSent_,fresh(now),busOff_||stopBusOff_,pending_ && pending_->accepted,txFailures_}; }
 
 bool MotorBench::requestPulse(float output,std::uint64_t now) noexcept
 {
-    if (state_!=BenchState::Idle || busOff_ || !stopSent_ || pending_ ||
+    if (state_!=BenchState::Idle || busOff_ || stopBusOff_ || !stopSent_ || pending_ ||
         !lastPoll_ || now<*lastPoll_ || elapsed(now,*lastPoll_,kControlGapUs) ||
         !fresh(now) || !std::isfinite(output) || output==0 || std::fabs(output)>config_.limit)
         return false;
@@ -123,8 +124,10 @@ BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation
     if (backwards) now=*lastPoll_;
     lastPoll_=now;
     port_.pollBus(now);
+    if(stopPort_) stopPort_->pollBus(now);
+    // 停止専用CAN2も操作開始前の有限イベント回収に含める。
     pollCanEvents(bus()==CanBus::Can1?&port_:nullptr,
-                  bus()==CanBus::Can2?&port_:nullptr,router_);
+                  bus()==CanBus::Can2?&port_:stopPort_,router_);
 
     if (pending_ && elapsed(now,pending_->atUs,config_.txTimeoutUs)) {
         if (!pending_->abortRequested) {
@@ -211,13 +214,13 @@ BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation
 
 void MotorBench::onCanReceive(CanBus b,CanRxTarget target,const CanFrame& frame,std::uint64_t at) noexcept
 {
-    if (b!=bus()) return;
     // CAN2の固定ID・IDE・DLCをRouterが確認した既存非常停止。
     // 同周期の操作処理より先にFAULTを保持し、復帰による再始動を禁止する。
-    if(b==CanBus::Can2 && target==CanRxTarget::EmergencyStop){
+    if(b==CanBus::Can2 && (bus()==CanBus::Can2 || stopPort_) && target==CanRxTarget::EmergencyStop){
         stop(true);
         return;
     }
+    if (b!=bus()) return;
     if (b==CanBus::Can1) {
         // IDの軸/主機とType2/24を照合。他軸を試運転に混ぜない。
         if (!frame.extended || ((frame.id>>8u)&0xffu)!=config_.motorId ||
@@ -255,6 +258,13 @@ void MotorBench::onCanTransmit(CanBus b,TxToken token,CanTxOutcome result,std::u
 }
 void MotorBench::onCanPortStatus(CanBus b,CanEventKind kind,std::uint64_t) noexcept
 {
+    // 停止受信経路の明示的な欠落・Bus-offもFAULT。無通信は健全性証明ではない。
+    if(b==CanBus::Can2 && stopPort_){
+        if(kind==CanEventKind::BusOff){stopBusOff_=true;stop(true);}
+        else if(kind==CanEventKind::BusRecovered) stopBusOff_=false;
+        else if(kind==CanEventKind::RxLost) stop(true);
+        return;
+    }
     if (b!=bus()) return;
     if (kind==CanEventKind::BusOff) { busOff_=true; rs06_.invalidateConfirmation(); stop(true); }
     else if (kind==CanEventKind::BusRecovered) busOff_=false;

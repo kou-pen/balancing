@@ -20,9 +20,9 @@ struct BoardConfig {
 // 既定では単軸も6軸も未認定。明示採用時だけ起動選択する。
 constexpr BoardConfig boardConfig{};
 
-bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
+bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg,bool stopOnly=false)
 {
-    const bool rs=cfg.axis==BenchAxis::Rs06;
+    const bool rs=cfg.axis==BenchAxis::Rs06 && !stopOnly;
     const unsigned first=rs?0u:14u;
     // 共有フィルタRAMの所属を維持し、選択バスの旧バンクも無効化する。
     for (unsigned i=0;i<14;++i) {
@@ -32,7 +32,7 @@ bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
         f.FilterMode=CAN_FILTERMODE_IDMASK;
         f.FilterScale=CAN_FILTERSCALE_32BIT;
         f.FilterFIFOAssignment=CAN_FILTER_FIFO0;
-        const bool enabled=i<(rs?2u:3u);
+        const bool enabled=i<(rs||stopOnly?2u:3u);
         f.FilterActivation=enabled?ENABLE:DISABLE;
         if (enabled) {
             // RS06の状態/故障ビットだけはマスク。軸/主機IDとIDE/RTRは厳密。
@@ -44,9 +44,9 @@ bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
                 ((0x7ffu<<21u)|CAN_RI0R_IDE|CAN_RI0R_RTR);
             // C620単軸では既に使用するCAN2上の既存非常停止だけを追加受信する。
             // DLCはRouterで確認する。通常運転のARM/速度要求は許可しない。
-            if(!rs && i>0){
+            if(stopOnly || (!rs && i>0)){
                 using namespace protocol;
-                const auto id=encodeId({0,DataType::Common,i==1?NodeId::F303:NodeId::Pi,NodeId::Broadcast,1});
+                const auto id=encodeId({0,DataType::Common,i==(stopOnly?0u:1u)?NodeId::F303:NodeId::Pi,NodeId::Broadcast,1});
                 if(!id) return false;
                 word=(*id<<3u)|CAN_RI0R_IDE;
                 mask=(0x1fffffffu<<3u)|CAN_RI0R_IDE|CAN_RI0R_RTR;
@@ -58,13 +58,20 @@ bool filters(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg)
     }
     return true;
 }
+// C620単軸・CAN1専用構成では第2のCanPortを構築しない。
+std::optional<CanPort> makeStopPort(CAN_HandleTypeDef& handle,bool enabled) noexcept {
+    if(enabled) return std::optional<CanPort>{std::in_place,handle};
+    return std::nullopt;
+}
 struct Runtime {
-    Runtime(CAN_HandleTypeDef& handle,const MotorBenchConfig& cfg) noexcept:
-        bus{cfg.axis==BenchAxis::Rs06?1u:2u},clock{SystemCoreClock/1000000u},
-        port{handle},bench{port,cfg} {}
+    Runtime(CAN_HandleTypeDef& handle,CAN_HandleTypeDef& can2,const MotorBenchConfig& cfg) noexcept:
+        bus{cfg.axis==BenchAxis::Rs06?1u:2u},
+        clock{SystemCoreClock/1000000u},port{handle},stopPort{makeStopPort(can2,cfg.rs06Can2StopReceiver)},
+        bench{port,cfg,stopPort?&*stopPort:nullptr} {}
     unsigned bus;
     CanClock clock;
     CanPort port;
+    std::optional<CanPort> stopPort;
     MotorBench bench;
     std::optional<std::uint32_t> sequence{};
     std::optional<std::uint64_t> lastUs{};
@@ -133,24 +140,31 @@ bool startCanBench(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2,
         HAL_CAN_GetState(can1)!=HAL_CAN_STATE_READY ||
         HAL_CAN_GetState(can2)!=HAL_CAN_STATE_READY || !CanClock::enable()) return false;
     auto& selected=*(cfg.axis==BenchAxis::Rs06?can1:can2);
-    if (!filters(selected,cfg)) return false;
+    auto* const stopHandle=cfg.rs06Can2StopReceiver?can2:nullptr;
+    // 停止受信を明示したRS06構成では両バスのフィルタを起動前に確定する。
+    if (!filters(selected,cfg) || (stopHandle && !filters(*stopHandle,cfg,true))) return false;
     auto rollback=[&]{
-        // HAL失敗時もLISTENING/ERRORに遷移済みの場合がある。
-        if (HAL_CAN_GetState(&selected)!=HAL_CAN_STATE_READY &&
-            HAL_CAN_Stop(&selected)!=HAL_OK) rollbackFailed=true;
-    };
-    if (HAL_CAN_Start(&selected)!=HAL_OK) { rollback();return false; }
-    const auto mask=__get_PRIMASK();
-    __disable_irq();
-    runtime.emplace(selected,cfg);
-    __set_PRIMASK(mask);
-    // 通知中のIRQには構築済みポートのみ公開。主ループは成功後に開始。
-    if (HAL_CAN_ActivateNotification(&selected,notifications)!=HAL_OK) {
+        // 片側失敗でも公開済みポートを破棄し、起動した全バスを停止する。
         const auto previous=__get_PRIMASK();
         __disable_irq();
         __HAL_CAN_DISABLE_IT(&selected,notifications);
+        if(stopHandle) __HAL_CAN_DISABLE_IT(stopHandle,notifications);
         runtime.reset();
         __set_PRIMASK(previous);
+        for(auto* h:{stopHandle,&selected})
+            if(h && HAL_CAN_GetState(h)!=HAL_CAN_STATE_READY && HAL_CAN_Stop(h)!=HAL_OK)
+                rollbackFailed=true;
+    };
+    if (HAL_CAN_Start(&selected)!=HAL_OK ||
+        (stopHandle && HAL_CAN_Start(stopHandle)!=HAL_OK)) { rollback();return false; }
+    const auto mask=__get_PRIMASK();
+    __disable_irq();
+    runtime.emplace(selected,*can2,cfg);
+    __set_PRIMASK(mask);
+    // CAN2は受信・異常通知だけ。送信要求の所有者やスケジューラを設けない。
+    const auto receiveNotifications=notifications & ~CAN_IT_TX_MAILBOX_EMPTY;
+    if (HAL_CAN_ActivateNotification(&selected,notifications)!=HAL_OK ||
+        (stopHandle && HAL_CAN_ActivateNotification(stopHandle,receiveNotifications)!=HAL_OK)) {
         rollback();
         return false;
     }
@@ -257,7 +271,12 @@ extern "C" bool balancing_f446_bench_capture_irq(std::uint8_t bus)
         port.captureInterrupt(sixRuntime->clock.sample());
         return true;
     }
-    if (!runtime || runtime->bus!=bus) return false;
+    if (!runtime) return false;
+    if(bus==2u && runtime->stopPort){
+        runtime->stopPort->captureInterrupt(runtime->clock.sample());
+        return true;
+    }
+    if(runtime->bus!=bus) return false;
     runtime->port.captureInterrupt(runtime->clock.sample());
     return true;
 }

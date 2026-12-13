@@ -36,6 +36,8 @@ struct MotorBenchConfig {
     std::uint16_t pulseDurationMs{};
     std::uint64_t txTimeoutUs{};
     bool verified{};
+    // RS06単軸の専用CAN2停止受信を明示採用する場合だけtrue。
+    bool rs06Can2StopReceiver{};
 };
 struct MotorBenchSummary {
     BenchState state{BenchState::Disabled};
@@ -55,7 +57,8 @@ public:
      * @spec{BOARD-F446-001}
      */
     static bool validConfig(const MotorBenchConfig&) noexcept;
-    MotorBench(CanPort& exclusivePort,MotorBenchConfig config={}) noexcept;
+    MotorBench(CanPort& exclusivePort,MotorBenchConfig config={},
+               CanPort* exclusiveStopPort=nullptr) noexcept;
     MotorBench(const MotorBench&)=delete;
     MotorBench& operator=(const MotorBench&)=delete;
     /** @brief 初期停止確認と新規フィードバックを満たす場合のみ一回のパルスを要求。
@@ -100,6 +103,7 @@ private:
     void onCanTransmit(CanBus,TxToken,CanTxOutcome,std::uint64_t) noexcept override;
     void onCanPortStatus(CanBus,CanEventKind,std::uint64_t) noexcept override;
     CanPort& port_;
+    CanPort* stopPort_;
     MotorBenchConfig config_;
     CanTxScheduler scheduler_;
     CanRouter router_;
@@ -111,7 +115,7 @@ private:
     std::uint64_t requestedAt_{},pulseAt_{},serial_{};
     std::uint32_t txFailures_{};
     float output_{};
-    bool stopSent_{},busOff_{};
+    bool stopSent_{},busOff_{},stopBusOff_{};
 };
 /** @brief 試運転ビルド専用の停止確認ランタイム。起動時のみ。非ゼロ要求を公開しない。
  * @pre 通常Applicationは起動しない。両CANは初期化済み、未開始。
