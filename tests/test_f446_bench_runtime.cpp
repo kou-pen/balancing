@@ -21,7 +21,7 @@ std::array<CAN_FilterTypeDef,28> filters{};
 std::array<unsigned,2> notifications{};
 unsigned filterCalls{},startCalls{},stopCalls{};
 int failFilter=-1;
-bool failStart{},failNotification{},failRollback{},sixMode{};
+bool failStart{},failNotification{},failRollback{},sixMode{},rsStopMode{};
 int failStartBus=-1,failNotificationBus=-1;
 unsigned index(CAN_HandleTypeDef* h) { return h->Instance==&can1?0u:1u; }
 CAN_TypeDef& regs(unsigned bus) { return bus==1?can1:can2; }
@@ -263,6 +263,63 @@ void testWheelEstop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,bool fromPi) {
     }
     assert(startCalls==1 && !pending(1) && !notifications[0]);
 }
+void testRsStop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode) {
+    using namespace balancing::protocol;
+    auto cfg=rsCfg;cfg.rs06Can2StopReceiver=true;
+    auto invalid=wheelCfg;invalid.rs06Can2StopReceiver=true;
+    assert(!startCanBench(&h1,&h2,invalid));
+    rsStopMode=true;
+    if(!std::strcmp(mode,"--rs-estop-rollback")){
+        failFilter=14;assert(!startCanBench(&h1,&h2,cfg)&&startCalls==0);
+        failFilter=-1;failStartBus=1;
+        assert(!startCanBench(&h1,&h2,cfg)&&stopCalls==2);
+        assert(!canBenchSummary()&&!balancing_f446_bench_capture_irq(1)&&!balancing_f446_bench_capture_irq(2));
+        failStartBus=-1;failNotificationBus=1;
+        assert(!startCanBench(&h1,&h2,cfg)&&stopCalls==4);
+        assert(!notifications[0]&&!notifications[1]&&!canBenchSummary());
+        assert(!balancing_f446_bench_capture_irq(1)&&!balancing_f446_bench_capture_irq(2));
+        failNotificationBus=-1;
+        assert(startCanBench(&h1,&h2,cfg));
+        service(1);expectStop(1);
+        return;
+    }
+    assert(startCanBench(&h1,&h2,cfg));
+    assert(startCalls==2 && filterCalls==28 && notifications[0] && notifications[1]);
+    assert(!(notifications[1]&CAN_IT_TX_MAILBOX_EMPTY));
+    for(unsigned i=0;i<28;++i)
+        assert(filters[i].FilterActivation==((i<2||(i>=14&&i<16))?ENABLE:DISABLE));
+    for(unsigned i=0;i<2;++i){
+        const auto id=encodeId({0,DataType::Common,i?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
+        assert(id&&accepts(14+i,(*id<<3u)|4u)&&!accepts(14+i,(*id<<3u)|6u));
+        assert(!accepts(14+i,*id<<3u)&&!accepts(14+i,((*id^1u)<<3u)|4u));
+        assert(!accepts(14+i,(0x0880c402u<<3u)|4u)&&!accepts(14+i,0x201u<<21u));
+    }
+    const auto id=encodeId({0,DataType::Common,
+        !std::strcmp(mode,"--rs-estop-pi")?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
+    assert(id);
+    service(1);expectStop(1);
+    advance(100);finish(1);advance(100);freshReport(1);advance(1800);
+    service(2);assert(canBenchSummary()->state==BenchState::Idle);
+    advance(2000);
+    rx(2,*id,true,1);assert(balancing_f446_bench_capture_irq(2));
+    assert(operation(3,true)==BF446_BENCH_STARTED);expectDrive(1,3);
+    advance(100);finish(1);advance(100);freshReport(1,2);advance(1800);
+    service(4);assert(canBenchSummary()->state==BenchState::Pulsing);expectDrive(1);
+    advance(2000);
+    if(!std::strcmp(mode,"--rs-estop-busoff")) regs(2).ESR=CAN_ESR_BOFF;
+    else if(!std::strcmp(mode,"--rs-estop-rxlost")) regs(2).RF0R.flags=CAN_RF0R_FOVR0;
+    else rx(2,*id,true,0);
+    assert(balancing_f446_bench_capture_irq(2));
+    assert(operation(5,true)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Fault && regs(1).TSR.aborts);
+    assert(!pending(2));
+    regs(2).ESR=0;assert(balancing_f446_bench_capture_irq(2));
+    advance(100);finish(1,false);advance(100);freshReport(1,2);advance(1800);
+    assert(operation(6,true)==BF446_BENCH_REJECTED);expectStop(1);
+    advance(100);finish(1);advance(100);freshReport(1);advance(1800);
+    assert(operation(7,true)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Fault && !pending(2));
+}
 void testFilters(unsigned bus) {
     const auto first=bus==1?0u:14u;
     assert(filterCalls==14);
@@ -464,7 +521,7 @@ HAL_StatusTypeDef HAL_CAN_ActivateNotification(CAN_HandleTypeDef* h,std::uint32_
     assert(!canBenchSummary());
     if(i==0)rs();else rx(2,0x204,false);
     assert(balancing_f446_bench_capture_irq(i+1));
-    assert(balancing_f446_bench_capture_irq(2-i)==sixMode);
+    assert(balancing_f446_bench_capture_irq(2-i)==(sixMode||rsStopMode));
     assert(!canSixAxisBenchSummary());
     return failNotification||int(i)==failNotificationBus?HAL_ERROR:HAL_OK;
 }
@@ -481,6 +538,11 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strncmp(mode,"--rs-estop-",11)){
+        testRsStop(h1,h2,mode);
+        std::puts("PASS RS06 explicit CAN2 stop receiver and isolation");
+        return 0;
+    }
     if(!std::strncmp(mode,"--wheel-estop-",14)){
         testWheelEstop(h1,h2,!std::strcmp(mode,"--wheel-estop-pi"));
         std::puts("PASS wheel bench existing CAN2 ESTOP and no restart");
