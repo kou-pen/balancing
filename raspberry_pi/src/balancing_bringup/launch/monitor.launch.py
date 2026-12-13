@@ -25,6 +25,8 @@ def generate_launch_description():
     shutdown_requested = False
     test_mode = LaunchConfiguration("isolated_operation_test")
     stop_mode = LaunchConfiguration("physical_stop_only")
+    operation_mode = LaunchConfiguration("physical_operation")
+    physical_motion = LaunchConfiguration("physical_motion_verified")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -37,19 +39,23 @@ def generate_launch_description():
 
     def configure_bench(context):
         selection = BenchSelection.from_strings(*(LaunchConfiguration(n).perform(context) for n in bench_names))
-        if selection is not None and (IfCondition(test_mode).evaluate(context) or IfCondition(stop_mode).evaluate(context)):
+        if selection is not None and (IfCondition(test_mode).evaluate(context) or IfCondition(stop_mode).evaluate(context) or IfCondition(operation_mode).evaluate(context)):
             raise RuntimeError("bench monitor is incompatible with operation test")
         return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters)]
 
     def configure_stop(context):
-        interface = ""
-        if IfCondition(stop_mode).evaluate(context):
-            if IfCondition(test_mode).evaluate(context):
-                raise RuntimeError("physical stop and isolated operation test are exclusive")
-            interface = LaunchConfiguration("can_interface").perform(context)
-            if not interface:
-                raise RuntimeError("physical stop requires an explicit CAN interface")
-        return [SetLaunchConfiguration("stop_can_interface", interface)]
+        stop = IfCondition(stop_mode).evaluate(context)
+        operate = IfCondition(operation_mode).evaluate(context)
+        test = IfCondition(test_mode).evaluate(context)
+        if sum((stop, operate, test)) > 1:
+            raise RuntimeError("physical operation, stop-only and isolated test are exclusive")
+        if IfCondition(physical_motion).evaluate(context) and not operate:
+            raise RuntimeError("physical motion requires physical operation mode")
+        interface = LaunchConfiguration("can_interface").perform(context)
+        if (stop or operate) and not interface:
+            raise RuntimeError("physical operation requires an explicit CAN interface")
+        return [SetLaunchConfiguration("stop_can_interface", interface if stop else ""),
+                SetLaunchConfiguration("operation_can_interface", interface if operate else "")]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -171,6 +177,12 @@ def generate_launch_description():
                               description="Artificial full-path test in isolated vcan namespace only"),
         DeclareLaunchArgument("physical_stop_only", default_value="false", choices=["false", "true"],
                               description="Explicit stop-only ROS service; no drive commands or Web operation"),
+        DeclareLaunchArgument("physical_operation", default_value="false", choices=["false", "true"],
+                              description="Explicit typed physical CAN operation service; no raw sender"),
+        DeclareLaunchArgument("physical_motion_verified", default_value="false", choices=["false", "true"]),
+        DeclareLaunchArgument("physical_motion_max_speed_mps", default_value="0.0"),
+        DeclareLaunchArgument("physical_motion_max_yaw_rad_s", default_value="0.0"),
+        DeclareLaunchArgument("physical_motion_max_age_ms", default_value="0"),
         DeclareLaunchArgument("bench_motor", default_value="off", choices=["off", "c620", "rs06"]),
         *[DeclareLaunchArgument(name, default_value="") for name in bench_names[1:]],
         DeclareLaunchArgument("can_interface", default_value="",
@@ -202,6 +214,11 @@ def generate_launch_description():
                  **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
                  "stop_can_interface": ParameterValue(LaunchConfiguration("stop_can_interface"), value_type=str),
+                 "operation_can_interface": ParameterValue(LaunchConfiguration("operation_can_interface"), value_type=str),
+                 "physical_motion_verified": ParameterValue(physical_motion, value_type=bool),
+                 "physical_motion_max_speed_mps": ParameterValue(LaunchConfiguration("physical_motion_max_speed_mps"), value_type=float),
+                 "physical_motion_max_yaw_rad_s": ParameterValue(LaunchConfiguration("physical_motion_max_yaw_rad_s"), value_type=float),
+                 "physical_motion_max_age_ms": ParameterValue(LaunchConfiguration("physical_motion_max_age_ms"), value_type=int),
                  "enable_motion_test": ParameterValue(test_mode, value_type=bool),
                  # 人工試験用固定値。実機用上限ではない。
                  "motion_test_max_speed_mps": 1.0,

@@ -1,5 +1,6 @@
 #include "balancing/pi/OperationGate.hpp"
 #include "balancing/pi/MotionCandidate.hpp"
+#include "balancing/communication/can/RemoteControlCodec.hpp"
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <cmath>
 
@@ -45,34 +46,44 @@ static_assert(static_cast<unsigned>(Operation::EmergencyStop) == Operate::Reques
 using namespace std::chrono;
 
 namespace {
-// 停止専用SocketCAN送信口。任意CANフレームをROSトピックから受け付けない。
+// 型付き操作専用SocketCAN送信口。任意CANフレームをROSトピックから受け付けない。
 // 非ブロッキングで一度だけ引き渡す。kernel受付はTX完了・物理停止ではない。
-class StopCanSocket final {
+class OperationCanSocket final {
 public:
-    StopCanSocket()=default;
-    StopCanSocket(const StopCanSocket&)=delete;
-    StopCanSocket& operator=(const StopCanSocket&)=delete;
-    ~StopCanSocket() { if (fd_>=0) ::close(fd_); }
+    OperationCanSocket()=default;
+    OperationCanSocket(const OperationCanSocket&)=delete;
+    OperationCanSocket& operator=(const OperationCanSocket&)=delete;
+    ~OperationCanSocket() { if (fd_>=0) ::close(fd_); }
 
-    void open(const std::string& interface) {
+    void open(const std::string& interface,bool fullOperations) {
+        fullOperations_=fullOperations;
         const auto index=::if_nametoindex(interface.c_str());
-        if (!index) throw std::runtime_error("stop CAN interface not found");
+        if (!index) throw std::runtime_error("operation CAN interface not found");
         fd_=::socket(PF_CAN,SOCK_RAW|SOCK_NONBLOCK|SOCK_CLOEXEC,CAN_RAW);
-        if (fd_<0) throw std::runtime_error("stop CAN socket failed");
+        if (fd_<0) throw std::runtime_error("operation CAN socket failed");
         // 受信・応答照合は既存のkernel timestamp付き受信ノードが所有する。
         if (::setsockopt(fd_,SOL_CAN_RAW,CAN_RAW_FILTER,nullptr,0)<0)
-            throw std::runtime_error("stop CAN receive filter failed");
+            throw std::runtime_error("operation CAN receive filter failed");
         sockaddr_can addr{};
         addr.can_family=AF_CAN;
         addr.can_ifindex=static_cast<int>(index);
         if (::bind(fd_,reinterpret_cast<const sockaddr*>(&addr),sizeof(addr))<0)
-            throw std::runtime_error("stop CAN bind failed");
+            throw std::runtime_error("operation CAN bind failed");
     }
     bool enabled() const noexcept { return fd_>=0; }
+    bool fullOperations() const noexcept { return enabled() && fullOperations_; }
+    bool submitOperation(Operation op,std::uint8_t source,std::uint16_t id) const noexcept {
+        if (!fullOperations() && !isStopOperation(op)) return false;
+        const auto frame=operationFrame(op,source,id);
+        return frame && submit(*frame);
+    }
+    bool submitMotion(const CanFrame& frame) const noexcept {
+        // MotionCandidateが状態・時刻・数値上限を検査した結果だけを渡す。
+        return fullOperations() && protocol::decodeMotionCommand(frame).has_value() && submit(frame);
+    }
+private:
     bool submit(const CanFrame& frame) const noexcept {
-        if (!enabled() || !frame.extended ||
-            !(((frame.id==0x0440c802u || frame.id==0x0480c403u) && frame.dlc==2u) ||
-              (frame.id==0x0004fc01u && frame.dlc==0u))) return false;
+        if (!enabled() || !frame.extended || frame.dlc>8u) return false;
         can_frame raw{};
         raw.can_id=frame.id|CAN_EFF_FLAG;
         raw.len=frame.dlc;
@@ -80,18 +91,18 @@ public:
         // EAGAIN/ENOBUFS/切断を含む失敗は返すだけ。再送ループは設けない。
         return ::send(fd_,&raw,sizeof(raw),MSG_DONTWAIT)==static_cast<ssize_t>(sizeof(raw));
     }
-private:
     int fd_{-1};
+    bool fullOperations_{};
 };
 }
 
 
-/** @brief 通常は受信専用。明示停止モードまたは隔離試験で操作を受け付けるROSノード。
+/** @brief 通常は受信専用。明示物理操作・停止専用・隔離試験を排他で選ぶROSノード。
  * @spec{BOARD-PI-001}
  * @spec{PROTO-REMOTE-001}
  * @spec{PROTO-PWR-001}
  * @warning 受信元は同一Pi上のros2_socketcan、use_bus_time=trueを前提とする。
- * 試験用候補は実CAN送信に接続しない。ROSの時刻は物理安全機構ではない。
+ * 人工試験候補と物理送信は別経路。ROSの時刻は物理安全機構ではない。
  */
 class CanReceiveNode final : public rclcpp::Node {
 public:
@@ -110,13 +121,21 @@ public:
         stopMode.read_only=true;
         stopMode.description="Explicit stop-only SocketCAN interface; empty disables physical transmission.";
         const auto stopInterface=declare_parameter<std::string>("stop_can_interface","",stopMode);
+        stopMode.description="Explicit physical operation interface; empty disables non-stop physical transmission.";
+        const auto operationInterface=declare_parameter<std::string>("operation_can_interface","",stopMode);
         const bool enableMotion=declare_parameter<bool>("enable_motion_test",false,testMode);
-        if (!stopInterface.empty()) {
+        stopMode.description="Measured and explicitly approved physical motion limits.";
+        const bool physicalMotion=declare_parameter<bool>("physical_motion_verified",false,stopMode);
+        if (!stopInterface.empty() && !operationInterface.empty())
+            throw std::invalid_argument("physical operation and stop-only modes are exclusive");
+        if (physicalMotion && operationInterface.empty())
+            throw std::invalid_argument("physical motion requires physical operation mode");
+        if (!stopInterface.empty() || !operationInterface.empty()) {
             if (enableTestOperations || enableMotion)
-                throw std::invalid_argument("physical stop mode is exclusive with artificial tests");
-            stopSocket_.open(stopInterface);
+                throw std::invalid_argument("physical operation modes are exclusive with artificial tests");
+            operationSocket_.open(operationInterface.empty()?stopInterface:operationInterface,!operationInterface.empty());
         }
-        const bool enableOperations=enableTestOperations || stopSocket_.enabled();
+        const bool enableOperations=enableTestOperations || operationSocket_.enabled();
         responseAgeUs_ = enableOperations ? readAge("response_max_age_ms", 500) : 0;
         peer_ = PeerState({statusAgeUs_, responseAgeUs_});
         const auto start = clockPair();
@@ -137,7 +156,7 @@ public:
         right_ = create_publisher<msg::LegState>("robot/leg_right", observationQos);
         target_ = create_publisher<msg::ControlTarget>("robot/control_target", observationQos);
         // 試験候補のトピックは人工試験だけ。実停止モードでは任意フレームの
-        // publisherを作らず、同じ型付き操作サービスから停止だけを送る。
+        // publisherを作らず、同じ型付き操作サービスから送る。
         if (enableOperations) {
             if (enableTestOperations)
                 candidate_ = create_publisher<can_msgs::msg::Frame>("operation_frame_candidate",
@@ -149,17 +168,21 @@ public:
                     operate(*req, *res);
                 });
         }
-        // 速度候補は通常監視から分離し、明示した人工試験だけで購読・発行する。
-        if (enableMotion) {
-            const auto age = readAge("motion_max_age_ms", 100);
+        // 速度入力は人工試験または認定済み物理用途に限定する。通常監視では購読しない。
+        if (enableMotion || physicalMotion) {
+            const auto age = physicalMotion ? readAge("physical_motion_max_age_ms",0) : readAge("motion_max_age_ms",100);
             rcl_interfaces::msg::ParameterDescriptor limits;
             limits.read_only = true;
             limits.description = "Artificial test bounds only; zero disables candidates.";
-            const auto speed = declare_parameter<double>("motion_test_max_speed_mps", 0.0, limits);
-            const auto yaw = declare_parameter<double>("motion_test_max_yaw_rad_s", 0.0, limits);
+            if (physicalMotion) limits.description="Approved physical motion upper bounds; no default values.";
+            const auto speed = declare_parameter<double>(physicalMotion?"physical_motion_max_speed_mps":"motion_test_max_speed_mps", 0.0, limits);
+            const auto yaw = declare_parameter<double>(physicalMotion?"physical_motion_max_yaw_rad_s":"motion_test_max_yaw_rad_s", 0.0, limits);
+            if (physicalMotion && (!std::isfinite(speed) || speed<=0 || speed>std::numeric_limits<float>::max() ||
+                !std::isfinite(yaw) || yaw<=0 || yaw>std::numeric_limits<float>::max()))
+                throw std::invalid_argument("physical motion requires explicit positive finite limits");
             motion_.emplace(MotionCandidateConfig{age, speed, yaw}, start.steadyUs);
             motionMaxAgeUs_ = age;
-            motionOut_ = create_publisher<can_msgs::msg::Frame>("motion_frame_candidate", stateQos);
+            if (enableMotion) motionOut_ = create_publisher<can_msgs::msg::Frame>("motion_frame_candidate", stateQos);
             motionIn_ = create_subscription<geometry_msgs::msg::TwistStamped>(
                 "cmd_vel", stateQos,
                 [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr value) { motionInput(*value); });
@@ -345,7 +368,7 @@ private:
         if (publishObservation(*decoded, receivedUs, clock.steadyUs)) lastStampNs_[index] = stampNs;
     }
 
-    /** @brief 試験モードの操作受付。実機への送信完了や操作成立は返さない。
+    /** @brief 型付き操作受付。実機への送信完了や操作成立は返さない。
      * @spec{BOARD-PI-001}
      */
     void operate(const Operate::Request& req, Operate::Response& res) {
@@ -364,17 +387,21 @@ private:
             return;
         }
         const bool stop = isStopOperation(op);
-        if (stopSocket_.enabled() && !stop) {
+        if (operationSocket_.enabled() && !operationSocket_.fullOperations() && !stop) {
             res.detail="physical stop-only mode";
             return;
         }
         // 同時に一つの非停止要求だけを許可する。停止は旧要求の照合を取消す。
+        if (operationSocket_.fullOperations() && op==Operation::Arm && !motion_) {
+            res.detail="physical ARM requires approved motion input";
+            return;
+        }
         if (!stop && pending_) {
             res.detail = "operation pending";
             return;
         }
         // 停止はDDSの発見状態に依存させない。ただし候補の送達は保証しない。
-        if (!stop && (!candidate_ || candidate_->get_subscription_count() == 0)) {
+        if (!stop && !operationSocket_.fullOperations() && (!candidate_ || candidate_->get_subscription_count() == 0)) {
             res.detail = "no test candidate consumer";
             return;
         }
@@ -403,12 +430,26 @@ private:
         // publish()の成功はテストトピックへの引渡しだけ。実CANのTX完了ではない。
         // 実送信はROSフレームトピックを通さない。高速応答を失わないよう
         // 送信直前を照合境界とし、kernel受付後にのみ要求を登録する。
-        const auto beforeSend=clockPair();
+        const auto beforeSend=operationSocket_.enabled()?checkedClock():clockPair();
+        // 非停止の物理操作は送信前に最新鮮度と照合枠を再検査する。
+        // 送信済みなのに照合不能となる要求を先に排除し、送信失敗時は登録しない。
+        std::optional<PeerState> prepared{};
+        if (operationSocket_.fullOperations() && !stop) {
+            if (const auto reason=operationRejection(op,req.source,peer_.snapshot(beforeSend.steadyUs))) {
+                res.detail=reason;
+                return;
+            }
+            prepared=peer_;
+            if (!numbered || !prepared->trackSubmitted(*frame,beforeSend.steadyUs)) {
+                res.detail="operation response tracking unavailable";
+                return;
+            }
+        }
         try {
-            if (stopSocket_.enabled()) {
-                if (!stopSocket_.submit(*frame)) {
+            if (operationSocket_.enabled()) {
+                if (!operationSocket_.submitOperation(op,req.source,id)) {
                     invalidate(checkedClock());
-                    res.detail="stop CAN kernel submission failed";
+                    res.detail="operation CAN kernel submission failed";
                     publishStatus(clockPair().steadyUs);
                     return;
                 }
@@ -420,26 +461,28 @@ private:
             res.detail = e.what();
             return;
         }
-        // 試験候補は引渡し後、実停止はsend直前の時刻を照合境界にする。
+        // 試験候補は引渡し後、物理送信はsend直前の時刻を照合境界にする。
         // 壁時計補正は次のcheckedClockで失効させる。
         // 枯渇後の停止は照合登録しない。再利用番号で古い応答を拾わないため。
-        const auto submitted = stopSocket_.enabled() ? beforeSend : clockPair();
-        const bool tracked = numbered && peer_.trackSubmitted(*frame, submitted.steadyUs);
+        const auto submitted = operationSocket_.enabled() ? beforeSend : clockPair();
+        const bool tracked = prepared.has_value() ||
+            (numbered && peer_.trackSubmitted(*frame, submitted.steadyUs));
+        if (prepared) peer_=*prepared;
         if (tracked) {
             pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
             res.request_id = id;
-            res.detail = stopSocket_.enabled() ? "stop CAN kernel submitted; not TX completion" : "test candidate submitted";
+            res.detail = operationSocket_.enabled() ? "operation CAN kernel submitted; not TX completion" : "test candidate submitted";
         } else if (stop) {
             res.submission = Operate::Response::SUBMITTED_UNTRACKED;
-            res.detail = stopSocket_.enabled() ? "stop CAN kernel submitted without response tracking" : "test candidate submitted without response tracking";
+            res.detail = operationSocket_.enabled() ? "operation CAN kernel submitted without response tracking" : "test candidate submitted without response tracking";
         } else {
             // 通常は事前検査・単一executor・未使用番号で到達しない。
             // 既に引渡した候補をREJECTEDと偽らず、照合不能の終端を一回通知する。
             pending_ = PendingOperation{op, id, submitted.steadyUs, req.correlation_id};
             res.submission = Operate::Response::SUBMITTED;
             res.request_id = id;
-            res.detail = "test candidate submitted; response tracking failed";
+            res.detail = operationSocket_.enabled() ? "operation CAN kernel submitted; response tracking failed" : "test candidate submitted; response tracking failed";
             finishOperation(msg::OperationResult::TRANSPORT_ERROR);
             invalidate(submitted);
         }
@@ -457,7 +500,7 @@ private:
             s.power->value.faultBits == 0 && s.robot->value.faultBits == 0 &&
             s.robot->value.source == protocol::WireInputSource::CanRemote &&
             s.robot->value.state != protocol::WireRobotState::Fault &&
-            motionOut_->get_subscription_count() != 0;
+            (operationSocket_.fullOperations() || (motionOut_ && motionOut_->get_subscription_count() != 0));
         const auto state = ready ? std::optional<protocol::WireRobotState>{s.robot->value.state}
                                  : std::nullopt;
         if (!state || state != motionState_) motion_->invalidate(clock.steadyUs);
@@ -486,7 +529,16 @@ private:
         const auto frame = motion_->accept({clock.steadyUs - age, linear.x, angular.z},
                                            peer_.snapshot(clock.steadyUs), clock.steadyUs);
         if (!frame) return;
-        // 候補のstampは入力生成時刻のまま。実CAN送信・周期再送は行わない。
+        // 物理用途では生成直後に一回だけ引き渡す。旧指令を周期再送しない。
+        if (operationSocket_.fullOperations()) {
+            if (!operationSocket_.submitMotion(*frame)) {
+                invalidate(checkedClock());
+                publishStatus(clockPair().steadyUs);
+                RCLCPP_ERROR(get_logger(),"motion CAN kernel submission failed");
+            }
+            return;
+        }
+        // 人工候補のstampは入力生成時刻のまま。
         can_msgs::msg::Frame candidate;
         candidate.header.stamp = stamp;
         candidate.id = frame->id;
@@ -585,7 +637,7 @@ private:
     std::int64_t lastMotionStampNs_{};
     rclcpp::Publisher<can_msgs::msg::Frame>::SharedPtr motionOut_;
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr motionIn_;
-    StopCanSocket stopSocket_;
+    OperationCanSocket operationSocket_;
     PeerState peer_;
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
