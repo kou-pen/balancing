@@ -309,7 +309,8 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                  "--six-axis-start-fault","--six-axis-input-boundary","--six-axis-permit-loss",
                  "--single-watchdog-start-rs","--single-watchdog-start-wheel","--single-watchdog-active-wheel",
                  "--wheel-estop-pi","--wheel-estop-f303",
-                 "--rs-estop-pi","--rs-estop-f303","--rs-estop-busoff","--rs-estop-rxlost","--rs-estop-rollback"):
+                 "--rs-estop-pi","--rs-estop-f303","--rs-estop-busoff","--rs-estop-rxlost","--rs-estop-rollback",
+                 "--single-permit-rs","--single-permit-rs-enable","--single-permit-wheel","--single-permit-no-iwdg","--single-permit-frozen"):
         subprocess.run([str(executable),mode], check=True, cwd=ROOT, timeout=30)
 
 for test, extra_sources in [

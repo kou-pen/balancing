@@ -52,8 +52,8 @@ void expectStop(unsigned bus) {
 }
 // 生成mainと同じC ABIへ人工操作を渡す。物理入力は接続しない。
 bool operationAccepted{};
-BF446_BenchResult service(std::uint32_t seq,bool start=false,bool stop=false,float output=0.0f) {
-    const auto result=balancing_f446_bench_service(seq,start,stop,output);
+BF446_BenchResult service(std::uint32_t seq,bool start=false,bool stop=false,float output=0.0f,bool permit=true) {
+    const auto result=balancing_f446_bench_service(seq,permit,start,stop,output);
     // Simulate the mailbox ownership bit which hardware changes on TXRQ.
     for (unsigned bus:{1u,2u}) for (unsigned i=0;i<3;++i)
         if (regs(bus).sTxMailBox[i].TIR&CAN_TI0R_TXRQ)
@@ -91,8 +91,13 @@ void freshReport(unsigned bus,unsigned mode=0) {
     if(bus==1) rs(11,0xfd,mode); else rx(2,0x204,false);
     assert(balancing_f446_bench_capture_irq(bus));
 }
+void startTestWatchdog() {
+    balancing_f446_watchdog_capture_reset_flags();
+    assert(startF446Watchdog({true,true,32,499})==BF446_WATCHDOG_STARTED);
+}
 void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool faultMode) {
     assert(startCanBench(&h1,&h2,bus==1?rsCfg:wheelCfg));
+    startTestWatchdog();
     unsigned seq=1;
     operation(seq,true);assert(!operationAccepted);expectStop(bus);
     advance(2000);operation(++seq,true);assert(!operationAccepted);expectStop(bus);
@@ -178,6 +183,50 @@ void testOperation(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool
     assert(canBenchSummary()->state==BenchState::Fault);
     assert(!pending(3-bus));
 }
+void testSinglePermit(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode) {
+    const bool rs=!std::strcmp(mode,"--single-permit-rs") ||
+                  !std::strcmp(mode,"--single-permit-rs-enable");
+    const unsigned bus=rs?1u:2u;
+    const bool noWatchdog=!std::strcmp(mode,"--single-permit-no-iwdg");
+    const bool frozen=!std::strcmp(mode,"--single-permit-frozen");
+    assert(startCanBench(&h1,&h2,rs?rsCfg:wheelCfg));
+    if(frozen) DBGMCU->APB1FZ=DBGMCU_APB1_FZ_DBG_IWDG_STOP;
+    if(!noWatchdog) startTestWatchdog();
+    assert(service(1,true,false,.1f,true)==BF446_BENCH_REJECTED);expectStop(bus);
+    advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+    assert(service(2,true,false,.1f,false)==BF446_BENCH_REJECTED);
+    assert(canBenchSummary()->state==BenchState::Idle);
+    if(pending(bus)){advance(100);finish(bus);advance(1900);}else advance(2000);
+    freshReport(bus);
+    const auto result=service(3,true,false,.1f,true);
+    if(noWatchdog||frozen){
+        assert(result==BF446_BENCH_REJECTED);
+        assert(canBenchSummary()->state==BenchState::Idle);
+        expectStop(bus);return;
+    }
+    assert(result==BF446_BENCH_STARTED);
+    expectDrive(bus,rs?3:1);
+    unsigned seq=3;
+    if(rs && std::strcmp(mode,"--single-permit-rs-enable")){
+        advance(100);finish(bus);advance(100);freshReport(bus,2);advance(1800);
+        service(++seq);expectDrive(bus);
+        assert(canBenchSummary()->state==BenchState::Pulsing);
+    }
+    advance(2000);
+    // 許可は保持されない。開始との競合でも旧有効化/駆動を撤回。
+    const bool simultaneousStop=!std::strcmp(mode,"--single-permit-rs-enable");
+    assert(service(++seq,true,simultaneousStop,.1f,false)==
+           (simultaneousStop?BF446_BENCH_STOP_REQUESTED:BF446_BENCH_REJECTED));
+    assert(canBenchSummary()->state==BenchState::Fault && regs(bus).TSR.aborts);
+    advance(100);finish(bus,false);advance(100);freshReport(bus,rs?2:0);advance(1800);
+    assert(service(++seq,true,false,.1f,true)==BF446_BENCH_REJECTED);
+    expectStop(bus);
+    advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+    assert(service(++seq,true,true,.1f,false)==BF446_BENCH_STOP_REQUESTED);
+    assert(canBenchSummary()->state==BenchState::Fault);
+    if(pending(bus))expectStop(bus);
+    assert(!pending(3-bus));
+}
 void testSingleWatchdog(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,unsigned bus,bool activeFailure) {
     // 認定フラグは人工HAL内だけ。既存IWDGの更新失敗を注入する。
     balancing_f446_watchdog_capture_reset_flags();
@@ -234,6 +283,7 @@ void testWheelEstop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,bool fromPi) {
     const auto id=encodeId({0,DataType::Common,fromPi?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
     assert(id);
     assert(startCanBench(&h1,&h2,wheelCfg));
+    startTestWatchdog();
     service(1);expectStop(2);
     advance(100);finish(2);advance(100);freshReport(2);advance(1800);
     service(2);expectStop(2);
@@ -284,6 +334,7 @@ void testRsStop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode) {
         return;
     }
     assert(startCanBench(&h1,&h2,cfg));
+    startTestWatchdog();
     assert(startCalls==2 && filterCalls==28 && notifications[0] && notifications[1]);
     assert(!(notifications[1]&CAN_IT_TX_MAILBOX_EMPTY));
     for(unsigned i=0;i<28;++i)
@@ -546,6 +597,11 @@ int main(int argc,char** argv) {
     if(!std::strncmp(mode,"--wheel-estop-",14)){
         testWheelEstop(h1,h2,!std::strcmp(mode,"--wheel-estop-pi"));
         std::puts("PASS wheel bench existing CAN2 ESTOP and no restart");
+        return 0;
+    }
+    if(!std::strncmp(mode,"--single-permit-",16)){
+        testSinglePermit(h1,h2,mode);
+        std::puts("PASS single-axis external permit and watchdog boundary");
         return 0;
     }
     if(!std::strncmp(mode,"--single-watchdog-",18)){
