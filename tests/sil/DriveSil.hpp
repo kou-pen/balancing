@@ -19,6 +19,7 @@ struct DriveSilProfile {
     ArmTimeoutConfig arm{};
     SequenceInterlocks interlocks{};
     DriveSilConfig tx{};
+    unsigned failCompositionAfterDriveFrames{}; // 0: 無効。ホスト故障注入のみ
 };
 /** @brief 模擬CAN起動前の一回限りのSIL設定。
  * @spec{BOARD-F446-001}

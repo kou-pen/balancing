@@ -452,6 +452,7 @@ int main(int argc, char** argv)
         const bool stale=std::strcmp(argv[1],"--drive-sil-stale")==0;
         const bool rsTimeout=std::strcmp(argv[1],"--drive-sil-rs-timeout")==0;
         const bool txError=std::strcmp(argv[1],"--drive-sil-tx-error")==0;
+        const bool composeError=std::strcmp(argv[1],"--drive-sil-compose-error")==0;
         const bool estop=std::strcmp(argv[1],"--drive-sil-estop")==0;
         const bool invalid=std::strcmp(argv[1],"--drive-sil-invalid")==0;
         const bool invalidRsDeadline=std::strcmp(argv[1],"--drive-sil-invalid-rs-deadline")==0;
@@ -516,6 +517,7 @@ int main(int argc, char** argv)
         if (invalidWheelDeadline) p.tx.c620TxTimeoutUs=0;
         p.communication.allowWheelReferenceReset=reference || referenceActive;
         assert(!resetApplicationWheelReference());
+        if (composeError) p.failCompositionAfterDriveFrames=6;
         assert(initializeDriveSil(p));
         assert(!resetApplicationWheelReference());
         expectSelfDefinedCan2=true;
@@ -1184,6 +1186,20 @@ int main(int argc, char** argv)
             rsCount+=c.torque; wheelCount+=c.current;
         }
         assert(rsCount==12 && wheelCount==6);
+        if (composeError) {
+            // 直前の全軸指令は正常。生成境界が停止用要求も含めて故障しても、
+            // 独立した4軸Type4と両輪ゼロが同周期に成立することを確認する。
+            pre(26000,true);rx(*encodeMotionCommand({0.3f,0.1f}));
+            res=tick(26000);
+            assert(res.outputInhibited);
+            c=drain();assert(c.stop==4 && c.zero==1 && c.current==0 && c.torque==0);
+            pre(28000,false);res=tick(28000);
+            assert(res.control.sequence.state==RobotState::Fault && res.outputInhibited);
+            assert(!res.control.motorCommandPreview);
+            c=drain();assert(c.zero==1 && c.current==0 && c.torque==0 && c.enable==0);
+            std::puts("PASS: six-axis composer failure cannot suppress independent stop output");
+            return 0;
+        }
         if (referenceActive) {
             DWT->CYCCNT+=168u;
             assert(!resetApplicationWheelReference());

@@ -276,6 +276,7 @@ add_test(NAME balancing_f446_drive_sil_invalid_rs_deadline_tests COMMAND balanci
 add_test(NAME balancing_f446_drive_sil_invalid_wheel_deadline_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-wheel-deadline)
 add_test(NAME balancing_f446_drive_sil_invalid_model_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-model)
 add_test(NAME balancing_f446_drive_sil_estop_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-estop)
+add_test(NAME balancing_f446_drive_sil_compose_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-compose-error)
 add_test(NAME balancing_f446_drive_sil_tx_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-tx-error)
 add_test(NAME balancing_f446_drive_sil_rs_timeout_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-rs-timeout)
 add_test(NAME balancing_f446_drive_sil_stale_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-stale)
