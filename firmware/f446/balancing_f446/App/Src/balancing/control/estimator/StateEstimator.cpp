@@ -55,6 +55,24 @@ StateEstimator::StateEstimator(const StateEstimatorConfig& config,ControlDomain 
                                      range.lowerRad < range.upperRad;
         }
     }
+    // 包絡の直積全体の衝突確認と実測停止余裕は起動設定の責務。
+    // 片軸だけ確認済みでは全機構のSafeを作らない。
+    const auto& env=config_.mechanism;
+    mechanismValid_=domain_==ControlDomain::Physical && env.verified &&
+        env.maxObservationAgeUs>0 && config_.jointRanges.has_value();
+    if (mechanismValid_) {
+        for (unsigned axis=0;axis<4;++axis) {
+            const auto& r=(*config_.jointRanges)[axis];
+            const auto margin=env.stopTravelRad[axis];
+            const auto speed=env.maxJointSpeedRadS[axis];
+            mechanismValid_ &= jointRangeValid_[axis] && legCalibValid_[axis/2] &&
+                legGeomValid_[axis/2] && std::isfinite(margin) && margin>0 &&
+                std::isfinite(speed) && speed>0 &&
+                std::isfinite(r.lowerRad+margin) && std::isfinite(r.upperRad-margin) &&
+                r.lowerRad+margin<r.upperRad-margin &&
+                r.lowerRad+margin>r.lowerRad && r.upperRad-margin<r.upperRad;
+        }
+    }
 }
 
 std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
@@ -206,6 +224,37 @@ JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& m
     // 他の軸の観測が欠けていても、成立済みの範囲外は隠さない。
     // 範囲内は衝突・制動余裕や全体機構安全の証明ではない。
     return complete ? JointRangeResult::Within : JointRangeResult::Unverified;
+}
+
+MechanismSafety StateEstimator::checkMechanismSafety(const MotorFeedbackSnapshot& motors) const noexcept
+{
+    // 既存角度範囲の逸脱は包絡が未認定でも拒否する。
+    if (checkJointRanges(motors)==JointRangeResult::Outside) return MechanismSafety::Unsafe;
+    if (!mechanismValid_) return MechanismSafety::Unverified;
+    const auto& env=config_.mechanism;
+    bool complete=true;
+    for (unsigned axis=0;axis<4;++axis) {
+        const auto& fb=motors.rs06[axis];
+        if (!fb.fresh || !fb.latest || fb.latest->receivedAtUs>motors.sampledAtUs ||
+            motors.sampledAtUs-fb.latest->receivedAtUs>env.maxObservationAgeUs) {
+            complete=false;
+            continue;
+        }
+        // 推定や逆運動学に依存せず、生モータ角を非正規化の校正座標へ変換。
+        const auto q=LegKinematics::motorAngleToJoint(config_.legs[axis/2].motor,
+                                                     axis%2,fb.latest->report.angleRad);
+        const auto rate=legScale_[axis/2][axis%2]*fb.latest->report.velocityRadPerSec;
+        if (!q) { complete=false; continue; }
+        const auto& r=(*config_.jointRanges)[axis];
+        const float margin=env.stopTravelRad[axis];
+        // 停止までの移動方向は制御・外力で変わり得るので両端に余裕を取る。
+        // 端の等号も停止余裕消失として拒否。既知の逸脱を他軸欠測で隠さない。
+        if (*q<=r.lowerRad+margin || *q>=r.upperRad-margin)
+            return MechanismSafety::Unsafe;
+        if (!std::isfinite(rate)) { complete=false; continue; }
+        if (std::fabs(rate)>env.maxJointSpeedRadS[axis]) return MechanismSafety::Unsafe;
+    }
+    return complete?MechanismSafety::Safe:MechanismSafety::Unverified;
 }
 
 void StateEstimator::reset() noexcept

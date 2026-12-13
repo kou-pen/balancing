@@ -82,6 +82,15 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
              decision.interlocks.mechanism==MechanismSafety::Safe)
         decision.interlocks.mechanism=MechanismSafety::Unverified;
 
+    // 実機用途では認定済み停止包絡を独立に要求する。上位のSafeを
+    // そのまま採用せず、外部Unsafeは包絡内でも拒否する。
+    // SILの人工interlockは既存のまま。未認定包絡で非ゼロ指令は成立しない。
+    if (estimator_.isPhysical()) {
+        const auto safety=estimator_.checkMechanismSafety(input.observations.motors);
+        if (decision.interlocks.mechanism!=MechanismSafety::Unsafe)
+            decision.interlocks.mechanism=safety;
+    }
+
     const auto before = sequence_.state();
     if (before == RobotState::Fault && decision.operations.clearFault) {
         // 解除は非駆動への遷移。推定・校正・機構安全は次のARMで検査する。
