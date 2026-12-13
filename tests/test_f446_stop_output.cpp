@@ -403,6 +403,76 @@ int main(int argc,char** argv){
     tick(3);
     assert(!pending(1)&&pending(2)==1 && summary().zeroSent==2);
     for(const auto& status:summary().rs06) assert(!status.stopPending && !status.disableConfirmed);
+    if (!std::strcmp(mode,"--six-axis-endurance")) {
+        // 10秒の連続模擬通信。RS06は4ms、C620は2msごとに異なる値を
+        // IRQから回収する。通常FWの停止専用経路は常に0x200ゼロのみ。
+        // 周期・IDはホストfixtureであり、実機の送信設定ではない。
+        std::array<std::uint64_t,6> stamps{};
+        std::array<unsigned,6> raw{};
+        const auto initial=summary().zeroSent;
+        for(unsigned n=4;n<5004;++n){
+            advance(100);finish(1);finish(2);
+            unsigned spent=100;
+            if(n%2==0){
+                for(unsigned i=0;i<4;++i){
+                    advance(10);spent+=10;stamps[i]=*observationClockUs();
+                    raw[i]=0x7000u+((n+i*257u)%4096u);
+                    const auto id=(2u<<24)|((11u+i)<<8)|0x5au;
+                    const auto low=(raw[i]>>8)|((raw[i]&255u)<<8)|0x00800000u;
+                    can1.sFIFOMailBox[0]={(id<<3)|CAN_RI0R_IDE,8,low,0x2c010080u};
+                    can1.RF0R.count=1;assert(irq(1));
+                }
+            }
+            for(unsigned i=0;i<2;++i){
+                advance(10);spent+=10;stamps[4+i]=*observationClockUs();
+                raw[4+i]=(1000u+n+i*2048u)%8192u;
+                const auto low=(raw[4+i]>>8)|((raw[4+i]&255u)<<8)|0x01000000u;
+                can2.sFIFOMailBox[0]={(0x201u+i)<<21,8,low,0x001e0000u};
+                can2.RF0R.count=1;assert(irq(2));
+            }
+            tick(n,true,2000-spent);
+            const auto snap=motorObservation();
+            assert(snap);
+            for(unsigned i=0;i<4;++i){
+                const auto& a=snap->motors.rs06[i];
+                assert(a.latest&&a.fresh&&a.latest->receivedAtUs==stamps[i]);
+                assert(a.latest->report.motorId==11u+i);
+                const double expected=(double(raw[i])/65535.*2.-1.)*12.566370614359172;
+                assert(std::abs(a.latest->report.angleRad-expected)<1e-5);
+                assert(summary().rs06[i].disableConfirmed);
+            }
+            for(unsigned i=0;i<2;++i){
+                const auto& a=snap->motors.c620[i];
+                assert(a.latest&&a.fresh&&a.latest->receivedAtUs==stamps[4+i]);
+                assert(a.latest->report.motorId==1u+i&&a.latest->report.encoderRaw==raw[4+i]);
+                assert(!a.position);
+            }
+            const auto o=applicationObservation();
+            assert(o&&o->cycle&&o->cycle->sequence.state==RobotState::Disarmed);
+            assert(o->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+            assert(!o->cycle->motorCommandPreview&&!o->cycle->estimate);
+            assert(!pending(1)&&pending(2)==1);
+            assert(summary().zeroSent==initial+n-3);
+        }
+        // 6軸通信が続いた後でCAN1 RX欠落を注入。正常な後続報告で
+        // 異常を隠さずFAULT保持、車輪ゼロを継続。物理停止は証明しない。
+        advance(100);finish(2);
+        can1.RF0R.flags=CAN_RF0R_FOVR0;assert(irq(1));
+        tick(5004,true,1900);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        assert(pending(2)==1);
+        advance(100);finish(1);finish(2);
+        tick(5005,true,1900);
+        advance(100);finish(1);finish(2);
+        advance(100);
+        for(unsigned id=11;id<=14;++id)resetReport(id);
+        tick(5006,true,1800);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        assert(applicationObservation()->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!applicationObservation()->cycle->motorCommandPreview&&pending(2)==1);
+        std::puts("PASS: 5000 stop-only cycles, six-axis independent RX, zero delivery, RX-loss fault");
+        return 0;
+    }
     if (!std::strcmp(mode,"--six-axis-observation")) {
         // 実機のID・角度・通信周期は未確認。ここでは通常FWの停止専用
         // 経路で6軸を同時期に観測し、異なる報告を混同しないことを検証する。
