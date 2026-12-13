@@ -26,6 +26,7 @@ typedef enum {
 BF446_BenchResult balancing_f446_bench_service(uint32_t sequence,bool start,bool stop,float output);
 /** @brief 6軸選択時専用の周期入力。permitは毎周期の外部安全条件。
  * @note outputは6要素。startなしでは参照しない。停止優先、保持・再生しない。
+ * 開始応答は周期終了時も有効化中の場合だけSTARTED。駆動成立を意味しない。
  * @spec{BEHAV-001}
  */
 BF446_BenchResult balancing_f446_six_axis_bench_service(uint32_t sequence,bool permit,

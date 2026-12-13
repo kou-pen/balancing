@@ -52,6 +52,10 @@ public:
     BenchOperationResult poll(std::uint64_t nowUs,bool permit=false,
                               SixAxisBenchOperation operation={}) noexcept;
     void fault() noexcept;
+    /** @brief 主ループで現在状態を取得する。操作応答の最終判定に使用。
+     * @spec{BEHAV-001}
+     */
+    BenchState state() const noexcept { return state_; }
     SixAxisBenchSummary summary(std::uint64_t nowUs) const noexcept;
 private:
     bool active() const noexcept;

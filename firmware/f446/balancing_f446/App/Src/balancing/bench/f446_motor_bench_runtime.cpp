@@ -229,7 +229,12 @@ BenchOperationResult serviceCanSixAxisBench(std::uint32_t sequence,bool permit,S
             if(wd.configured && !r.watchdog.refresh(*proof)) r.bench.fault();
         }
     }
-    return rejected?BenchOperationResult::Rejected:result;
+    // pollが開始を受理しても、同一周期の処理時間・IWDG異常でFAULTに
+    // なり得る。最終状態が有効化中でなければ開始成功を返さない。
+    // 停止要求の応答と既存の駆動禁止・停止処理は変更しない。
+    const bool startFailed=result==BenchOperationResult::Started &&
+        r.bench.state()!=BenchState::Enabling;
+    return (rejected||startFailed)?BenchOperationResult::Rejected:result;
 }
 }
 extern "C" bool balancing_f446_bench_start(CAN_HandleTypeDef* c1,CAN_HandleTypeDef* c2)
