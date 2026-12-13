@@ -44,6 +44,11 @@ class OperationTest:
         # 終端がサービス応答より先に到着する場合に限り、短時間保持する。
         self._early = deque(maxlen=32)
 
+    @property
+    def scope(self):
+        """起動時に固定した操作範囲。ROS状態の取得とは分離する。"""
+        return self._scope
+
     def snapshot(self):
         with self._lock:
             return {"enabled": True, "scope": self._scope, "allowed_operations": sorted(self._allowed),

@@ -78,14 +78,15 @@ def create_app(state, recorder, operation=None, manual_input=None, *, allow_lan=
     """状態取得・記録受付・明示試験モードの操作受付。"""
     if bench is not None and six_axis is not None:
         raise ValueError("single and six-axis observation are exclusive")
+    # LAN禁止を先に判定し、操作オブジェクトを参照する前に拒否する。
+    if allow_lan and (operation is not None or manual_input is not None):
+        raise ValueError("test controls require loopback")
     bench_view = bench is not None or six_axis is not None
-    bench_estop = operation is not None and operation.snapshot().get("scope") == "bench_estop"
+    bench_estop = getattr(operation, "scope", None) == "bench_estop"
     if bench_view and (manual_input is not None or (operation is not None and not bench_estop)):
         raise ValueError("bench observation is incompatible with operation tests")
     if bench_estop and not bench_view:
         raise ValueError("bench ESTOP requires a bench observation")
-    if allow_lan and (operation is not None or manual_input is not None):
-        raise ValueError("test controls require loopback")
     if motion_limits is not None and (manual_input is None or operation is None or
                                       operation.snapshot().get("scope") != "robot"):
         raise ValueError("physical motion requires explicit robot operation and manual input")
