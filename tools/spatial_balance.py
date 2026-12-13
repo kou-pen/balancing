@@ -36,9 +36,31 @@ class SpatialConfig:
     terrain: str="flat"
 
 # 滑らかな高さ場。振幅・波長・傾斜は人工候補で、実路面計測値ではない。
-TERRAINS=("flat","uphill","downhill","cross_slope","rough","ramp")
+TERRAINS=("flat","uphill","downhill","cross_slope","rough","ramp","arena")
+
+# 中心(x,y)、半幅(x,y)、高さ、起伏モード。C++高速版との一致はテストする。
+ARENA_ZONES=((1.65,0.,1.2,.85,.11,0), (0.,1.65,.85,1.2,.11,0),
+             (-1.65,0.,1.1,.85,.012,1), (0.,-1.65,1.0,1.1,.07,2),
+             (2.,2.,.8,.8,.045,0))
+
+def arena_height_gradient(x,y):
+    h=hx=hy=0.
+    for cx,cy,wx,wy,amp,mode in ARENA_ZONES:
+        u,v=(x-cx)/wx,(y-cy)/wy
+        if abs(u)>=1 or abs(v)>=1: continue
+        # C2連続の局所窓。スポーン近傍は平面。
+        a,b=(1-u*u)**3,(1-v*v)**3
+        da,db=-6*u*(1-u*u)**2/wx,-6*v*(1-v*v)**2/wy
+        if mode==1:
+            k,l=2*math.pi/.55,2*math.pi/.74
+            f=math.sin(k*x)*math.cos(l*y+.45);fx=k*math.cos(k*x)*math.cos(l*y+.45);fy=-l*math.sin(k*x)*math.sin(l*y+.45)
+        elif mode==2: f,fx,fy=u,1/wx,0.
+        else: f,fx,fy=1.,0.,0.
+        h+=amp*a*b*f;hx+=amp*b*(da*f+a*fx);hy+=amp*a*(db*f+b*fy)
+    return h,hx,hy
 def terrain_height_gradient(kind,x,y):
     if kind=="flat": return 0.,0.,0.
+    if kind=="arena": return arena_height_gradient(x,y)
     if kind in ("uphill","downhill"):
         k=math.tan(math.radians(8))*(1 if kind=="uphill" else -1)
         return k*x,k,0.
@@ -398,7 +420,7 @@ class Controller:
         self.queues=[deque([self.held[i]]*(3 if i<4 else 2)) for i in range(6)]
         self.tick=0
 
-    def command(self,s,speed,yaw_rate,fraction=0.,enabled=True):
+    def command(self,s,speed,yaw_rate,fraction=0.,enabled=True,design_override=None):
         p=self.p;q,v=s[:N],s[N:]
         heading=np.array([math.cos(q[YAW]),math.sin(q[YAW])])
         lateral=np.array([-heading[1],heading[0]])
@@ -414,6 +436,8 @@ class Controller:
         ref=(1-a)*base["reference"]+a*top["reference"]
         gain=(1-a)*base["gain"]+a*top["gain"]
         feed=(1-a)*base["input"]+a*top["input"]
+        if design_override is not None:
+            ref,gain,feed=design_override
         x=np.r_[error,yaw_error,q[PITCH]-ref[PITCH],q[AL:AR+1]-ref[AL:AR+1],q[LL:LR+1]-ref[LL:LR+1],
                  heading@v[:2]-speed,lateral@v[:2],v[YAW]-yaw_rate,v[PITCH],
                  v[AL:AR+1],v[LL:LR+1]]

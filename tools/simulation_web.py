@@ -9,6 +9,7 @@ from pathlib import Path
 from physical_candidate import DEFAULTS, calculate
 from gain_schedule import DEFAULT_SCHEDULE, calculate_schedule
 from spatial_balance import simulate, SCENARIOS
+from spatial_live import LIVE
 
 PAGE=Path(__file__).with_name("simulation_web.html")
 # 計算は同時1件に制限するが、静的ファイルの応答を塞がない。
@@ -36,14 +37,16 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/": self.send(200,PAGE.read_bytes(),"text/html; charset=utf-8")
         elif path=="/realtime": self.send(200,PAGE.with_name("realtime_balance.html").read_bytes(),"text/html; charset=utf-8")
         elif path=="/realtime_balance.js": self.send(200,PAGE.with_name("realtime_balance.js").read_bytes(),"text/javascript; charset=utf-8")
-        elif path=="/spatial": self.send(200,PAGE.with_name("spatial_balance.html").read_bytes(),"text/html; charset=utf-8")
+        elif path=="/spatial": self.send(200,PAGE.with_name("spatial_live.html").read_bytes(),"text/html; charset=utf-8")
+        elif path=="/spatial/replay": self.send(200,PAGE.with_name("spatial_balance.html").read_bytes(),"text/html; charset=utf-8")
+        elif path=="/spatial_live_view.js": self.send(200,PAGE.with_name("spatial_live_view.js").read_bytes(),"text/javascript; charset=utf-8")
         elif path=="/spatial_balance_view.js": self.send(200,PAGE.with_name("spatial_balance_view.js").read_bytes(),"text/javascript; charset=utf-8")
         elif path=="/api/defaults": self.json(200,DEFAULTS)
         elif path=="/api/schedule-defaults": self.json(200,DEFAULT_SCHEDULE)
         else: self.json(404,{"error":"not found"})
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path not in ("/api/calculate","/api/schedule","/api/spatial"):
+        if path not in ("/api/calculate","/api/schedule","/api/spatial","/api/live/start","/api/live/input"):
             self.json(404,{"error":"not found"}); return
         # 外部ページからのフォーム送信や大きな入力を受けない。CORSは許可しない。
         if self.headers.get("Content-Type","").split(";")[0]!="application/json":
@@ -52,6 +55,8 @@ class Handler(BaseHTTPRequestHandler):
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=16384: raise ValueError("入力サイズ範囲外")
             data=json.loads(self.rfile.read(n))
+            if path.startswith("/api/live/"):
+                self.json(200,LIVE.start(data) if path.endswith("/start") else LIVE.update(data));return
             if not CALCULATION.acquire(blocking=False):
                 self.json(503,{"error":"別の計算が実行中です。完了後に再試行してください。"}); return
             try:
@@ -59,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 CALCULATION.release()
             self.json(200,result)
-        except (ValueError,ArithmeticError,RuntimeError,TypeError) as exc:
+        except (ValueError,ArithmeticError,RuntimeError,TypeError,OSError) as exc:
             self.json(400,{"error":str(exc)})
 
     def calculate_request(self,path,data):
