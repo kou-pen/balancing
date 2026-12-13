@@ -278,10 +278,19 @@ balancing::BenchOperationResult balancing::serviceCanBench(std::uint32_t sequenc
     const auto result=r.bench.poll(now,operation);
     // CAN回収・停止処理を終えた周期のみ。FAULT中でも処理継続は健全。
     if (begun) {
-        if (const auto proof=r.health.complete(ticket,r.clock.sample(),true))
-            (void)r.watchdog.refresh(*proof);
+        if (const auto proof=r.health.complete(ticket,r.clock.sample(),true)) {
+            // 認定済みIWDGの更新に失敗したら、6軸側と同様に旧駆動を
+            // 撤回しFAULTを保持する。未結合の人工試験を更新失敗と混同しない。
+            if (r.watchdog.summary().configured && !r.watchdog.refresh(*proof))
+                r.bench.fault();
+        }
     }
-    return rejectedStart?BenchOperationResult::Rejected:result;
+    // 同一周期の異常で開始が無効になった場合は成功を返さない。
+    // RS06はEnabling、C620は直接Pulsingへ移るので両方を許す。
+    const auto state=r.bench.summary(now).state;
+    const bool startFailed=result==BenchOperationResult::Started &&
+        state!=BenchState::Enabling && state!=BenchState::Pulsing;
+    return (rejectedStart||startFailed)?BenchOperationResult::Rejected:result;
 }
 
 // 実機の入力割当は未確定。生成mainは既定で操作なしを渡す。
