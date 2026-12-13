@@ -10,6 +10,9 @@ enum class Operation : std::uint8_t {
     PowerOn=1, PowerOff=2, Arm=3, Disarm=4, ClearFault=5, SelectSource=6, EmergencyStop=7
 };
 
+/** @brief 起動固定の操作対象。単体電源試験はF446を物理的に切り離す。 @spec{BOARD-PI-001} */
+enum class OperationScope { Robot, PowerBench };
+
 /** @brief 明示操作のPi側事前検査。不明な状態・操作を許可しない。
  * @param operation ROS操作番号。
  * @param source SELECT_SOURCEの場合のみ0=USB/1=CAN、それ以外は0。
@@ -20,7 +23,8 @@ enum class Operation : std::uint8_t {
  * @spec{BEHAV-001}
  */
 const char* operationRejection(Operation operation, std::uint8_t source,
-                               const PeerSnapshot& state) noexcept;
+                               const PeerSnapshot& state,
+                               OperationScope scope=OperationScope::Robot) noexcept;
 
 /** @brief 状態不明でも事前検査で拒否しない停止操作の分類。
  * @spec{BOARD-PI-001}

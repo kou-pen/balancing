@@ -121,6 +121,7 @@ def build(mode, toolchain, logic_deadline=None):
     out = ROOT / "build/f303-cube-project" / mode
     out.mkdir(parents=True, exist_ok=True)
     elf = out / ("balancing_f303_logic_bench_DO_NOT_FLASH.elf" if mode == "LogicBench"
+                 else "balancing_f303_power_bench_DO_NOT_FLASH.elf" if mode == "PowerBench"
                  else "balancing_f303_DO_NOT_FLASH.elf")
     elf.unlink(missing_ok=True)
     gcc, gxx = (toolchain / ("arm-none-eabi-" + name) for name in ("gcc", "g++"))
@@ -135,6 +136,8 @@ def build(mode, toolchain, logic_deadline=None):
         assert logic_deadline is not None and 2 <= logic_deadline < 0x80000000
         flags += ["-DBALANCING_F303_LOGIC_BENCH",
                   f"-DBALANCING_F303_LOGIC_TX_DEADLINE_MS={logic_deadline}"]
+    if mode == "PowerBench":
+        flags += ["-DBALANCING_F303_POWER_BENCH", "-DNDEBUG"]
     if mode == "Release":
         flags.append("-DNDEBUG")
     for directory in (PROJECT / "Core/Inc", PROJECT / "App/Inc", SHARED / "Inc",
@@ -198,7 +201,7 @@ def build(mode, toolchain, logic_deadline=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--configuration", choices=("Debug", "Release", "LogicBench"), action="append")
+    parser.add_argument("--configuration", choices=("Debug", "Release", "LogicBench", "PowerBench"), action="append")
     parser.add_argument("--logic-tx-deadline-ms", type=int,
                         help="explicit isolated logic-bench TX deadline, not a production setting")
     parser.add_argument("--toolchain", type=Path)

@@ -126,6 +126,11 @@ public:
         const bool enableMotion=declare_parameter<bool>("enable_motion_test",false,testMode);
         stopMode.description="Measured and explicitly approved physical motion limits.";
         const bool physicalMotion=declare_parameter<bool>("physical_motion_verified",false,stopMode);
+        stopMode.description="F303-only bench; requires physical isolation from drive hardware.";
+        const bool powerBench=declare_parameter<bool>("power_bench_only",false,stopMode);
+        if (powerBench && (operationInterface.empty() || physicalMotion))
+            throw std::invalid_argument("power bench requires explicit operation interface without motion");
+        scope_=powerBench?OperationScope::PowerBench:OperationScope::Robot;
         if (!stopInterface.empty() && !operationInterface.empty())
             throw std::invalid_argument("physical operation and stop-only modes are exclusive");
         if (physicalMotion && operationInterface.empty())
@@ -382,7 +387,7 @@ private:
             res.detail="invalid ROS correlation id";
             return;
         }
-        if (const auto reason = operationRejection(op, req.source, peer_.snapshot(clock.steadyUs))) {
+        if (const auto reason = operationRejection(op, req.source, peer_.snapshot(clock.steadyUs),scope_)) {
             res.detail = reason;
             return;
         }
@@ -435,7 +440,7 @@ private:
         // 送信済みなのに照合不能となる要求を先に排除し、送信失敗時は登録しない。
         std::optional<PeerState> prepared{};
         if (operationSocket_.fullOperations() && !stop) {
-            if (const auto reason=operationRejection(op,req.source,peer_.snapshot(beforeSend.steadyUs))) {
+            if (const auto reason=operationRejection(op,req.source,peer_.snapshot(beforeSend.steadyUs),scope_)) {
                 res.detail=reason;
                 return;
             }
@@ -639,6 +644,7 @@ private:
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr motionIn_;
     OperationCanSocket operationSocket_;
     PeerState peer_;
+    OperationScope scope_{OperationScope::Robot};
     std::uint64_t statusAgeUs_{};
     std::uint64_t observationAgeUs_{};
     std::uint64_t responseAgeUs_{};
