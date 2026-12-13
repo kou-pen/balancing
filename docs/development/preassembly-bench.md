@@ -136,4 +136,3 @@ T-F446-04/08/10、BOARD-F446-001、BEHAV-001。#192の一周期6軸観測を、�
 
 対象試験PASS（fd157c739b054f76）、通常CTest113/113（7fa13104df5d4cb7）。製品FW/ROS変更なし、非ゼロ出力試験用FWは未完成。実機書込み・通電・駆動なし。
 UBSan CMake/CTest 113/113（07096c7f43af4e58、build job 341b9c048a8e421f exit0）、仕様整合（6de46bbf61574f5f）、diff check PASS。一括run_host_tests.pyに試験登録済みだが、この枝での一括実行は未実施。製品ソース無変更のためARMビルドは別PR #202の検証を参照する（74a5ad2ea80a42c1、全3構成PASS）。
->>>>>>> test/six-axis-stop-endurance
