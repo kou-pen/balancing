@@ -89,3 +89,22 @@ K_300は2×6、列順[θ, dθ, x_b, dx_b, Pitch, dPitch]、行順[左右車輪�
 - Geminiの独立レビュー。対象PR HEADを記録し、指摘の修正・実機試験範囲を別途承認する。
 
 設定値・コード差分・証拠の対応は[独立レビュー引継ぎ](../ai/review-handoff.md)へ残す。各試験は[既存G0〜G4とCSV雛形](../todo/verification.md)を使う。記入欄は未測定であり、実機作業の完了を意味しない。
+
+## 6. 6軸のトルク・電流換算候補（2026-12-13）
+
+既存の6軸校正レポート（脚・車輪の両方が算出済み）と、左右車輪の計器による符号付き出力軸トルク測定を一つのMotorCommandConfig候補に結合する。実機操作を行わないオフライン処理。
+
+~~~sh
+cp tools/motor_conversion_calibration.example.json torque-measured.json
+# 別途承認した実測記録を入力する。空欄のままでは拒否。
+python3 tools/calibrate_motor_conversion.py six-axis-output/report.json torque-measured.json --output motor-conversion-candidate.json
+~~~
+
+- RS06：既存LegMotorTransform候補の実測歯数と符号を使い、motorRevsPerJointRev=drivenTeeth/drivingTeeth。motorDirectionはその軸の校正方向。これは理想伝達比・仮想仕事の換算であり、効率・摩擦・実トルクの校正ではない。
+- C620：各車輪に対応する0x200の実記録command_raw（符号付き）と、独立計器で測定した車輪機構軸トルクNmを組にする。command_raw×20/16384は指令Aであり、実トルク電流フィードバックやDC電源電流とは別。指令に対する車輪の実効トルク係数を直接求めるため、減速比を重複適用しない。計器/送信記録の証跡と治具・速度・温度・電圧等の条件を記録する。
+- 左右独立でfit/validation各群にゼロ・正負各2段以上、両群の証跡を分離。原点を通る最小二乗比例モデル、float32係数、正負トルクの符号、独立検証残差と既存車輪観測方向との一致を検査。切片の必要なモデルや誤差超過は拒否。指令・トルクの時刻対応、定常性、測定の実際の独立性は証跡を人間がレビューする。静止点の係数から走行全域の特性を認定しない。
+- 出力には各軸の係数・残差・共通測定包絡・入力SHA256を保存。測定包絡は許容電流ではない。4軸maxAbsMotorTorqueNm・2軸maxAbsCurrentAはnull、verifiedはfalse。駆動許可や安全上限は生成せず、製品設定を書き換えない。
+
+人工CAN記録から脚/車輪校正を実際に生成し、左右の独立係数算出、方向不一致・ゼロ点/非線形残差・独立検証不合格・不正入力・CLI上書き拒否を確認。生成した候補係数を実際のC++ MotorCommandへ渡すホスト試験で、未認定拒否と人工fixtureに限定した6軸変換の一致を確認。単体/結合7/7（914a79e81b394255）。実機の測定・通電・設定採用・書込みは未実施。
+
+CTest 114/114（91b8b656162d4223）、仕様整合・diff check PASS。通常/UBSan一括ホストスクリプトに新試験を登録したが、この枝での一括再実行・ARMクロスビルドは行っていない。製品FW/ROSソース変更なし。
