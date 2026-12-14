@@ -15,7 +15,7 @@
 
 根拠: [検証一覧](../verification/index.md)。未確定の機体定数を数学fixtureで代用しない。
 
-2026-12-11、PR #182の候補モデル・通常推定コード・統合SIL・ゲイン近似の記録は[六節リンク統合候補](../design/sixbar-integration-candidate.md)、実機測定と設定は[校正作業順](../development/physical-calibration-plan.md)を参照。以下の実機完了条件は変更しない。
+2026-12-11、PR #182の候補モデル・通常推定コード・統合SIL・ゲイン近似の記録は[六節リンク統合候補](../research/sixbar-integration-candidate.md)、実機測定と設定は[校正作業順](../development/physical-calibration-plan.md)を参照。以下の実機完了条件は変更しない。
 
 ## P0：固定脚長の基本バランシング（MOTOR-213）
 
@@ -51,7 +51,7 @@
 
 ## Python LQR数学検証（2026-11-27）
 
-Issue #8のレビュー版で、人工連続モデルからZOH離散化・DARE・K計算、開/閉ループ・飽和・500/250 Hz保持・整数tick遅延の比較を実装し、専用venvで16/16 PASS。実機CAD・K_300・軸別限界・物理モデル検証は未完了のためT-CTRL-06/07の実機条件は維持する。詳細は[線形モデルと離散LQR](../design/linear-simulation.md)。
+Issue #8のレビュー版で、人工連続モデルからZOH離散化・DARE・K計算、開/閉ループ・飽和・500/250 Hz保持・整数tick遅延の比較を実装し、専用venvで16/16 PASS。実機CAD・K_300・軸別限界・物理モデル検証は未完了のためT-CTRL-06/07の実機条件は維持する。詳細は[線形モデルと離散LQR](../research/linear-simulation.md)。
 
 ## ガスシリンダ補償の数学境界（2026-11-27）
 

@@ -8,7 +8,7 @@
 
 ## PR #182レビュー版（2026-12-11）
 
-[レビュー前再検証](pr182-review-checkpoint.md) に通常/UBSan CTest各110/110、全ホスト・モデル検証、F446 Release確認を記録。CAD六節リンク候補の通常推定器接続はホスト検証済み。[数値モデルとSILの設計・限界](../design/sixbar-integration-candidate.md)を参照。未マージ、実機校正・通常駆動有効化・DWT実測は未完了。
+[レビュー前再検証](pr182-review-checkpoint.md) に通常/UBSan CTest各110/110、全ホスト・モデル検証、F446 Release確認を記録。CAD六節リンク候補の通常推定器接続はホスト検証済み。[数値モデルとSILの設計・限界](../research/sixbar-integration-candidate.md)を参照。未マージ、実機校正・通常駆動有効化・DWT実測は未完了。
 
 ## 既存基準の検証状況（2026-12-09）
 
