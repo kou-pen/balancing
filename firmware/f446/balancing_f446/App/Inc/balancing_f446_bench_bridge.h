@@ -18,12 +18,20 @@ typedef enum {
     BF446_BENCH_STARTED,
     BF446_BENCH_STOP_REQUESTED
 } BF446_BenchResult;
-/** @brief TIM7周期で明示操作を一度だけ処理する。停止優先。
- * @note 主ループのみ。既定起動設定と物理操作元は未有効化。
+/** @brief 単軸TIM7周期で明示操作を一度だけ処理する。停止優先。
+ * @note permitは現在周期の独立した外部許可。保持しない。許可・IWDGが
+ * 不成立なら開始拒否、駆動中はFAULT。主ループのみ。物理入力元は未接続。
  * @spec{BOARD-F446-001}
  * @spec{BEHAV-001}
  */
-BF446_BenchResult balancing_f446_bench_service(uint32_t sequence,bool start,bool stop,float output);
+BF446_BenchResult balancing_f446_bench_service(uint32_t sequence,bool permit,bool start,bool stop,float output);
+/** @brief 6軸選択時専用の周期入力。permitは毎周期の外部安全条件。
+ * @note outputは6要素。startなしでは参照しない。停止優先、保持・再生しない。
+ * 開始応答は周期終了時も有効化中の場合だけSTARTED。駆動成立を意味しない。
+ * @spec{BEHAV-001}
+ */
+BF446_BenchResult balancing_f446_six_axis_bench_service(uint32_t sequence,bool permit,
+    bool start,bool stop,const float output[6]);
 /** @brief 選択バスのIRQを一度だけ採取する。1=CAN1、2=CAN2。
  * @spec{BOARD-F446-001}
  */

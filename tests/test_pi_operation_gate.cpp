@@ -57,6 +57,34 @@ int main() {
         CHECK(operationRejection(Operation::PowerOff,0,s) == nullptr);
         CHECK(operationRejection(Operation::EmergencyStop,0,s) == nullptr);
     }
+    // F303単体は別scope。通常運転の両基板鮮度条件を変更しない。
+    PeerSnapshot bench{};
+    constexpr auto scope=OperationScope::PowerBench;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    bench.power=StatusSample<PowerStatusPayload>{{WirePowerState::Off,0,0,1},10};
+    bench.powerFresh=true;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)==nullptr);
+    CHECK(operationRejection(Operation::PowerOn,0,bench)!=nullptr);
+    for(auto op:{Operation::Arm,Operation::ClearFault,Operation::SelectSource})
+        CHECK(operationRejection(op,0,bench,scope)!=nullptr);
+    for(auto state:{WirePowerState::Precharge,WirePowerState::On}){
+        bench.power->value.state=state;
+        CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    }
+    bench.power->value.state=WirePowerState::Fault;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)==nullptr);
+    bench.powerPending=true;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    bench.powerPending=false;bench.powerFresh=false;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    bench.powerFresh=true;bench.robot=s.robot;bench.robotFresh=false;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    bench.robotFresh=true;
+    CHECK(operationRejection(Operation::PowerOn,0,bench,scope)!=nullptr);
+    CHECK(operationRejection(Operation::Disarm,0,bench,scope)==nullptr);
+    CHECK(operationRejection(Operation::PowerOff,0,bench,scope)==nullptr);
+    CHECK(operationRejection(Operation::EmergencyStop,0,bench,scope)==nullptr);
+    CHECK(operationRejection(Operation::PowerOff,1,bench,scope)!=nullptr);
     // ROS番号とCAN Register IDは異なる。固定ID/DLC/BE番号を期待値で直接照合する。
     const std::uint32_t ids[]{0x0840C801,0x0440C802,0x0880C402,0x0480C403,0x0880C404,0x0880C405,0x0004FC01};
     for (unsigned i=1;i<=7;++i) {

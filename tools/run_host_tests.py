@@ -79,6 +79,7 @@ cpp_common = [
     str(F446_APP / "Src" / "balancing" / "app" / "application.cpp"),
     str(app_source / "app" / "DriveRuntime.cpp"),
     str(app_source / "app" / "DriveExecution.cpp"),
+    str(app_source / "communication/can/MotorFramePlan.cpp"),
     *motor_codec_sources,
     *[str(app_source / n) for n in ("app/MotorCanLink.cpp","app/MotorService.cpp","device/Rs06Motor.cpp","device/C620Motor.cpp")],
     str(ROOT / "tests" / "test_cpp_app.cpp"),
@@ -272,6 +273,20 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable=OUT / f"test_six_axis_bench{suffix}"
+    subprocess.run(can_dispatch_common + [
+        *motor_codec_sources,
+        str(rs06_source / "device/Rs06Motor.cpp"),
+        str(rs06_source / "device/C620Motor.cpp"),
+        str(rs06_source / "app/MotorService.cpp"),
+        str(rs06_source / "app/MotorCanLink.cpp"),
+        str(rs06_source / "bench/SixAxisBench.cpp"),
+        str(ROOT / "tests/test_six_axis_bench.cpp"),
+        "-lm",
+    ] + flags + ["-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable=OUT / f"test_f446_bench_runtime{suffix}"
     subprocess.run(can_dispatch_common + [
         "-DBALANCING_BENCH_BUILD",
@@ -280,17 +295,26 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         str(rs06_source / "device/C620Motor.cpp"),
         str(rs06_source / "bench/MotorBench.cpp"),
         str(rs06_source / "bench/f446_motor_bench_runtime.cpp"),
+        str(rs06_source / "bench/SixAxisBench.cpp"),
+        str(rs06_source / "app/MotorService.cpp"),
+        str(rs06_source / "app/MotorCanLink.cpp"),
         str(rs06_source / "app/CycleHealthMonitor.cpp"),
         str(rs06_source / "device/F446Watchdog.cpp"),
         str(ROOT / "tests/test_f446_bench_runtime.cpp"),
         "-lm",
     ] + flags + ["-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     for mode in ("--rs","--wheel","--failures","--rollback","--gap","--iwdg",
-                 "--operation-rs","--operation-wheel","--operation-fault"):
+                 "--operation-rs","--operation-wheel","--operation-fault",
+                 "--six-axis","--six-axis-no-iwdg","--six-axis-failures","--six-axis-rollback",
+                 "--six-axis-start-fault","--six-axis-input-boundary","--six-axis-permit-loss",
+                 "--single-watchdog-start-rs","--single-watchdog-start-wheel","--single-watchdog-active-wheel",
+                 "--wheel-estop-pi","--wheel-estop-f303",
+                 "--rs-estop-pi","--rs-estop-f303","--rs-estop-busoff","--rs-estop-rxlost","--rs-estop-rollback",
+                 "--single-permit-rs","--single-permit-rs-enable","--single-permit-wheel","--single-permit-no-iwdg","--single-permit-frozen"):
         subprocess.run([str(executable),mode], check=True, cwd=ROOT, timeout=30)
 
 for test, extra_sources in [
-    ("test_f446_can1_runtime", rs06_service_sources + app_math_cpp + [str(rs06_source / "app" / "MotorCanLink.cpp"), str(rs06_source / "device" / "f446_can1_runtime.cpp"), str(rs06_source / "device/F446Watchdog.cpp"), str(rs06_source / "communication" / "can" / "Can2FilterPlan.cpp"), str(rs06_source / "app" / "application.cpp"), str(rs06_source / "app" / "DriveExecution.cpp"), str(ROOT / "tests" / "sil" / "DriveRuntime.cpp"), str(rs06_source / "communication" / "can" / "MotorFramePlan.cpp")]),
+    ("test_f446_can1_runtime", rs06_service_sources + app_math_cpp + [str(rs06_source / "app" / "MotorCanLink.cpp"), str(rs06_source / "device" / "f446_can1_runtime.cpp"), str(rs06_source / "device/F446Watchdog.cpp"), str(rs06_source / "communication" / "can" / "Can2FilterPlan.cpp"), str(rs06_source / "app" / "application.cpp"), str(rs06_source / "app" / "DriveExecution.cpp"), str(rs06_source / "control/filter/ImuAttitudeSource.cpp"), str(ROOT / "tests" / "sil" / "DriveRuntime.cpp"), str(rs06_source / "communication" / "can" / "MotorFramePlan.cpp")]),
     ("test_f446_can_event_poll", rs06_service_sources + app_math_cpp + [str(rs06_source / "app" / "MotorCanLink.cpp"), str(rs06_source / "communication" / "can" / "MotorFramePlan.cpp"), str(rs06_source / "control" / "filter" / "ImuAttitudeSource.cpp")]),
 ]:
     for suffix, flags in [
@@ -318,16 +342,18 @@ for test, extra_sources in [
         subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
         if test == "test_f446_can1_runtime":
             # Reuse the runtime source list but never compile/link the SIL implementation.
-            production=[x for x in extra_sources if "/tests/sil/" not in x and not x.endswith("/MotorFramePlan.cpp")]
+            production=[x for x in extra_sources if "/tests/sil/" not in x]
             stop_path=OUT / f"test_f446_stop_output{suffix}"
             subprocess.run(can_dispatch_common + production +
                 [str(rs06_source / "app/DriveRuntime.cpp"),str(ROOT / "tests/test_f446_stop_output.cpp")] +
                 flags + ["-lm","-o",str(stop_path)],check=True,cwd=ROOT,timeout=30)
-            for mode in ("default","collision","normal","timing","faults","retry","readiness","report"):
+            for mode in ("default","collision","normal","timing","faults","retry","readiness","report","six-axis-observation","six-axis-endurance"):
                 subprocess.run([str(stop_path),"--"+mode],check=True,cwd=ROOT,timeout=30)
             subprocess.run([str(path), "--rollback-failure"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--motor-observation"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--can2-services"], check=True, cwd=ROOT, timeout=30)
+            subprocess.run([str(path), "--can2-unconfigured-status"], check=True, cwd=ROOT, timeout=30)
+            subprocess.run([str(path), "--can2-attitude"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--usb-host"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-usb-host"], check=True, cwd=ROOT, timeout=30)
             for mode in ("success","disabled","hardware","frozen","initfail","unverified","invalid","invalidzero","unbound","uncaptured","late"):
@@ -335,11 +361,12 @@ for test, extra_sources in [
             subprocess.run([str(path), "--watchdog"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--drive-sil-three-peer"], check=True, cwd=ROOT, timeout=30)
             for mode in ("--usb-input", "--drive-sil-usb", "--drive-sil", "--drive-sil-timeout", "--drive-sil-short-deadline", "--drive-sil-long-deadline", "--drive-sil-invalid",
-                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-estop",
+                         "--drive-sil-stale", "--drive-sil-rs-timeout", "--drive-sil-tx-error", "--drive-sil-compose-error", "--drive-sil-physical", "--drive-sil-physical-unverified", "--drive-sil-physical-no-watchdog", "--drive-sil-estop",
                          "--drive-sil-invalid-model", "--drive-sil-invalid-rs-deadline", "--drive-sil-invalid-wheel-deadline", "--drive-sil-rx-loss", "--drive-sil-gap",
                          "--drive-sil-imu-expiry", "--drive-sil-power-expiry",
                          "--drive-sil-wheel-reference", "--drive-sil-wheel-reference-disabled",
-                         "--drive-sil-wheel-reference-active"):
+                         "--drive-sil-wheel-reference-active", "--drive-sil-nonlinear", "--drive-sil-nonlinear-gas",
+                         "--drive-sil-nonlinear-tx", "--drive-sil-nonlinear-rx"):
                 subprocess.run([str(path), mode], check=True, cwd=ROOT, timeout=30)
 
 
@@ -388,6 +415,7 @@ for suffix, flags in [
 ]:
     path = OUT / f"test_f446_sil_control_cycle{suffix}"
     sources = [
+        str(rs06_source / "communication" / "can" / "MotorFramePlan.cpp"),
         str(rs06_source / "app" / "ControlCycle.cpp"),
         str(rs06_source / "control" / "controller" / "BalanceControl.cpp"),
         str(rs06_source / "control" / "controller" / "MotorCommand.cpp"),
@@ -680,6 +708,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
 
     subprocess.run([str(executable), "active"], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable), "logic"], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable), "power-bench"], check=True, cwd=ROOT, timeout=30)
 
 # 独立周期のF303/F446電源連携SIL。物理モータやCANポートは未接続。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
@@ -768,6 +797,22 @@ subprocess.run([sys.executable, str(ROOT / "tests/test_pi_operation_queue.py")],
 # 単軸試運転ログ解析。実CANを開かず、人工入力だけで確認する。
 subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_motor_bench.py")],
                check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_analyze_six_axis_bench.py")],
+               check=True, cwd=ROOT, timeout=30)
+subprocess.run([sys.executable, str(ROOT / "tests/test_wheel_calibration.py")],
+               check=True, cwd=ROOT, timeout=30)
 subprocess.run([sys.executable, str(ROOT / "tests/test_pi_bench_monitor.py")],
+               check=True, cwd=ROOT, timeout=30)
+# 6軸・2バスの受信キャッシュを人工入力で確認する。
+subprocess.run([sys.executable, str(ROOT / "tests/test_pi_six_axis_monitor.py")],
+               check=True, cwd=ROOT, timeout=30)
+# 6軸変換候補を人工測定から算出し、実際の数学換算へ渡す。
+subprocess.run([sys.executable, str(ROOT / "tests/test_motor_conversion_calibration.py")],
+               check=True, cwd=ROOT, timeout=45)
+# 校正結果のハッシュ・軸順・設定対応の統合確認。
+subprocess.run([sys.executable, str(ROOT / "tests/test_runtime_calibration_bundle.py")],
+               check=True, cwd=ROOT, timeout=45)
+# F303 ADC校正候補は独立の人工計器値で確認する。実機設定は変更しない。
+subprocess.run([sys.executable, str(ROOT / "tests/test_f303_adc_calibration.py")],
                check=True, cwd=ROOT, timeout=30)
 print("ホスト試験：全件合格")

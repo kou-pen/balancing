@@ -58,7 +58,7 @@ struct WheelState {
 };
 
 /** @brief 1つの周期の入力から得た、読み取り専用の数学的な制御状態。
- *  @warning fixtureOnly=trueの結果を実機の駆動許可に使わない。
+ *  @warning fixtureOnlyは起動固定の用途。Physicalの結果も駆動許可・機構安全証明ではない。
  *  @spec{CTRL-EST-001}
  */
 struct ControlSnapshot {
@@ -99,24 +99,46 @@ struct JointRange {
  */
 enum class JointRangeResult : std::uint8_t { NotConfigured, Unverified, Within, Outside };
 
+/** @brief 起動時に固定する計算の用途。物理用途の選択は駆動許可ではない。
+ * @spec{CTRL-EST-001}
+ */
+enum class ControlDomain : std::uint8_t { Fixture, Physical };
+
+/** @brief 独立機構安全の保守的な4軸運動包絡。
+ * @note jointRangesの直積全体（左右の相互干渉を含む）が衝突なしと確認され、
+ *       指定速度以下の最悪条件で観測誤差・受信遅延・検出から物理停止までの
+ *       最大絶対移動量がstopTravelRad以内と実機で確認された場合だけverifiedとする。
+ *       既定値や数学上の可解範囲から認定しない。
+ * @spec{BEHAV-001}
+ */
+struct MechanismEnvelope {
+    std::array<float,4> stopTravelRad{}; ///< 機構入力軸 [rad]、両方向の最悪余裕
+    std::array<float,4> maxJointSpeedRadS{}; ///< 上記移動量の成立速度 [rad/s]
+    std::uint64_t maxObservationAgeUs{}; ///< 上記移動量の成立する観測期限
+    bool verified{};
+};
+
 struct StateEstimatorConfig {
     std::array<LegKinematicsConfig, 2> legs{};
     std::array<WheelOdometryConfig, 2> wheels{};
     std::optional<std::array<JointRange, 4>> jointRanges{}; ///< 未設定時は範囲判定なし。実機許可とは別
+    MechanismEnvelope mechanism{};
 };
 
 /** @brief 500 Hz周期に固定したIMU姿勢、RS06脚4軸、C620車輪2軸を結合する。
  *  @note 受信・センサ新規性は上流で判定。EstimatorはHAL/CAN送信をしない。
- *  @warning 数学fixtureの幾何を使う現実装は、実機BALANCINGを許可しない。
+ *  @warning Physicalは照合済み六節幾何が両脚必要。数学fixtureの幾何を昇格させない。
  *  @spec{CTRL-EST-001}
  */
 class StateEstimator final {
 public:
     /** @brief 検証状態が明示された脚・車輪の設定を構築時に固定する。
      *  @param[in] config 左右脚と車輪の独立した変換・幾何設定。
+     *  @param[in] domain 起動固定の用途。既定は数学fixture。
      *  @spec{CTRL-EST-001}
      */
-    explicit StateEstimator(const StateEstimatorConfig& config) noexcept;
+    explicit StateEstimator(const StateEstimatorConfig& config,
+                            ControlDomain domain=ControlDomain::Fixture) noexcept;
 
     /** @brief 一周期の同じ観測時刻から制御スナップショットを作る。
      *  @param[in] input MotorServiceと姿勢フィルタの最新コピー。
@@ -140,6 +162,20 @@ public:
      */
     JointRangeResult checkJointRanges(const MotorFeedbackSnapshot& motors) const noexcept;
 
+    /** @brief 現在の生関節観測から独立した機構安全包絡を検査。
+     * @param motors 現周期の受信時刻・鮮度と4軸の角度/速度。
+     * @return 既知の逸脱はUnsafe、設定・観測不成立はUnverified、全条件成立のみSafe。
+     * @warning LQR、脚長、機体姿勢に依存しない。物理非常停止・電源安全は別。
+     * @spec{BEHAV-001}
+     */
+    MechanismSafety checkMechanismSafety(const MotorFeedbackSnapshot& motors) const noexcept;
+    /** @brief 起動時に実機包絡設定の形式が成立したか。実測の証明ではない。
+     * @spec{BEHAV-001}
+     */
+    bool hasMechanismEnvelope() const noexcept { return mechanismValid_; }
+    /** @brief 起動固定の用途。 @spec{CTRL-EST-001} */
+    bool isPhysical() const noexcept { return domain_==ControlDomain::Physical; }
+
     /** @brief MotorServiceの明示原点再設定と同期して次世代を待つ。
      *  @pre DISARMED、旧RXキュー排除、MotorService::resetWheelReference()成功済み。
      *  @note 通常のARM/DISARMでは呼ばない。IMU姿勢フィルタ自体のresetは上流担当。
@@ -162,11 +198,13 @@ private:
     };
 
     StateEstimatorConfig config_;
+    ControlDomain domain_;
     WheelOdometry odometry_;
     std::array<bool, 2> legCalibValid_{};
     std::array<bool, 2> legGeomValid_{};
     std::array<std::array<float, 2>, 2> legScale_{};
     std::array<bool, 4> jointRangeValid_{};
+    bool mechanismValid_{};
     std::array<CachedJointAngle, 4> lastJointCache_{};
 };
 

@@ -36,6 +36,8 @@ struct MotorBenchConfig {
     std::uint16_t pulseDurationMs{};
     std::uint64_t txTimeoutUs{};
     bool verified{};
+    // RS06単軸の専用CAN2停止受信を明示採用する場合だけtrue。
+    bool rs06Can2StopReceiver{};
 };
 struct MotorBenchSummary {
     BenchState state{BenchState::Disabled};
@@ -55,7 +57,8 @@ public:
      * @spec{BOARD-F446-001}
      */
     static bool validConfig(const MotorBenchConfig&) noexcept;
-    MotorBench(CanPort& exclusivePort,MotorBenchConfig config={}) noexcept;
+    MotorBench(CanPort& exclusivePort,MotorBenchConfig config={},
+               CanPort* exclusiveStopPort=nullptr) noexcept;
     MotorBench(const MotorBench&)=delete;
     MotorBench& operator=(const MotorBench&)=delete;
     /** @brief 初期停止確認と新規フィードバックを満たす場合のみ一回のパルスを要求。
@@ -100,6 +103,7 @@ private:
     void onCanTransmit(CanBus,TxToken,CanTxOutcome,std::uint64_t) noexcept override;
     void onCanPortStatus(CanBus,CanEventKind,std::uint64_t) noexcept override;
     CanPort& port_;
+    CanPort* stopPort_;
     MotorBenchConfig config_;
     CanTxScheduler scheduler_;
     CanRouter router_;
@@ -111,7 +115,7 @@ private:
     std::uint64_t requestedAt_{},pulseAt_{},serial_{};
     std::uint32_t txFailures_{};
     float output_{};
-    bool stopSent_{},busOff_{};
+    bool stopSent_{},busOff_{},stopBusOff_{};
 };
 /** @brief 試運転ビルド専用の停止確認ランタイム。起動時のみ。非ゼロ要求を公開しない。
  * @pre 通常Applicationは起動しない。両CANは初期化済み、未開始。
@@ -123,12 +127,14 @@ bool startCanBench(CAN_HandleTypeDef* can1,CAN_HandleTypeDef* can2,
  * @spec{BOARD-F446-001}
  */
 bool bindBenchWatchdog(WatchdogConfig) noexcept;
-/** @brief 番号付き主ループ処理。開始は連続周期だけ、停止は欠落時も優先。
- * @note 入力は当該呼出しだけ。物理操作元・設定は別途検証する。
+/** @brief 番号付き主ループ処理。開始は連続周期・独立許可・健全IWDGが必要。
+ * @note permitと操作は当該呼出しだけ。停止優先、駆動中の許可喪失はFAULT。
+ * 物理操作元・設定は別途検証する。
  * @spec{BOARD-F446-001}
  * @spec{BEHAV-001}
  */
-BenchOperationResult serviceCanBench(std::uint32_t sequence,BenchOperation operation={}) noexcept;
+BenchOperationResult serviceCanBench(std::uint32_t sequence,bool permit,
+                                     BenchOperation operation={}) noexcept;
 /** @brief 試運転の状態コピー。起動失敗時は空。主ループのみ。
  * @spec{BOARD-F446-001}
  */

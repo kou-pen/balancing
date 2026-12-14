@@ -38,6 +38,7 @@ struct PowerConfig {
     std::uint64_t overlapSettleUs{0}; ///< 主電源要求後の切替待機 [us]
     std::uint64_t busCheckTimeoutUs{0}; ///< プリチャージ解除後の確認期限 [us]
     float maxOnVoltageDifferenceV{}; ///< ON中の許容電圧差。0は未設定（既存電圧範囲保護のみ）
+    bool manualStartOnly{}; ///< 単体試験時は起動・物理停止解除後も明示ON待ち
 };
 
 /** @brief 一周期の論理観測。ADC換算・状態別保護判定はPowerMonitorの責務。

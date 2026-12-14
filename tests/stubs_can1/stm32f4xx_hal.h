@@ -174,6 +174,10 @@ inline void __HAL_RCC_CLEAR_RESET_FLAGS(){ ++resetClearCalls; RCC->CSR &= 0x00ff
 inline HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef* h){
     ++iwdgInitCalls;iwdgLastInit=*h;return iwdgInitResult;
 }
+// 任意の試験だけがHAL更新時点でハードウェア状態の変化を注入する。
+inline void (*iwdgRefreshHook)(){};
 inline HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){
-    ++iwdgRefreshCalls;return iwdgRefreshResult;
+    ++iwdgRefreshCalls;
+    if(iwdgRefreshHook) iwdgRefreshHook();
+    return iwdgRefreshResult;
 }

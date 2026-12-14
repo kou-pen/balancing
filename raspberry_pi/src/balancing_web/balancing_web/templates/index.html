@@ -1,12 +1,14 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Balancing Monitor</title><link rel="stylesheet" href="/static/monitor.css"><script src="/static/monitor.js" defer></script></head>
 <body><main>
-<header><div><p class="eyebrow">BALANCING / ROS 2</p><h1>機体モニター</h1><p>状態監視・データ記録・実機操作なし</p></div><span id="connection" role="status">接続確認中</span></header>
+<header><div><p class="eyebrow">BALANCING / ROS 2</p><h1>機体モニター</h1><p id="monitor-mode">状態監視・データ記録・実機操作なし</p></div><span id="connection" role="status">接続確認中</span></header>
+{% if six_axis_enabled %}<p><a href="/six-axis-monitor">6軸モータ監視画面へ</a>（受信専用）</p>{% endif %}
 {% if bench_enabled %}<p><a href="/motor-bench">単軸モータ監視画面へ</a>（受信専用）</p>{% endif %}
 <section aria-label="基板状態" class="boards" id="boards"></section>
 <h2>機体の観測値</h2><section aria-label="観測値" class="measurements" id="measurements"></section>
 <section class="panel" id="operation-test" hidden>
-<h2>操作試験（実機未接続）</h2>
+<h2 id="op-heading">操作試験（実機未接続）</h2>
+<p id="op-scope"></p>
 <p id="op-status" role="status">サービス未確認</p>
 <p>操作受付・基板応答と運転状態は別です。物理非常停止ではありません。</p>
 <div id="op-buttons">
@@ -17,14 +19,15 @@
 <button data-op="5" disabled>CLEAR FAULT</button>
 <button data-op="6" data-source="0" disabled>USB選択</button>
 <button data-op="6" data-source="1" disabled>CAN選択</button>
-<button data-op="7" disabled>ESTOP（試験）</button>
+<button data-op="7" disabled>ESTOP</button>
 </div>
 <p id="op-error" role="alert"></p>
 <div id="op-results"></div>
 </section>
 <section class="panel" id="manual-input-test" hidden>
-<h2>手動入力テスト（機体未接続）</h2>
-<p>正規化した入力値の確認専用。速度指令は発行しません。</p>
+<h2 id="input-heading">手動入力テスト（機体未接続）</h2>
+<p id="input-description">正規化した入力値の確認専用。速度指令は発行しません。</p>
+<p id="input-limits"></p>
 <div><label>前後 <input type="range" id="input-forward" min="-1" max="1" step="0.05" value="0"><output id="input-forward-value">0.00</output></label></div>
 <div><label>旋回 <input type="range" id="input-turn" min="-1" max="1" step="0.05" value="0"><output id="input-turn-value">0.00</output></label></div>
 <button id="input-hold" disabled>押している間だけ入力を試験</button>

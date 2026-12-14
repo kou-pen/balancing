@@ -7,7 +7,7 @@ namespace balancing::power {
 PowerController::PowerController(PowerConfig config, ResetCause resetCause) noexcept
     : config_(config), configValid_(validConfig(config)),
       stage_(resetCause == ResetCause::BatteryConnection ? Stage::Off : Stage::Fault),
-      runRequested_(resetCause == ResetCause::BatteryConnection) {
+      runRequested_(resetCause == ResetCause::BatteryConnection && !config.manualStartOnly) {
     // 電源再接続による自動起動も、初期出力はOFF。観測・設定が揃うまで投入しない。
 }
 
@@ -114,6 +114,8 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
 
     // 物理非常停止は自動復帰の既決方針を維持するが、CAN OFF/FAULTを上書きしない。
     if (!in.estopOk) {
+        // 電源単体試験では解除操作だけで再投入させない。
+        if (config_.manualStartOnly) runRequested_=false;
         if (stage_ != Stage::Fault) enterOff();
         return result(rejected);
     }

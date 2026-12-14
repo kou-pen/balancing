@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>6軸モータ監視</title><link rel="stylesheet" href="/static/monitor.css"><script src="/static/six_axis_monitor.js" defer></script></head>
+<body><main><header><div><p class="eyebrow">BALANCING / BENCH</p><h1>6軸モータ監視</h1><p>CAN1：脚4軸 / CAN2：車輪2軸</p></div><span id="six-status" role="status">未取得</span></header>
+{% if bench_estop %}
+{% include "bench_estop.html" %}
+{% else %}
+<p>受信専用。回転・停止指令は送信しません。表示は物理停止・安全性の証明ではありません。</p>
+{% endif %}
+<p><a href="/">状態監視・rosbag2記録へ</a>（bench/can1/from_can_bus と bench/can2/from_can_bus を記録）</p>
+<h2>脚のモータ（RS06 / CAN1）</h2><section class="measurements" id="six-legs"></section>
+<h2>車輪のモータ（C620 / CAN2）</h2><section class="measurements" id="six-wheels"></section>
+<footer>軸ごとの最新受信値。RS06速度範囲未確認時は生値のみ。C620はロータ値・電流生値。全軸同時測定ではありません。</footer></main></body></html>
