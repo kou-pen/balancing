@@ -278,6 +278,39 @@ bool accepts(unsigned bank,std::uint32_t word) {
     const auto mask=(f.FilterMaskIdHigh<<16u)|f.FilterMaskIdLow;
     return f.FilterActivation==ENABLE && ((word^id)&mask)==0;
 }
+// 未承認候補が実際のCAN2フィルタに入らず、フィルタを人工的に迂回しても
+// 現行ランタイムで開始にならないことを検査する。物理CANは一切使わない。
+void injectCandidateFrames(){
+    for(auto id:{0x0880c410u,0x0880c411u,0x08804c12u}){
+        for(unsigned bank=14;bank<28;++bank)
+            assert(!accepts(bank,(id<<3u)|4u));
+        rx(2,id,true);
+        auto& box=regs(2).sFIFOMailBox[regs(2).RF0R.count-1];
+        // 生のlittle-endian bxCANワードで、形式上妥当な未承認フレームを注入。
+        box.RDLR=id==0x0880c410u?0x003e3412u:id==0x0880c411u?0xff813412u:0x11003412u;
+        box.RDHR=id==0x0880c410u?0u:id==0x0880c411u?0x7f400100u:0x00000300u;
+        assert(balancing_f446_bench_capture_irq(2));
+    }
+}
+void testCandidateSingle(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,bool rs){
+    auto cfg=rs?rsCfg:wheelCfg;
+    cfg.rs06Can2StopReceiver=rs;
+    rsStopMode=rs;
+    assert(startCanBench(&h1,&h2,cfg));
+    startTestWatchdog();
+    const unsigned bus=rs?1u:2u;
+    service(1);expectStop(bus);
+    advance(100);finish(bus);advance(100);freshReport(bus);advance(1800);
+    service(2);
+    assert(canBenchSummary()->state==BenchState::Idle);
+    if(pending(bus)){advance(100);finish(bus);advance(1900);}else advance(2000);
+    freshReport(bus);
+    injectCandidateFrames();
+    assert(service(3)==BF446_BENCH_NO_OPERATION);
+    assert(canBenchSummary()->state==BenchState::Idle);
+    if(pending(bus))expectStop(bus);
+    assert(!pending(3-bus));
+}
 void testWheelEstop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,bool fromPi) {
     using namespace balancing::protocol;
     const auto id=encodeId({0,DataType::Common,fromPi?NodeId::Pi:NodeId::F303,NodeId::Broadcast,1});
@@ -468,6 +501,15 @@ void testSix(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode){
     // 旧単軸ABIから6軸の開始はできない。
     advance(100);finish(1);finish(2);advance(100);sixFeedback(0);advance(1800);
     assert(service(4,true)==BF446_BENCH_REJECTED);
+    if(!std::strcmp(mode,"--six-axis-candidate")){
+        advance(100);finish(1);finish(2);advance(100);sixFeedback(0);advance(1800);
+        injectCandidateFrames();
+        assert(sixService(5)==BF446_BENCH_NO_OPERATION);
+        assert(canSixAxisBenchSummary()->state==BenchState::Idle && !pending(1));
+        for(const auto& box:regs(2).sTxMailBox) if(box.TIR&CAN_TI0R_TXRQ)
+            assert((box.TIR>>21u)==0x200u && box.TDLR==0 && box.TDHR==0);
+        return;
+    }
     if(!std::strcmp(mode,"--six-axis-start-fault")){
         // 開始要求を受理できる周期でも、その周期のIWDG更新失敗は成功と報告しない。
         iwdgRefreshResult=HAL_ERROR;
@@ -589,6 +631,11 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strncmp(mode,"--candidate-",12)){
+        testCandidateSingle(h1,h2,!std::strcmp(mode,"--candidate-rs"));
+        std::puts("PASS unapproved candidate frames cannot start single-axis bench");
+        return 0;
+    }
     if(!std::strncmp(mode,"--rs-estop-",11)){
         testRsStop(h1,h2,mode);
         std::puts("PASS RS06 explicit CAN2 stop receiver and isolation");
