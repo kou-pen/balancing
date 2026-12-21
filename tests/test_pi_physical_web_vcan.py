@@ -139,6 +139,16 @@ def run(directory):
                     assert until(lambda: row(key, "completed"), "power terminal")["wire_result"] == 0
                     assert get("/api/state")["power"]["values"]["state"] != 2
                     frames.clear()
+                # 発行者・購読者の数だけでは受信経路の接続完了を保証しない。以降の応答は一枚だけなので、
+                # 電源・運転状態に影響しない姿勢報告が実際に届くことを先に確認する。
+                next_attitude = 0.0
+                def attitude_received():
+                    nonlocal next_attitude
+                    if time.monotonic() >= next_attitude:
+                        report(0x0CC04C02, struct.pack(">ff", 0, 0))
+                        next_attitude = time.monotonic() + .1
+                    return get("/api/state")["attitude"]["quality"] == "fresh"
+                until(attitude_received, "receive path carries a frame")
                 key = post(q.POWER_OFF, token)["id"]
                 result = until(lambda: row(key, "submitted"), "stop submitted")
                 until(lambda: len(frames) == 1, "stop frame")

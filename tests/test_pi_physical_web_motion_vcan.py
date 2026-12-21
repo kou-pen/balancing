@@ -121,6 +121,24 @@ def run(directory):
             zero = struct.pack(">ff", 0, 0)
             nonzero = struct.pack(">ff", .4, -.4)
             until(lambda: observed(0), "DISARMED reports")
+            # 発行者・購読者の数だけではmux経由の接続完了を保証しない。以降は一枚ごとの到達を
+            # 検査するので、先に中立だけを繰り返し送り、経路が通ることを確認する。
+            key = open_session()
+            sequence, next_neutral = 0, 0.0
+            def neutral_arrived():
+                nonlocal sequence, next_neutral
+                if time.monotonic() >= next_neutral:
+                    sequence += 1
+                    update(key, sequence, 0, 0)
+                    next_neutral = time.monotonic() + .05
+                return any(i == motion_id for i, _ in frames)
+            until(neutral_arrived, "motion path carries a frame")
+            assert all(d == zero for i, d in frames if i == motion_id)
+            post("/api/input-test/release", {"session":key})
+            end = time.monotonic() + .3
+            while time.monotonic() < end:
+                pump()
+            until(lambda: observed(0), "DISARMED reports after path check")
             key = open_session()
             update(key, 1, .5, 0, 409)
             before = len(frames)
