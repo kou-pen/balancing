@@ -118,11 +118,29 @@ struct MechanismEnvelope {
     bool verified{};
 };
 
+/** @brief 転倒保護の暫定角度 30° [rad]。実測根拠のない仮値で、実機の転倒・制動余裕から見直す。
+ * @spec{BOARD-F446-001}
+ */
+inline constexpr float kProvisionalAttitudeLimitRad=0.52359878f;
+
+/** @brief BALANCING中の機体姿勢の保護限界。水平基準の絶対角 [rad]。
+ * @note 数値は暫定値を既定とし、採用はverifiedで明示する。実機用途では採用が必須。
+ *       初期姿勢のARM拒否には使わない（MOTOR-151）。
+ * @spec{BOARD-F446-001}
+ * @spec{BEHAV-001}
+ */
+struct AttitudeLimit {
+    float maxAbsPitchRad{kProvisionalAttitudeLimitRad};
+    float maxAbsRollRad{kProvisionalAttitudeLimitRad};
+    bool verified{};
+};
+
 struct StateEstimatorConfig {
     std::array<LegKinematicsConfig, 2> legs{};
     std::array<WheelOdometryConfig, 2> wheels{};
     std::optional<std::array<JointRange, 4>> jointRanges{}; ///< 未設定時は範囲判定なし。実機許可とは別
     MechanismEnvelope mechanism{};
+    AttitudeLimit attitude{}; ///< 未採用の数学fixtureでは判定しない。実機用途では必須
 };
 
 /** @brief 500 Hz周期に固定したIMU姿勢、RS06脚4軸、C620車輪2軸を結合する。
@@ -173,6 +191,17 @@ public:
      * @spec{BEHAV-001}
      */
     bool hasMechanismEnvelope() const noexcept { return mechanismValid_; }
+    /** @brief 姿勢保護の設定が用途に対して成立しているか。現在の姿勢は評価しない。
+     * @return 採用済みなら数値の形式、未採用なら数学fixtureに限りtrue。
+     * @spec{BOARD-F446-001}
+     */
+    bool attitudeLimitConfigured() const noexcept;
+    /** @brief 採用済みの保護限界を超えたか。限界ちょうどは範囲内。
+     * @warning 判定結果だけを返す。適用はBALANCING中に限り、ARM条件へ使わない。
+     * @spec{BOARD-F446-001}
+     * @spec{BEHAV-001}
+     */
+    bool attitudeLimitExceeded(const BodyState& body) const noexcept;
     /** @brief 起動固定の用途。 @spec{CTRL-EST-001} */
     bool isPhysical() const noexcept { return domain_==ControlDomain::Physical; }
 

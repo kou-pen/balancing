@@ -18,7 +18,7 @@ FaultFlags primaryCause(FaultFlags observed) noexcept
     constexpr FaultFlags priority[] = {
         FaultFlags::EmergencyStop, FaultFlags::BusOff, FaultFlags::MotorFault,
         FaultFlags::ExternalFault, FaultFlags::EnableFailed, FaultFlags::MechanismUnsafe,
-        FaultFlags::InterlockLost, FaultFlags::ClockRegression, FaultFlags::ControlTiming,
+        FaultFlags::AttitudeLimit, FaultFlags::InterlockLost, FaultFlags::ClockRegression, FaultFlags::ControlTiming,
         FaultFlags::ArmTimeout,
     };
     for (const auto reason : priority) {

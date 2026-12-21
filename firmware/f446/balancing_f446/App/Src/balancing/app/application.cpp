@@ -94,6 +94,8 @@ ArmReadinessIssue inspectArmConfiguration(const DriveControlConfig& cfg,bool phy
                 Issue::WheelTorqueLimits);
         }
     }
+    // 転倒保護の未採用・不正値を実機用途の起動条件で拒否する。
+    require(issues,StateEstimator{cfg.estimator,cfg.domain}.attitudeLimitConfigured(),Issue::AttitudeLimit);
     const auto& gas=cfg.controller.gasCylinder;
     require(issues,!gas.installed || (gas.verified && gas.evaluate),Issue::GasCylinder);
     require(issues,std::isfinite(cfg.controller.positionReturnTimeS) &&

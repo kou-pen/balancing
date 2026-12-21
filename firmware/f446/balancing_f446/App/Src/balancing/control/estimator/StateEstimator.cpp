@@ -180,6 +180,26 @@ std::variant<ControlSnapshot, StateEstimateError> StateEstimator::update(
     };
 }
 
+bool StateEstimator::attitudeLimitConfigured() const noexcept
+{
+    const auto& limit=config_.attitude;
+    if (!limit.verified) return domain_==ControlDomain::Fixture;
+    // 90°以上の限界は横倒しを許すので、転倒保護の設定として認めない。
+    constexpr float kRightAngleRad=1.57079633f;
+    return std::isfinite(limit.maxAbsPitchRad) && std::isfinite(limit.maxAbsRollRad) &&
+           limit.maxAbsPitchRad>0 && limit.maxAbsPitchRad<kRightAngleRad &&
+           limit.maxAbsRollRad>0 && limit.maxAbsRollRad<kRightAngleRad;
+}
+
+bool StateEstimator::attitudeLimitExceeded(const BodyState& body) const noexcept
+{
+    const auto& limit=config_.attitude;
+    if (!limit.verified) return false;
+    // 非有限の角度・限界も超過側に倒すため、範囲内の条件を否定する。
+    return !(std::fabs(body.pitchRad)<=limit.maxAbsPitchRad &&
+             std::fabs(body.rollRad)<=limit.maxAbsRollRad);
+}
+
 JointRangeResult StateEstimator::checkJointRanges(const MotorFeedbackSnapshot& motors) const noexcept
 {
     // 初期ピッチ/ロールや脚長ではなく、校正座標上の実際の関節角だけを評価する。
