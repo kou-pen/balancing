@@ -3,6 +3,9 @@
  * 出力は最大20秒で自動的にLowへ戻り、ctlも0に戻る。 */
 #include "stm32f3xx.h"
 #include <stdint.h>
+#ifndef AUTO_OFF_MS
+#define AUTO_OFF_MS 20000u
+#endif
 volatile uint32_t ctl;
 volatile uint32_t bench_ms;
 volatile uint32_t idr_snapshot;
@@ -17,7 +20,7 @@ int main(void) {
     for (;;) {
         uint32_t c = ctl & 3u;
         if (c != last) { last = c; since = bench_ms; }
-        if (c != 0u && (uint32_t)(bench_ms - since) >= 20000u) { ctl = 0u; c = 0u; last = 0u; }
+        if (c != 0u && (uint32_t)(bench_ms - since) >= AUTO_OFF_MS) { ctl = 0u; c = 0u; last = 0u; }
         GPIOB->BSRR = ((~c & 3u) << 5) << 16;
         GPIOB->BSRR = (c & 3u) << 5;
         idr_snapshot = GPIOB->IDR;
