@@ -2,7 +2,7 @@
  * 既定ビルド: CAN1は通常モード（ACKのみ返す）で送信コードなし。CAN1の受信フレームをそのままCAN2へ転送し、
  *             CAN2へ500 msごとに状態フレーム(ID 0x7F0)を送る。
  * -DSELFTEST   : CAN1を内部ループバック+サイレント（ピンは劣性のまま）にし、試験フレームを自己受信してCAN2へ転送する。
- * -DENABLE_SCAN: 受信モニタに、SWDでctl=1を書いたときだけRS06のType 0問い合わせ(ID1〜4、データ0)をCAN1へ1回ずつ送る
+ * -DENABLE_SCAN: 受信モニタに、SWDでctl=1を書いたときだけRS06のType 0問い合わせ(モータID 0x7F、ホスト0x5A、データ0。2026-12-12のベンチ設定)をCAN1へ1回送る
  *                コードを追加する。**利用者の個別承認なしに実機バスで使わない。**
  * 試験専用。製品FWへ転記しない。 */
 #include <stdint.h>
@@ -48,8 +48,15 @@ static void tx2(uint32_t id,uint32_t a,uint32_t b){
     for(int i=0;i<3;i++) if(tsr&(1u<<(26+i))){ uint32_t bb=CAN2+0x180+0x10u*i; R(bb+4)=8; R(bb+8)=a; R(bb+0xC)=b; R(bb)=(id<<21)|1u; return; }
 }
 #ifdef ENABLE_SCAN
+/* 2026-12-12のベンチで使われたRS06のモータID。製品仕様の1〜4とは別。範囲は-DSCAN_FIRST/-DSCAN_LASTで変更可 */
+#ifndef SCAN_FIRST
+#define SCAN_FIRST 0x7Fu
+#endif
+#ifndef SCAN_LAST
+#define SCAN_LAST 0x7Fu
+#endif
 static void scan_once(void){
-    for(uint32_t id=1;id<=4;id++){
+    for(uint32_t id=SCAN_FIRST;id<=SCAN_LAST;id++){
         uint32_t t=200000; while(!(R(CAN1+0x08)&(1u<<26))){ if(--t==0){ R(CAN1+0x08)=1u<<7; break; } }
         R(CAN1+0x184)=8; R(CAN1+0x188)=0; R(CAN1+0x18C)=0;
         R(CAN1+0x180)=((0u<<24)|(m.host<<8)|id)<<3 | (1u<<2) | 1u;     /* Type0、拡張ID、送信要求 */
@@ -59,7 +66,7 @@ static void scan_once(void){
 }
 #endif
 void reset_handler(void){
-    m.magic=0x4D4F4E31u; m.rx=m.mirrored=m.dropped=m.last_id=m.ctl=m.scan_sent=m.loops=m.fovr=0; m.host=0xFD;
+    m.magic=0x4D4F4E31u; m.rx=m.mirrored=m.dropped=m.last_id=m.ctl=m.scan_sent=m.loops=m.fovr=0; m.host=0x5Au;
     R(RCC+0x00)|=1u<<16; while(!(R(RCC+0x00)&(1u<<17)));
     R(RCC+0x08)=1u; while((R(RCC+0x08)&0xCu)!=0x4u);
     gpio_can();
