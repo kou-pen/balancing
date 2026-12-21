@@ -136,6 +136,10 @@ F303のADC校正候補がある場合は `--adc-report adc-candidate.json` を�
 
 CMakeビルド終了0（ee8b35c777ab4e7c）、CTest115/115（b9c57bba9849410a）、仕様整合・diff check PASS。この枝での通常/UBSan一括ホストスクリプトとARMクロスビルドは未実施。製品FW/ROS変更なし。
 
+## 姿勢保護の実機確認（2026-12-21）
+
+`drive.estimator.attitude` はPitch・Rollの保護限界 [rad] を持つ。既定値は暫定30°、`verified=false`。実機用途では `verified=true` がなければ `validPhysicalDriveConfiguration` が不成立となる。採用前に、IMUの取付・符号と水平基準の誤差、通常走行・加減速での最大傾斜、限界超過から停止までの追加傾斜を実機で確認する。平衡時の機体Pitchが0°でない場合は、前後で余裕が異なる点に注意する。
+
 ## 機構安全の実機確認（2026-12-13）
 
 実機用途ControlDomain::Physicalでは、従来の独立関節範囲に加えてStateEstimatorConfig::mechanismの認定を要求する。jointRangesの左A/B・右A/Bの直積全体が、左右脚同士および機体との干渉なしと確認できる範囲を設定する。各軸の最悪絶対停止移動量stopTravelRad [rad]、その評価の成立する最大関節速度maxJointSpeedRadS [rad/s]、最大観測経過maxObservationAgeUs [us]を実測・検証する。停止移動量には観測誤差、受信・周期・送信遅延、駆動停止までの移動、外力・支持条件の最悪ケースを含める。機構停止が保証できない場合は認定しない。実機の全域に長方形包絡が取れない場合は、より狭い実測確認域または別途承認した非矩形モデルを用いる。六節モデルの数学可解範囲を衝突なしとみなさない。
