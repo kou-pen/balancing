@@ -40,6 +40,8 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 
 ## F303電源基板
 
+- [F303実機検証記録（2026-12-21）](f303-hardware-20261221.md) — USB・非常停止・ADC・VBAT概算照合と未検証事項。
+
 - [PowerControllerの論理境界試験](f303-power-controller-host.md)（実機未接続）
 - [PowerMonitorの換算・保護とController結合試験](f303-power-monitor-host.md)（人工fixture）
 - [PowerCanの要求処理とF446対向試験](f303-power-can-host.md)（ホストフレーム接続）
