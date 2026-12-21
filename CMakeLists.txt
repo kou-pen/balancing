@@ -469,6 +469,11 @@ target_link_libraries(balancing_f303_monitor_tests PRIVATE balancing_f303_power)
 target_compile_options(balancing_f303_monitor_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME balancing_f303_monitor_tests COMMAND balancing_f303_monitor_tests)
 
+add_executable(balancing_f303_threshold_candidate_tests tests/test_f303_threshold_candidate.cpp)
+target_link_libraries(balancing_f303_threshold_candidate_tests PRIVATE balancing_f303_power)
+target_compile_options(balancing_f303_threshold_candidate_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME balancing_f303_threshold_candidate_tests COMMAND balancing_f303_threshold_candidate_tests)
+
 # F303は既存F446のHAL非依存Codecを直接共用する。コピー/移動なし。
 add_library(balancing_f303_can STATIC
     ${F303_APP}/Src/balancing/power/PowerCan.cpp

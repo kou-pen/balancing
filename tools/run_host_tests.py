@@ -589,6 +589,17 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                     *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
 
+# F303電源保護値・タイミングの未承認案を、実機2点の暫定換算と人工電流fixtureで試験。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    executable = OUT / f"test_f303_threshold_candidate{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-I", str(f303_app / "Inc"),
+                    str(f303_app / "Src/balancing/power/PowerController.cpp"),
+                    str(f303_app / "Src/balancing/power/PowerMonitor.cpp"),
+                    str(ROOT / "tests/test_f303_threshold_candidate.cpp"),
+                    *flags, "-o", str(executable)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(executable)], check=True, cwd=ROOT, timeout=30)
+
 # F303の受信集約、報告、既存F446受信サービスとの対向試験。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     executable = OUT / f"test_f303_power_can{suffix}"
