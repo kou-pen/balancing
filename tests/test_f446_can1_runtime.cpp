@@ -549,6 +549,7 @@ int main(int argc, char** argv)
             }
             board.drive.estimator.jointRanges=std::array<JointRange,4>{{{-2,2,true},{-2,2,true},{-2,2,true},{-2,2,true}}};
             board.drive.estimator.mechanism={{.25f,.25f,.25f,.25f},{1,1,1,1},2000,true};
+            board.drive.estimator.attitude.verified=true;
             for(auto& a:board.drive.converter.rs06) a.motorRevsPerJointRev=1;
             board.drive.converter.c620[1].currentDirection=-1;
             board.drive.controller.wheelTorqueLimitNm={1.5f,1.5f};
@@ -557,6 +558,8 @@ int main(int argc, char** argv)
             auto invalidBoard=board;invalidBoard.output.verified=false;
             assert(!validPhysicalDriveConfiguration(invalidBoard));
             invalidBoard=board;invalidBoard.drive.estimator.mechanism.verified=false;
+            assert(!validPhysicalDriveConfiguration(invalidBoard));
+            invalidBoard=board;invalidBoard.drive.estimator.attitude.verified=false;
             assert(!validPhysicalDriveConfiguration(invalidBoard));
             invalidBoard=board;invalidBoard.drive.estimator.legs[0].geometryVerified=false;
             assert(!validPhysicalDriveConfiguration(invalidBoard));

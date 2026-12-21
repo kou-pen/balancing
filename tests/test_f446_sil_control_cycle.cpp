@@ -490,6 +490,91 @@ void testJointRangeVetoDoesNotAuthorizeDrive()
     assert(second.step(tick).sequence.state==RobotState::Arming);
 }
 
+// 転倒保護。30°は人工プラントの安全性を示す値ではなく、境界と状態遷移だけを検査する。
+void testAttitudeLimitStopsBalancingOnly()
+{
+    auto config=estimatorFixture();
+    config.attitude.verified=true;
+    const float limit=config.attitude.maxAbsPitchRad;
+    assert(std::fabs(limit-kPi/6)<1e-6f && config.attitude.maxAbsRollRad==limit);
+    const float over=std::nextafter(limit,1.0f);
+    struct Case { float pitch,roll; bool stops; };
+    // 前後・左右の各方向。限界ちょうどは運転継続、次の浮動小数点値から停止。
+    for (const auto& c : {Case{limit,0,false},Case{-limit,0,false},Case{0,limit,false},Case{0,-limit,false},
+                          Case{over,0,true},Case{-over,0,true},Case{0,over,true},Case{0,-over,true},
+                          Case{3.0f,0,true}}) {
+        StateEstimator estimator{config};
+        BalanceControl control{controlFixture()};
+        RobotSequence sequence{{50000,true}};
+        MotorCommand converter{motorFixture()};
+        ControlCycle cycle{estimator,sequence,control,converter};
+        ObservationFixture samples;
+        std::uint64_t us=0;
+        ControlTickInput tick{};
+        tick.firstElapsed=2000us;
+        tick.interlocks=simulatedInterlocks().interlocks;
+        const auto step=[&](float pitch,float roll) {
+            tick.observations=samples.observation(us+=2000);
+            tick.observations.imu.pitchRad=pitch;
+            tick.observations.imu.rollRad=roll;
+            return cycle.step(tick);
+        };
+        tick.operations.arm=true;
+        auto result=step(0,0);
+        assert(result.sequence.state==RobotState::Arming);
+        tick.operations.arm=false;
+        tick.armFeedback.session=result.sequence.armSession;
+        tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+        assert(step(0,0).sequence.state==RobotState::Balancing);
+        assert(step(0,0).motorCommandPreview);
+        result=step(c.pitch,c.roll);
+        assert(result.estimate); // 推定は成立。欠測によるFAULTと区別する。
+        if (!c.stops) {
+            assert(result.sequence.state==RobotState::Balancing);
+            continue;
+        }
+        assert(result.sequence.state==RobotState::Fault &&
+               result.sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!result.mathematicalTorques && !result.motorCommandPreview);
+        assert(sequence.currentFault()->primaryCause==FaultFlags::AttitudeLimit);
+        assert(sequence.currentFault()->triggerFlags==FaultFlags::AttitudeLimit);
+        // 起こしただけでは再開しない。倒れたままでも停止状態への明示解除はできる。
+        assert(step(0,0).sequence.state==RobotState::Fault);
+        tick.operations.clearFault=tick.operations.clearFaultAuthorized=true;
+        assert(step(c.pitch,c.roll).sequence.state==RobotState::Disarmed);
+        // MOTOR-151: 傾いていてもARMは拒否しない。非ゼロ指令を作る前に止まる。
+        tick.operations.clearFault=tick.operations.clearFaultAuthorized=false;
+        tick.operations.arm=true;
+        result=step(c.pitch,c.roll);
+        assert(result.sequence.state==RobotState::Arming);
+        tick.operations.arm=false;
+        tick.armFeedback.session=result.sequence.armSession;
+        result=step(c.pitch,c.roll);
+        assert(result.sequence.state==RobotState::Balancing && !result.motorCommandPreview);
+        result=step(c.pitch,c.roll);
+        assert(result.sequence.state==RobotState::Fault && !result.motorCommandPreview);
+        assert(sequence.currentFault()->primaryCause==FaultFlags::AttitudeLimit);
+    }
+    // 採用したのに数値が不正なら、判定なしで駆動せずARMを拒否する。
+    for (float bad : {0.0f,-limit,kPi/2+0.01f,std::numeric_limits<float>::quiet_NaN()}) {
+        auto invalid=config;
+        invalid.attitude.maxAbsRollRad=bad;
+        StateEstimator estimator{invalid};
+        BalanceControl control{controlFixture()};
+        RobotSequence sequence{{50000,true}};
+        MotorCommand converter{motorFixture()};
+        ControlCycle cycle{estimator,sequence,control,converter};
+        ObservationFixture samples;
+        ControlTickInput tick{};
+        tick.firstElapsed=2000us;
+        tick.interlocks=simulatedInterlocks().interlocks;
+        tick.operations.arm=true;
+        tick.observations=samples.observation(2000);
+        const auto result=cycle.step(tick);
+        assert(result.estimate && result.sequence.state==RobotState::Disarmed);
+    }
+}
+
 void testEstimatorFailurePreventsControl()
 {
     ObservationFixture samples;
@@ -942,9 +1027,21 @@ void testPhysicalMathDomain(){
     for(unsigned i=0;i<2;++i)
         assert(output.c620[i].limitedCurrentA==expected.c620[i].limitedCurrentA);
     // 数値経路の成功と状態機械の許可は別。既存仕様はUnverifiedでARMINGを許すが、
+    // 実機用途で転倒保護が未採用なら、他の条件が揃ってもARMを受理しない。
+    {
+        RobotSequence noLimitSequence{{50000,true}};
+        ControlCycle noLimit{real,noLimitSequence,physicalControl,physicalConverter};
+        ControlTickInput request{};request.firstElapsed=2000us;
+        request.interlocks=simulatedInterlocks().interlocks;
+        request.operations.arm=true;request.observations=first;
+        const auto refused=noLimit.step(request);
+        assert(refused.estimate&&refused.sequence.state==RobotState::Disarmed);
+    }
+    cfg.attitude.verified=true; // 以降は人工的に採用した構成
+    StateEstimator limited{cfg,ControlDomain::Physical};
     // 全軸応答があってもSafeまでBALANCINGへ進めない。
     RobotSequence sequence{{50000,true}};
-    ControlCycle cycle{real,sequence,physicalControl,physicalConverter};
+    ControlCycle cycle{limited,sequence,physicalControl,physicalConverter};
     ControlTickInput tick{};tick.firstElapsed=2000us;
     tick.interlocks=simulatedInterlocks().interlocks;
     tick.interlocks.mechanism=MechanismSafety::Unverified;
@@ -1018,6 +1115,7 @@ int main()
     testEstimatorFailurePreventsControl();
     testClearFaultNeedsCurrentRecoveryConditions();
     testJointRangeVetoDoesNotAuthorizeDrive();
+    testAttitudeLimitStopsBalancingOnly();
     testEndToEnd500HzSilRunner();
     testSilSensorFaultAndClockRegression();
     testMotorConversionFailureTriggersSameCycleFault();
