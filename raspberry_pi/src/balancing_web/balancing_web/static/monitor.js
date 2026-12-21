@@ -290,7 +290,13 @@ for (const button of opButtons) button.addEventListener("click", async ()=>{
   if (button.disabled || !opToken) return;
   const operation = Number(button.dataset.op), source = Number(button.dataset.source ?? 0);
   if (!stopOps.includes(operation) && !window.confirm(button.textContent + (opScope === "test" ? " の試験要求を送信しますか？" : " の実機操作要求を送信しますか？"))) return;
+  // 別操作を選んだ時点で、待機中のARMは無効にする。古い確認で後からARMしない。
+  cancelArmWait("");
+  if (inputPhysical && operation === 3) { beginArmWait(); return; }
   if (inputPhysical && (stopOps.includes(operation) || operation === 6)) releaseInput();
+  await submitOperation(operation,source);
+});
+async function submitOperation(operation,source) {
   ++opEpoch; ++opBusy; opUpdateButtons(); opError.textContent="";
   try {
     await bagFetch("/api/operation/submit",{method:"POST",
@@ -298,7 +304,7 @@ for (const button of opButtons) button.addEventListener("click", async ()=>{
       body:JSON.stringify({operation,source})});
   } catch (_) { opError.textContent="受付結果未確認または拒否。自動再送しません。"; }
   finally { opReady=false; --opBusy; opUpdateButtons(); }
-});
+}
 opPoll();
 
 // 手動入力。人工試験・明示実機モードとも、押下中のみ新規入力、解放・離脱で破棄。
@@ -311,6 +317,33 @@ const inputValue = document.getElementById("input-value");
 let inputToken = null, inputSession = null, inputHeld = false, inputGeneration = 0;
 let inputSequence = 0, inputReady = false, inputOpening = false, inputDisabled = false;
 let inputPhysical = false;
+// 実機のARMはF446が新規の中立入力の継続を要求する。確認画面とARMボタンの操作中は
+// 入力を送れないので、確認を先に済ませ、入力ボタンを押している間に一度だけ送信する。
+// 時間は画面操作用。中立の成立とARM可否の最終判定はF446が行う。
+const armStatus = document.getElementById("arm-status");
+const armWaitMs = 10000, armNeutralMs = 1000;
+let armDeadline = null, armNeutralSince = null, armTimer = null;
+function cancelArmWait(message) {
+  if (armDeadline === null) return;
+  clearTimeout(armTimer);
+  armDeadline = null; armNeutralSince = null;
+  armStatus.textContent = message;
+}
+function beginArmWait() {
+  armDeadline = performance.now()+armWaitMs;
+  armNeutralSince = null;
+  armTimer = setTimeout(()=>cancelArmWait("ARM待機の時間切れ。ARMは送信していません。"),armWaitMs);
+  armStatus.textContent = "ARM待機中：10秒以内に下の入力ボタンを押し続けてください。中立を送信してからARMします。離すと取り消します。";
+}
+function advanceArmWait() {
+  // 受理された中立入力の直後だけ呼ぶ。押下の継続は呼出側が確認済み。
+  const now = performance.now();
+  if (armNeutralSince === null) armNeutralSince = now;
+  if (now-armNeutralSince < armNeutralMs || now >= armDeadline) return;
+  if (!opEnabled || !opToken || !opReady || opBusy > 0 || opPending) return;
+  cancelArmWait("ARMを送信しました。結果は操作履歴で確認してください。");
+  submitOperation(3,0);
+}
 for (const axis of [inputForward,inputTurn]) {
   axis.addEventListener("input",()=> {
     document.getElementById(axis.id+"-value").textContent = Number(axis.value).toFixed(2);
@@ -338,6 +371,8 @@ function resetInputAxes() {
 }
 function releaseInput() {
   ++inputGeneration;
+  // 確認画面を閉じた後の遅いblurでは取り消さず、有効だった入力が途切れた場合だけ取り消す。
+  if (inputHeld) cancelArmWait("入力が途切れたためARMを取り消しました（解放または通信遅延）。ARMからやり直してください。");
   inputHeld = false;
   const session = inputSession, token = inputToken;
   inputSession = null;
@@ -347,6 +382,8 @@ function releaseInput() {
 async function sendInput(generation,session,token) {
   if (!inputHeld || generation !== inputGeneration || document.hidden) return;
   const started = performance.now();
+  // ARM待機中は軸を操作しても中立だけを送る。
+  if (armDeadline !== null) resetInputAxes();
   try {
     await inputPost("update",{session,sequence:++inputSequence,
       forward:inputPhysical && inputSequence === 1 ? 0 : Number(inputForward.value),
@@ -356,6 +393,7 @@ async function sendInput(generation,session,token) {
     return;
   }
   if (inputHeld && generation === inputGeneration) {
+    if (armDeadline !== null) advanceArmWait();
     // RTTを毎回60msに加算しない。要求の重複送信も行わない。
     setTimeout(()=>sendInput(generation,session,token),Math.max(0,60-(performance.now()-started)));
   }
@@ -407,8 +445,10 @@ inputHold.addEventListener("keyup",event=>{
 });
 inputHold.addEventListener("blur",releaseInput);
 window.addEventListener("blur",releaseInput);
-window.addEventListener("pagehide",releaseInput);
-document.addEventListener("visibilitychange",()=>{ if (document.hidden) releaseInput(); });
+window.addEventListener("pagehide",()=>{ releaseInput(); cancelArmWait("画面を離れたためARMを取り消しました。"); });
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) { releaseInput(); cancelArmWait("画面を離れたためARMを取り消しました。"); }
+});
 async function inputPoll() {
   const generation = inputGeneration;
   const sent = performance.now();
