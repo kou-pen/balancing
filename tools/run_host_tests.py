@@ -310,7 +310,8 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
                  "--single-watchdog-start-rs","--single-watchdog-start-wheel","--single-watchdog-active-wheel",
                  "--wheel-estop-pi","--wheel-estop-f303",
                  "--rs-estop-pi","--rs-estop-f303","--rs-estop-busoff","--rs-estop-rxlost","--rs-estop-rollback",
-                 "--single-permit-rs","--single-permit-rs-enable","--single-permit-wheel","--single-permit-no-iwdg","--single-permit-frozen"):
+                 "--single-permit-rs","--single-permit-rs-enable","--single-permit-wheel","--single-permit-no-iwdg","--single-permit-frozen",
+                 "--candidate-rs","--candidate-wheel","--six-axis-candidate"):
         subprocess.run([str(executable),mode], check=True, cwd=ROOT, timeout=30)
 
 for test, extra_sources in [
@@ -523,6 +524,16 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         str(app_source / "communication/can/ProtocolId.cpp"),
         str(app_source / "communication/can/ProtocolPayload.cpp"),
         str(ROOT / "tests/test_f446_protocol_codec.cpp"), *flags, "-o", str(path)],
+        check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
+
+# 未承認の試運転受付枠候補。永続化も人工fixtureのみ。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    path = OUT / f"test_bench_start_ticket_candidate{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+        "-I", str(F446_APP / "Inc"),
+        str(app_source / "communication/can/ProtocolPayload.cpp"),
+        str(ROOT / "tests/test_bench_start_ticket_candidate.cpp"), *flags, "-o", str(path)],
         check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
 

@@ -6,6 +6,7 @@
 #include <cassert>
 #include <limits>
 #include <cstdio>
+#include <cmath>
 
 using namespace balancing;
 using namespace balancing::protocol;
@@ -122,6 +123,142 @@ void checkReservations()
     }
 }
 
+// 未承認の通信候補。製品FWのレジストリやCAN送信経路には含めない。
+// 通信構造の検討用であり、実機の出力値・操作許可を決めるものではない。
+constexpr std::uint32_t singleCandidate=0x0880c410u;
+constexpr std::uint32_t sixCandidate=0x0880c411u;
+constexpr std::uint32_t resultCandidate=0x08804c12u;
+
+bool candidateHeader(const CanFrame& f,std::uint32_t expected)
+{
+    return f.extended && f.validForTransmit() && f.id==expected && f.dlc==8;
+}
+
+std::optional<float> candidateSingle(const CanFrame& f)
+{
+    if(!candidateHeader(f,singleCandidate) || !readU16BE(f,0).value_or(0) ||
+       f.data[6] || f.data[7]) return std::nullopt;
+    const auto value=readFloat32BE(f,2);
+    if(!value || *value==0.0f) return std::nullopt;
+    // 認定済み上限との照合は既存のベンチ入口で行う想定。ここで安全を判定しない。
+    return value;
+}
+
+std::optional<std::array<int,6>> candidateSix(const CanFrame& f)
+{
+    if(!candidateHeader(f,sixCandidate) || !readU16BE(f,0).value_or(0))
+        return std::nullopt;
+    std::array<int,6> result{};
+    bool nonzero=false;
+    for(unsigned i=0;i<6;++i){
+        const auto byte=f.data[i+2];
+        if(byte==128) return std::nullopt; // -128は予約。暗黙の符号変換を避ける。
+        result[i]=byte<128?int(byte):int(byte)-256;
+        nonzero|=result[i]!=0;
+    }
+    if(!nonzero) return std::nullopt; // 全ゼロを新規パルスと解釈しない。
+    return result;
+}
+
+bool candidateResult(const CanFrame& f)
+{
+    if(!candidateHeader(f,resultCandidate) || !readU16BE(f,0).value_or(0) ||
+       f.data[6] || f.data[7]) return false;
+    const auto kind=readU16BE(f,2);
+    // 結果0=受理、1=拒否。状態0..5はBenchStateとは明示対応し、通常RobotStateと混同しない。
+    if(!kind || (*kind!=0x10 && *kind!=0x11) || f.data[4]>1 || f.data[5]>5)
+        return false;
+    // 6軸の同周期開始はEnablingのみ。単軸C620は直接Pulsingもあり得る。
+    return f.data[4]!=0 || f.data[5]==3 || (*kind==0x10 && f.data[5]==4);
+}
+
+void checkBenchCandidate()
+{
+    const std::array<std::uint32_t,3> ids{singleCandidate,sixCandidate,resultCandidate};
+    const std::array<ProtocolId,3> fields{{
+        {2,DataType::Remote,NodeId::Pi,NodeId::F446,0x10},
+        {2,DataType::Remote,NodeId::Pi,NodeId::F446,0x11},
+        {2,DataType::Remote,NodeId::F446,NodeId::Pi,0x12}
+    }};
+    for(unsigned i=0;i<ids.size();++i){
+        assert(encodeId(fields[i])==ids[i]);
+        assert(!isReservedExtendedId(ids[i]));
+        assert(!findMessage(ids[i])); // 未承認の間は製品の固定許可リストに入れない。
+        for(const auto& g:golden) assert(g.id!=ids[i]);
+        for(unsigned j=0;j<i;++j) assert(ids[j]!=ids[i]);
+        assert(!matchesProtocolFrame(CanFrame{ids[i],{},8,true}));
+    }
+    // 独立に定義したバイト列。値は数学fixtureであり実機用設定ではない。
+    CanFrame single{singleCandidate,{0x12,0x34,0xbe,0x80,0,0,0,0},8,true};
+    assert(candidateSingle(single)==-0.25f);
+    CanFrame encoded{singleCandidate,{},8,true};
+    assert(writeU16BE(encoded,0,0x1234) && writeFloat32BE(encoded,2,-0.25f));
+    assert(encoded.data==single.data);
+    for(auto bits:{0u,0x80000000u,0x7f800000u,0xff800000u,0x7fc00000u}){
+        auto bad=single;
+        assert(writeU32BE(bad,2,bits));
+        assert(!candidateSingle(bad));
+    }
+    for(unsigned i:{6u,7u}){
+        auto bad=single;bad.data[i]=1;assert(!candidateSingle(bad));
+    }
+    CanFrame six{sixCandidate,{0x12,0x34,0x81,0xff,0,1,0x40,0x7f},8,true};
+    const std::array<int,6> expected{-127,-1,0,1,64,127};
+    assert(candidateSix(six)==expected);
+    for(unsigned axis=0;axis<6;++axis){
+        // 全256符号を各軸で調査。-128だけ予約、他軸は変えない。
+        for(unsigned byte=0;byte<=255;++byte){
+            auto f=six;f.data[axis+2]=static_cast<std::uint8_t>(byte);
+            const auto value=candidateSix(f);
+            assert(bool(value)==(byte!=128));
+            if(value) for(unsigned j=0;j<6;++j)
+                assert((*value)[j]==(j==axis?(byte<128?int(byte):int(byte)-256):expected[j]));
+        }
+    }
+    CanFrame zero{sixCandidate,{0x12,0x34},8,true};
+    assert(!candidateSix(zero));
+    CanFrame result{resultCandidate,{0x12,0x34,0,0x11,0,3,0,0},8,true};
+    assert(candidateResult(result));
+    for(auto kind:{0x10u,0x11u}) for(unsigned code=0;code<256;++code)
+        for(unsigned state=0;state<256;++state){
+            auto f=result;f.data[3]=static_cast<std::uint8_t>(kind);
+            f.data[4]=static_cast<std::uint8_t>(code);f.data[5]=static_cast<std::uint8_t>(state);
+            assert(candidateResult(f)==((code==0&&(state==3||(kind==0x10&&state==4)))||
+                                       (code==1&&state<=5)));
+        }
+    for(unsigned i:{2u,3u,6u,7u}){
+        auto bad=result;bad.data[i]=0xff;assert(!candidateResult(bad));
+    }
+    for(auto f:{single,six,result}){
+        const auto accepts=[&](const CanFrame& v){
+            if(f.id==singleCandidate) return bool(candidateSingle(v));
+            if(f.id==sixCandidate) return bool(candidateSix(v));
+            return candidateResult(v);
+        };
+        assert(accepts(f));
+        for(unsigned len=0;len<=9;++len){
+            auto bad=f;bad.dlc=static_cast<std::uint8_t>(len);
+            assert(accepts(bad)==(len==8));
+        }
+        auto bad=f;bad.extended=false;assert(!accepts(bad));
+        // 優先度、データ種別、送信元、宛先、Register IDの全bit反転を拒否。
+        for(unsigned bit=0;bit<32;++bit){
+            bad=f;bad.id^=std::uint32_t{1}<<bit;assert(!accepts(bad));
+        }
+        bad=f;bad.data[0]=bad.data[1]=0;assert(!accepts(bad));
+    }
+    // 正規化の丸め誤差を全区間で評価。0.5は既存コード天井で実機値ではない。
+    constexpr double limit=0.5;
+    for(int i=-10000;i<=10000;++i){
+        const double desired=limit*i/10000.0;
+        const auto q=std::lround(desired/limit*127.0);
+        const double decoded=limit*q/127.0;
+        assert(q>=-127 && q<=127 && std::abs(decoded)<=limit);
+        assert(std::abs(decoded-desired)<=limit/254.0+1e-12);
+    }
+    std::puts("PASS bench CAN candidate: unregistered IDs, exact payloads, signed axes, result and quantization");
+}
+
 void checkPayload()
 {
     CanFrame frame{};
@@ -179,5 +316,6 @@ int main()
     checkIds();
     checkReservations();
     checkPayload();
+    checkBenchCandidate();
     std::puts("CAN2 protocol: 35 golden IDs, reservations, IDE/DLC, BE payload PASS");
 }
