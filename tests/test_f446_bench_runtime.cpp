@@ -371,6 +371,30 @@ void testRsStop(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2,const char* mode) {
     assert(operation(7,true)==BF446_BENCH_REJECTED);
     assert(canBenchSummary()->state==BenchState::Fault && !pending(2));
 }
+// 時刻採取の後、イベント回収の前にC620報告のIRQが入る競合。
+// 報告の受信時刻が評価時刻より新しいだけで、鮮度なし→FAULTにしてはならない。
+void testWheelClockRace(CAN_HandleTypeDef& h1,CAN_HandleTypeDef& h2) {
+    assert(startCanBench(&h1,&h2,wheelCfg));
+    startTestWatchdog();
+    unsigned seq=1;
+    operation(seq,true);assert(!operationAccepted);expectStop(2);
+    advance(100);finish(2);advance(100);freshReport(2);
+    advance(1800);operation(++seq,true);
+    assert(operationAccepted);expectDrive(2);
+    assert(canBenchSummary()->state==BenchState::Pulsing);
+    // 対照：報告が時刻採取より前に届く通常の周期ではPulsingを維持する。
+    advance(2000);freshReport(2);advance(10);service(++seq);
+    assert(canBenchSummary()->state==BenchState::Pulsing);
+    advance(2000);
+    gTestTsrReadHook=[]() noexcept {
+        advance(50);               // 時刻採取より後に到着
+        rx(2,0x204,false);
+        assert(balancing_f446_bench_capture_irq(2));
+    };
+    service(++seq);
+    assert(!gTestTsrReadHook);     // 競合が実際に起きた
+    assert(canBenchSummary()->state==BenchState::Pulsing);
+}
 void testFilters(unsigned bus) {
     const auto first=bus==1?0u:14u;
     assert(filterCalls==14);
@@ -589,6 +613,11 @@ int main(int argc,char** argv) {
     assert(operation(1,true)==BF446_BENCH_REJECTED);
     assert(operation(1,false,true)==BF446_BENCH_REJECTED);
     assert(service(1)==BF446_BENCH_NO_OPERATION);assert(!filterCalls && !startCalls && !pending(1) && !pending(2));
+    if(!std::strcmp(mode,"--wheel-clock-race")){
+        testWheelClockRace(h1,h2);
+        std::puts("PASS wheel bench keeps pulsing when a report is stamped after the sampled clock");
+        return 0;
+    }
     if(!std::strncmp(mode,"--rs-estop-",11)){
         testRsStop(h1,h2,mode);
         std::puts("PASS RS06 explicit CAN2 stop receiver and isolation");

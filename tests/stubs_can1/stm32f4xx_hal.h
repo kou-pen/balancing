@@ -24,10 +24,22 @@ constexpr std::uint32_t CAN_FLAG_RQCP2 = 0x510u;
 constexpr std::uint32_t CAN_FLAG_FOV0 = 0x204u;
 constexpr std::uint32_t CAN_FLAG_ERRI = 0x102u;
 
+// 試験専用。TSRの最初の読出し時に一度だけ呼ぶ。時刻採取とイベント回収の間に
+// IRQが割り込む競合を人工的に作るために使う。通常は未設定で何もしない。
+inline void (*gTestTsrReadHook)() = nullptr;
+
 struct TestTxStatus {
     std::uint32_t bits{7u << 26u};
     std::uint32_t aborts{0};
-    operator std::uint32_t() const noexcept { return bits; }
+    operator std::uint32_t() const noexcept
+    {
+        if (gTestTsrReadHook) {
+            auto hook = gTestTsrReadHook;
+            gTestTsrReadHook = nullptr;
+            hook();
+        }
+        return bits;
+    }
     TestTxStatus& operator=(std::uint32_t written) noexcept
     {
         // bxCANは完了ビットへの1の書き込みでその枠の終端フラグを消す。

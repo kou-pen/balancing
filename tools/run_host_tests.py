@@ -304,7 +304,7 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         "-lm",
     ] + flags + ["-o", str(executable)], check=True, cwd=ROOT, timeout=30)
     for mode in ("--rs","--wheel","--failures","--rollback","--gap","--iwdg",
-                 "--operation-rs","--operation-wheel","--operation-fault",
+                 "--operation-rs","--operation-wheel","--operation-fault","--wheel-clock-race",
                  "--six-axis","--six-axis-no-iwdg","--six-axis-failures","--six-axis-rollback",
                  "--six-axis-start-fault","--six-axis-input-boundary","--six-axis-permit-loss",
                  "--single-watchdog-start-rs","--single-watchdog-start-wheel","--single-watchdog-active-wheel",
@@ -347,7 +347,7 @@ for test, extra_sources in [
             subprocess.run(can_dispatch_common + production +
                 [str(rs06_source / "app/DriveRuntime.cpp"),str(ROOT / "tests/test_f446_stop_output.cpp")] +
                 flags + ["-lm","-o",str(stop_path)],check=True,cwd=ROOT,timeout=30)
-            for mode in ("default","collision","normal","timing","faults","retry","readiness","report","six-axis-observation","six-axis-endurance"):
+            for mode in ("default","boot-silence","collision","normal","timing","faults","retry","readiness","report","six-axis-observation","six-axis-endurance"):
                 subprocess.run([str(stop_path),"--"+mode],check=True,cwd=ROOT,timeout=30)
             subprocess.run([str(path), "--rollback-failure"], check=True, cwd=ROOT, timeout=30)
             subprocess.run([str(path), "--motor-observation"], check=True, cwd=ROOT, timeout=30)

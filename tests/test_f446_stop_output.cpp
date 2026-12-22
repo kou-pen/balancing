@@ -309,6 +309,31 @@ int main(int argc,char** argv){
         assert(!startCanObservation(&h1,&h2,cfg,true));
         return 0;
     }
+    if(!std::strcmp(mode,"--boot-silence")){
+        // 製品の固定設定（productionRuntimeConfig）で起動し、10秒相当を回す。
+        // 両バスから受信が届き続けても、利用者の明示操作なしにはCAN1・CAN2へ
+        // 一切送信しないこと（初回通電の「受信のみ」前提）を、レジスタ境界で確認する。
+        // 一度でも載せたフレームはTXRQが残るため、最後に数えれば取りこぼさない。
+        assert(!resetApplicationWheelReference());
+        assert(balancing_app_init());
+        assert(balancing_f446_can_start(&h1,&h2));
+        for(unsigned i=1;i<=5000;++i){
+            // RS06の報告（任意のモータID）とC620の報告を毎周期流す。
+            resetReport(1u+(i%4u));
+            rx2(0x201u,8u);
+            tick(i);balancing_app_poll();own();
+            assert(!pending(1) && !pending(2,false));
+        }
+        assert(!summary().enabled && !pending(1) && !pending(2,false));
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Disarmed);
+        // 受信は実際に処理されている（無送信は入力が無かったためではない）。
+        BF446Can1Snapshot s1{};BF446Can2Snapshot s2{};
+        assert(balancing_f446_can1_snapshot(&s1) && balancing_f446_can2_snapshot(&s2));
+        assert(s1.rx_frames>=4000u && s2.rx_frames>=4000u);
+        assert(!s1.bus_off && !s2.bus_off);
+        std::puts("PASS: boot silence on both buses with traffic");
+        return 0;
+    }
     const bool collision=!std::strcmp(mode,"--collision");
     Can2ObservationProfile profile{};
     profile.communication={200000,100000,20000,20,1000,4,collision?0xD001u:0xCA2u,false};

@@ -213,7 +213,7 @@ target_compile_definitions(balancing_f446_bench_runtime_tests PRIVATE BALANCING_
 target_include_directories(balancing_f446_bench_runtime_tests PRIVATE tests/stubs_can1)
 target_link_libraries(balancing_f446_bench_runtime_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_bench_runtime_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault six-axis six-axis-no-iwdg six-axis-failures six-axis-rollback six-axis-start-fault six-axis-input-boundary six-axis-permit-loss single-watchdog-start-rs single-watchdog-start-wheel single-watchdog-active-wheel wheel-estop-pi wheel-estop-f303 rs-estop-pi rs-estop-f303 rs-estop-busoff rs-estop-rxlost rs-estop-rollback single-permit-rs single-permit-rs-enable single-permit-wheel single-permit-no-iwdg single-permit-frozen)
+foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault wheel-clock-race six-axis six-axis-no-iwdg six-axis-failures six-axis-rollback six-axis-start-fault six-axis-input-boundary six-axis-permit-loss single-watchdog-start-rs single-watchdog-start-wheel single-watchdog-active-wheel wheel-estop-pi wheel-estop-f303 rs-estop-pi rs-estop-f303 rs-estop-busoff rs-estop-rxlost rs-estop-rollback single-permit-rs single-permit-rs-enable single-permit-wheel single-permit-no-iwdg single-permit-frozen)
     add_test(NAME balancing_f446_bench_runtime_${mode}_tests COMMAND balancing_f446_bench_runtime_tests --${mode})
 endforeach()
 
@@ -250,7 +250,7 @@ add_executable(balancing_f446_stop_output_tests
 target_include_directories(balancing_f446_stop_output_tests PRIVATE tests/stubs_can1 ${F446_APP}/Inc)
 target_link_libraries(balancing_f446_stop_output_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_stop_output_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode default collision normal timing faults retry readiness report six-axis-observation six-axis-endurance)
+foreach(mode default boot-silence collision normal timing faults retry readiness report six-axis-observation six-axis-endurance)
     add_test(NAME balancing_f446_stop_output_${mode}_tests COMMAND balancing_f446_stop_output_tests --${mode})
 endforeach()
 add_executable(balancing_f446_can1_runtime_tests
