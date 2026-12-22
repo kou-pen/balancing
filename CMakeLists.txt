@@ -459,6 +459,14 @@ target_include_directories(balancing_f446_remote_control_codec_tests PRIVATE ${F
 target_compile_options(balancing_f446_remote_control_codec_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_f446_remote_control_codec_tests COMMAND balancing_f446_remote_control_codec_tests)
 
+# DualSense USB 0x01の想定配置の復号（実機未確認）。
+add_executable(balancing_f446_dualsense_layout_tests tests/test_f446_dualsense_layout.cpp
+    ${F446_APP}/Src/balancing/communication/usb/DualSenseProtocol.cpp)
+target_include_directories(balancing_f446_dualsense_layout_tests PRIVATE ${F446_APP}/Inc)
+target_link_libraries(balancing_f446_dualsense_layout_tests PRIVATE m)
+target_compile_options(balancing_f446_dualsense_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME balancing_f446_dualsense_layout_tests COMMAND balancing_f446_dualsense_layout_tests)
+
 # 診断・設定読出しの純粋コーデック。実機I/Oなし。
 add_executable(balancing_f446_diagnostics_codec_tests tests/test_f446_diagnostics_codec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
