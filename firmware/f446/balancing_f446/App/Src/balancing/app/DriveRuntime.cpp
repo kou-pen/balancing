@@ -13,13 +13,14 @@ DriveExecutionResult evaluated{};
 DriveControlConfig configuration() noexcept { return productionRuntimeConfig.drive; }
 void beginCycle() noexcept { evaluated={}; }
 bool handlesInvalidTiming() noexcept { return runtime.handlesInvalidTiming(); }
+bool physicalDriveBound() noexcept { return runtime.physicalDriveBound(); }
 
 bool validateStopOutput(const MotorObservationConfig& config,bool selfDefinedCan2,
                         std::uint32_t diagnosticOrigin) noexcept
 {
     if (!config.stopOutput.enabled) return true;
     if (!config.stopOutput.verified || !config.rs06MappingVerified ||
-        !selfDefinedCan2 || !diagnosticOrigin || diagnosticOrigin==kZeroOrigin || runtime.bound()) return false;
+        !selfDefinedCan2 || !diagnosticOrigin || (diagnosticOrigin==kZeroOrigin || diagnosticOrigin==0xD000u) || runtime.bound()) return false;
     // ID1/2の車輪割当と他チャネル未使用はverifiedの対象。RS06は同一バス内で重複不可。
     return MotorService::validRs06Ids(config.rs06.motorIds);
 }
@@ -34,7 +35,9 @@ void bind(ControlCycle&,RobotSequence& sequence,MotorService& motors,MotorCanLin
           CanTxScheduler& can1,CanTxScheduler& can2,StopOutputConfig config) noexcept
 {
     if (config.enabled && config.verified && motors.hasRs06Configuration() && !runtime.bound()) {
-        (void)runtime.bind(sequence,motors,link,can1,can2);
+        // 不完全な実機設定では既存停止専用へ戻す。製品既定値は空のまま。
+        if (!runtime.bindPhysical(sequence,motors,link,can1,can2,productionRuntimeConfig,config))
+            (void)runtime.bind(sequence,motors,link,can1,can2);
     }
 }
 void poll() noexcept

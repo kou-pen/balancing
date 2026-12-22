@@ -28,6 +28,7 @@ enum class FaultFlags : std::uint16_t {
     ClockRegression = 1U << 7,
     ControlTiming = 1U << 8,
     ArmTimeout = 1U << 9,
+    AttitudeLimit = 1U << 10, // BALANCING中の転倒保護
 };
 
 /** @brief 同じ周期に成立した複数の異常を結合する。 @spec{BEHAV-001} */

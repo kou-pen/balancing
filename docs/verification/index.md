@@ -2,9 +2,13 @@
 
 各記録は当時のコード・環境・試験結果です。最新の実装説明は[全体構成](../architecture.md)、[フォルダ別コード案内](../design/public-api.md)に置き、過去のPASSを現在の実機動作に読み替えません。
 
+## 実機移行前の統合検証（2026-12-13）
+
+[関連14PRの統合検証](prehardware-integration-20261213.md)。専用ブランチで通常/UBSan CTest各124/124、一括ホスト全件、F446 ARM 3構成・F303 ARM 2構成PASS。統合版ROS2/vcan・実機駆動は未確認。master未反映。
+
 ## PR #182レビュー版（2026-12-11）
 
-[レビュー前再検証](pr182-review-checkpoint.md) に通常/UBSan CTest各110/110、全ホスト・モデル検証、F446 Release確認を記録。CAD六節リンク候補の通常推定器接続はホスト検証済み。[数値モデルとSILの設計・限界](../design/sixbar-integration-candidate.md)を参照。未マージ、実機校正・通常駆動有効化・DWT実測は未完了。
+[レビュー前再検証](pr182-review-checkpoint.md) に通常/UBSan CTest各110/110、全ホスト・モデル検証、F446 Release確認を記録。CAD六節リンク候補の通常推定器接続はホスト検証済み。[数値モデルとSILの設計・限界](../research/sixbar-integration-candidate.md)を参照。未マージ、実機校正・通常駆動有効化・DWT実測は未完了。
 
 ## 既存基準の検証状況（2026-12-09）
 
@@ -54,6 +58,8 @@ Web・mux・速度候補・隔離vcanの一括結合は[Pi全経路検証](pi-fu
 - [F303・F446独立周期の電源連携SIL](f303-f446-power-sil.md)（電源状態と運転状態の接続）
 
 ## Raspberry Pi
+
+- [三機器ロジックベンチ実機検証（2026-12-12）](three-peer-logic-bench-20261212.md)（診断FW・amd64 VM・非駆動）
 
 - [Pi CAN受信境界](pi-can-peer-host.md)（ROS未接続）
 - [Pi 状態鮮度・要求照合](pi-peer-state-host.md)（ホスト検証・ROS未接続）

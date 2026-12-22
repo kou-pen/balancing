@@ -1,6 +1,6 @@
 # 実機設定・校正の作業順（P0固定脚長）
 
-2026-12-11、PR #182、Refs #27。対象はF446の固定脚長倒立を始める前の測定と設定。既存の[物理パラメータ収集票](../design/physical-parameter-survey.md)に測定結果を集約する。本書はその記入順・設定先・判定方法を示す。実機操作の承認ではない。電源・非常停止・支持治具等の条件は[実機検証G0〜G4](../todo/verification.md)に従う。基板・電源・モータの単体試験は[機体完成前の手順](preassembly-bench.md)を先に使う。
+2026-12-11、PR #182、Refs #27。対象はF446の固定脚長倒立を始める前の測定と設定。既存の[物理パラメータ収集票](../research/physical-parameter-survey.md)に測定結果を集約する。本書はその記入順・設定先・判定方法を示す。実機操作の承認ではない。電源・非常停止・支持治具等の条件は[実機検証G0〜G4](../todo/verification.md)に従う。基板・電源・モータの単体試験は[機体完成前の手順](preassembly-bench.md)を先に使う。
 
 ## 1. 既に分かっている値と、測らないといけない値
 
@@ -15,7 +15,7 @@
 | 制御 | 500Hz、車輪500Hz、脚250Hz | 実測周期・遅延、実軸上限、K_300・PD・PI |
 | F446 | Release ARMリンク済み、168MHz設計 | 実クロック、全体実行時間、割込み・通信負荷 |
 
-CAD値の由来は[現行CAD重量](../design/cad-assembly-masses-20261210.md)、[ABSリンク詳細](../design/abs-leg-mass-properties-20261210.md)、[Webモデル](../design/simulation-web.md)。実物に合わせて変更した部品を記録し、同じ部品を重複集計しない。候補値のままでverifiedを立てない。
+CAD値の由来は[現行CAD重量](../research/cad-assembly-masses-20261210.md)、[ABSリンク詳細](../research/abs-leg-mass-properties-20261210.md)、[Webモデル](../research/simulation-web.md)。実物に合わせて変更した部品を記録し、同じ部品を重複集計しない。候補値のままでverifiedを立てない。
 
 ## 2. 作業順と設定先
 
@@ -72,11 +72,11 @@ F446設定の唯一の入口は `firmware/f446/balancing_f446/App/Inc/balancing/
 
 F303の設定は[電源基板仕様](../specs/boards/f303_power.md)と現物回路に合わせる。PowerMonitorConfigのbattery/driveBus/currentのADC校正は生countと校正済み計器値を同時記録し、scale/offsetと有効範囲を決める。PowerConfigのVBAT/DRIVE_BUS差・安定時間・プリチャージ/重複/バス確認期限は実際の負荷と電圧推移から決定する。未確認の電流・電圧限界やリセット原因を推定で設定しない。BUS READYを導通証明としない。batteryResetFlags、IWDG、独立遮断の検証は別。
 
-F446のDWT計測は[独立計測候補](../design/sixbar-integration-candidate.md)のHSI条件と通常168MHz条件を区別する。製品ループ全体ではCAN/I2C/USB・IRQが動作する条件の実測最大時間と周期・送信終端・新規観測間隔を同時に記録する。既存の仕様期限と測定した通信時間を混同しない。仮定の6ms停止を周期目標にしない。
+F446のDWT計測は[独立計測候補](../research/sixbar-integration-candidate.md)のHSI条件と通常168MHz条件を区別する。製品ループ全体ではCAN/I2C/USB・IRQが動作する条件の実測最大時間と周期・送信終端・新規観測間隔を同時に記録する。既存の仕様期限と測定した通信時間を混同しない。仮定の6ms停止を周期目標にしない。
 
 ## 4. ゲインの再計算とレビュー
 
-[Web設計シミュレーター](../design/simulation-web.md)の入力を完成機の根拠に置き換え、固定脚長300mm近傍のLQR候補を再計算して結果JSONを保存する。現行モデルは車体前後重心オフセット0・固定長・左右対称・摩擦なしを仮定するため、測定結果がこの仮定から外れる場合は先にモデルを拡張する。既存の405条件評価は脚長別ゲインでの感度試験であり、K_300一組で200〜400mm全域に対応できるという証拠ではない。初期の実際の脚長・左右差における固定ゲイン、実軸限界・支持力・走行目標で再評価する。
+[Web設計シミュレーター](../research/simulation-web.md)の入力を完成機の根拠に置き換え、固定脚長300mm近傍のLQR候補を再計算して結果JSONを保存する。現行モデルは車体前後重心オフセット0・固定長・左右対称・摩擦なしを仮定するため、測定結果がこの仮定から外れる場合は先にモデルを拡張する。既存の405条件評価は脚長別ゲインでの感度試験であり、K_300一組で200〜400mm全域に対応できるという証拠ではない。初期の実際の脚長・左右差における固定ゲイン、実軸限界・支持力・走行目標で再評価する。
 
 K_300は2×6、列順[θ, dθ, x_b, dx_b, Pitch, dPitch]、行順[左右車輪合計, 左右仮想脚合計]、2ms離散ゲイン。平衡脚角・Pitch・入力も同一モデルから得る。PD/PIは実測支持力・符号・トルク余裕に基づき選ぶ。名目モデルとSILのゲイン・制限を製品設定にコピーしない。P1のゲインスケジュールはP0完了後に扱う。計算結果の物理認定とソフトウェアレビューは別。
 
@@ -89,3 +89,59 @@ K_300は2×6、列順[θ, dθ, x_b, dx_b, Pitch, dPitch]、行順[左右車輪�
 - Geminiの独立レビュー。対象PR HEADを記録し、指摘の修正・実機試験範囲を別途承認する。
 
 設定値・コード差分・証拠の対応は[独立レビュー引継ぎ](../ai/review-handoff.md)へ残す。各試験は[既存G0〜G4とCSV雛形](../todo/verification.md)を使う。記入欄は未測定であり、実機作業の完了を意味しない。
+
+## 6. 6軸のトルク・電流換算候補（2026-12-13）
+
+既存の6軸校正レポート（脚・車輪の両方が算出済み）と、左右車輪の計器による符号付き出力軸トルク測定を一つのMotorCommandConfig候補に結合する。実機操作を行わないオフライン処理。
+
+~~~sh
+cp tools/motor_conversion_calibration.example.json torque-measured.json
+# 別途承認した実測記録を入力する。空欄のままでは拒否。
+python3 tools/calibrate_motor_conversion.py six-axis-output/report.json torque-measured.json --output motor-conversion-candidate.json
+~~~
+
+- RS06：既存LegMotorTransform候補の実測歯数と符号を使い、motorRevsPerJointRev=drivenTeeth/drivingTeeth。motorDirectionはその軸の校正方向。これは理想伝達比・仮想仕事の換算であり、効率・摩擦・実トルクの校正ではない。
+- C620：各車輪に対応する0x200の実記録command_raw（符号付き）と、独立計器で測定した車輪機構軸トルクNmを組にする。command_raw×20/16384は指令Aであり、実トルク電流フィードバックやDC電源電流とは別。指令に対する車輪の実効トルク係数を直接求めるため、減速比を重複適用しない。計器/送信記録の証跡と治具・速度・温度・電圧等の条件を記録する。
+- 左右独立でfit/validation各群にゼロ・正負各2段以上、両群の証跡を分離。原点を通る最小二乗比例モデル、float32係数、正負トルクの符号、独立検証残差と既存車輪観測方向との一致を検査。切片の必要なモデルや誤差超過は拒否。指令・トルクの時刻対応、定常性、測定の実際の独立性は証跡を人間がレビューする。静止点の係数から走行全域の特性を認定しない。
+- 出力には各軸の係数・残差・共通測定包絡・入力SHA256を保存。測定包絡は許容電流ではない。4軸maxAbsMotorTorqueNm・2軸maxAbsCurrentAはnull、verifiedはfalse。駆動許可や安全上限は生成せず、製品設定を書き換えない。
+
+人工CAN記録から脚/車輪校正を実際に生成し、左右の独立係数算出、方向不一致・ゼロ点/非線形残差・独立検証不合格・不正入力・CLI上書き拒否を確認。生成した候補係数を実際のC++ MotorCommandへ渡すホスト試験で、未認定拒否と人工fixtureに限定した6軸変換の一致を確認。単体/結合7/7（914a79e81b394255）。実機の測定・通電・設定採用・書込みは未実施。
+
+CTest 114/114（91b8b656162d4223）、仕様整合・diff check PASS。通常/UBSan一括ホストスクリプトに新試験を登録したが、この枝での一括再実行・ARMクロスビルドは行っていない。製品FW/ROSソース変更なし。
+
+## 7. 校正・物理入力の統合候補（2026-12-13）
+
+脚/車輪校正とトルク換算を別々に転記せず、既存のF446RuntimeConfigとF303 PowerMonitorConfigの項目に対応した部分設定をJSONへ集約する。製品ヘッダの生成・書換えやverifiedの昇格はしない。
+
+~~~sh
+python3 tools/assemble_runtime_calibration.py six-axis-output/report.json motor-conversion-candidate.json --output runtime-candidate.json
+~~~
+
+F303のADC校正候補がある場合は `--adc-report adc-candidate.json` を追加。#199の候補構造とチャネル別記録の一致、12bit範囲、float32有限性、係数符号を検査する。元の計器値の独立性・精度・残差の再認定ではない。
+
+物理入力が揃った場合は `tools/runtime_physical_input.example.json` を別ファイルにコピーし、空欄を記録に基づいて埋め、`--physical-input physical-input.json` を指定する。既存physical_candidate.DEFAULTSの全項目を明示する形式で、欠落を既定値で補わない。実測総質量とモデル内訳の合計、対称モデル半径と左右の有効半径の差を、明示許容差と照合する。総質量だけから質量配分や慣性を推測しない。物理モデルの既存仮定（固定脚長、左右対称、前後重心オフセット0、リンク幾何固定）は維持。適合しない実機にはモデル改修が必要。LQRの2ms離散化・DAREは既存linear_simを再利用し、float32丸め後のゲインについて遅延なし線形閉ループ極を再検査する。これは遅延・飽和・非線形・実機安定性の検証に代わらない。NumPy/SciPyは物理入力時のみ必要。
+
+| 統合先 | 取り込み内容 |
+|---|---|
+| drive.estimator.legs | 左右の原点、方向、歯数、CAD候補モデル |
+| drive.estimator.wheels | 左右の半径、減速比、方向 |
+| motors.wheelContinuity | 左右の取得間隔候補。半周条件を再検査 |
+| drive.converter | 4軸RS06、2軸C620の換算候補。安全上限null |
+| drive.controller.lqr | 物理入力時のみゲイン、平衡角・入力、位置誤差上限 |
+| PowerMonitorConfig_candidate | ADC候補がある場合のみ3チャネル |
+
+トルク換算レポートの元6軸レポートSHA256を実ファイルと照合し、記録済み測定点から換算候補を再計算して整合性を検査する。ハッシュはデータ対応確認であって署名・実測の証明ではない。各入力SHA256と未完了項目を保存。軸別の校正・制御認定は全てfalse、production_ready=false。未設定の起動条件、機構範囲、PD/PI、安全上限、ガスばね、電源保護、通常の非ゼロ駆動経路等は埋めない。出力ファイルは上書きしない。物理・ADCを省略した部分候補も保存可能。
+
+検証：`python3 tests/test_runtime_calibration_bundle.py` 6/6（51d2ccc557034d4e、NumPy/SciPyあり、スキップなし）。人工CANから作成した脚・車輪・トルク候補の統合、元ハッシュ不一致・係数改変・半周条件・ADC範囲/記録不一致・物理質量/半径不一致・欠落/上書き拒否、慣性変更でのLQR再計算を検査。人工条件のモデル質量13.98535kg、float32ゲインの最大閉ループ極絶対値0.99762684。別worktreeの#199 ADC生成器の実出力も統合確認（4a37efa480444c52）。実機パラメータ、機体・基板・モータへの接続、製品FW変更はなし。
+
+CMakeビルド終了0（ee8b35c777ab4e7c）、CTest115/115（b9c57bba9849410a）、仕様整合・diff check PASS。この枝での通常/UBSan一括ホストスクリプトとARMクロスビルドは未実施。製品FW/ROS変更なし。
+
+## 姿勢保護の実機確認（2026-12-21）
+
+`drive.estimator.attitude` はPitch・Rollの保護限界 [rad] を持つ。既定値は暫定30°、`verified=false`。実機用途では `verified=true` がなければ `validPhysicalDriveConfiguration` が不成立となる。採用前に、IMUの取付・符号と水平基準の誤差、通常走行・加減速での最大傾斜、限界超過から停止までの追加傾斜を実機で確認する。平衡時の機体Pitchが0°でない場合は、前後で余裕が異なる点に注意する。
+
+## 機構安全の実機確認（2026-12-13）
+
+実機用途ControlDomain::Physicalでは、従来の独立関節範囲に加えてStateEstimatorConfig::mechanismの認定を要求する。jointRangesの左A/B・右A/Bの直積全体が、左右脚同士および機体との干渉なしと確認できる範囲を設定する。各軸の最悪絶対停止移動量stopTravelRad [rad]、その評価の成立する最大関節速度maxJointSpeedRadS [rad/s]、最大観測経過maxObservationAgeUs [us]を実測・検証する。停止移動量には観測誤差、受信・周期・送信遅延、駆動停止までの移動、外力・支持条件の最悪ケースを含める。機構停止が保証できない場合は認定しない。実機の全域に長方形包絡が取れない場合は、より狭い実測確認域または別途承認した非矩形モデルを用いる。六節モデルの数学可解範囲を衝突なしとみなさない。
+
+固定設定は未認定のまま、具体値を製品へ入れない。全軸の範囲・幾何・校正・停止余裕・速度・鮮度が成立した場合だけSafeを返す。上位Safeで未認定を代用できない。既存の物理非常停止・電源保護・駆動経路・全軸通信条件を維持する。通常FWの送信結合は別PR。MOTOR-151に従い機体傾斜・脚長を追加ARM条件にしない。

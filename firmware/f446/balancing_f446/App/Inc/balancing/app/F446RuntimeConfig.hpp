@@ -39,8 +39,19 @@ struct UsbBoardStartupConfig {
     bool verified{};
 };
 
+/** @brief 実機駆動の明示採用設定。期限は実バス測定に基づく。
+ * @warning 数値経路の合格だけではverifiedにしない。既定は停止専用。
+ * @spec{BOARD-F446-001}
+ * @spec{PROTO-RS06-001}
+ * @spec{PROTO-C620-001}
+ */
+struct PhysicalDriveOutputConfig {
+    bool enabled{},verified{};
+    std::uint64_t rs06TxTimeoutUs{},c620TxTimeoutUs{};
+};
+
 /** @brief 通常F446の起動時固定設定の唯一の入口。
- * @warning 人工SIL設定を転記しない。非ゼロ駆動生成・静止証明・機構安全は別の結線。
+ * @warning 人工SIL設定を転記しない。静止証明・機構安全・送信期限の実機確認を要求する。
  * @spec{BOARD-F446-001}
  */
 struct F446RuntimeConfig {
@@ -52,6 +63,7 @@ struct F446RuntimeConfig {
     UsbHostConfig usbHost{};
     UsbBoardStartupConfig usbBoard{};
     F446WatchdogConfig watchdog{};
+    PhysicalDriveOutputConfig output{};
 };
 
 // CAD、取付、通信先、VBUS、保護期限の根拠が揃うまで空。
@@ -94,5 +106,30 @@ inline bool validRuntimeConnections(const F446RuntimeConfig& c) noexcept
     // IWDGの更新関数は実際の起動処理が所有する。設定から二重結合しない。
     if (c.application.watchdog.verified || c.application.watchdog.refresh) return false;
     return true;
+}
+
+/** @brief 実機駆動の起動固定条件。観測時のARM条件は別途評価する。
+ * @note 不足時は非ゼロを結合しない。受信・停止専用起動を妨げない。
+ * @spec{BOARD-F446-001}
+ * @spec{BEHAV-001}
+ */
+inline bool validPhysicalDriveConfiguration(const F446RuntimeConfig& c) noexcept
+{
+    // 期限の認定は実測が必要。0や周期以下では周期送達の監視が成立しない。
+    // 診断と駆動が同じ設定検査を使い、符号/比/ゲインの別実装を作らない。
+    if (!validRuntimeConnections(c) || !c.output.enabled || !c.output.verified ||
+        c.output.rs06TxTimeoutUs<=4000u || c.output.c620TxTimeoutUs<=2000u ||
+        c.drive.domain!=ControlDomain::Physical ||
+        !c.motors.stopOutput.enabled || !c.motors.stopOutput.verified ||
+        inspectArmMotorConfiguration(c.motors,c.selfDefinedCan2)!=ArmReadinessIssue::None ||
+        inspectArmConfiguration(c.drive,true)!=ArmReadinessIssue::None ||
+        !c.imu.port.verified || !c.imu.sensor.timingVerified ||
+        !c.imu.filter.verified || !c.imu.calibration.verified ||
+        !c.watchdog.enabled || !c.watchdog.verified ||
+        c.application.communication.tokenOrigin==0xD000u ||
+        c.application.communication.tokenOrigin==0xD001u)
+        return false;
+    return StateEstimator{c.drive.estimator,ControlDomain::Physical}.hasMechanismEnvelope() &&
+           RemoteControlService{c.application.operatorConfig}.selectedSource().has_value();
 }
 }

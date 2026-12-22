@@ -1,383 +1,296 @@
-# 起動・周期・通信の処理順序
+# 起動・制御周期・通信・停止の処理順序
 
-対象は停止専用送信・ARM準備診断・車輪原点再設定・駆動実行共通化の実装。実際の呼び出し順と将来仕様を分けます。クラスの所在は [フォルダ別コード案内](design/public-api.md)。
+本書は、実際のソースコードに基づき、**電源投入（起動）からセンサ観測、バランシング制御演算、モータCAN指令送信、停止・FAULT復帰に至るまでの実行順序**を基板別に図解します。
 
-## 1. 通常起動と試運転起動
+- 各ファイル・クラスの所在と呼び出し元/呼び出し先 → [フォルダ別コード案内](design/public-api.md)
+- 制御ブロック内部の数式と関数名の対応 → [制御理論と実装の対応](software-core.md)
+
+---
+
+## 第1部：F446 メイン制御基板（通常運転FW）
+
+### 1.1 起動シーケンス (`Core/Src/main.c`)
+
+電源投入後、`HAL_Init()` より先にリセット原因（`RCC->CSR`）を捕捉し、CubeMX生成の周辺初期化を行ったあと、C ABI ブリッジ関数を順番に呼び出します。いずれか1段階でも失敗すると `Error_Handler()` で割り込みを禁止して停止し、タイマやCANを開始しません。
 
 <pre class="mermaid">
 flowchart TB
-    RESET["main: RCCリセット原因取得"] --> HAL["HAL_Init / クロック / 周辺初期化"]
-    HAL --> MODE{"ビルド構成"}
-    MODE -->|Debug / Release| APP["balancing_app_init"]
-    APP -->|成功| CAN["balancing_f446_can_start"]
-    APP -->|失敗| ERROR["Error_Handler"]
-    CAN -->|成功| IMU["balancing_f446_imu_start"]
-    CAN -->|失敗| ERROR
-    MODE -->|BenchDebug| BENCH["balancing_f446_bench_start"]
-    BENCH -->|既定無効または失敗| ERROR
-    BENCH -->|設定成立時| TIMER["HAL_TIM_Base_Start_IT"]
-    IMU -->|未有効化または開始成功| USB["balancing_f446_usb_start"]
-    IMU -->|明示設定の開始失敗| ERROR
-    USB -->|未有効化または開始成功| TIMER
-    USB -->|明示設定の開始失敗| ERROR
-    TIMER -->|成功| WDG["balancing_f446_watchdog_start"]
-    TIMER -->|失敗| ERROR
-    WDG -->|無効または開始成功| LOOP["while 1 主ループ"]
-    WDG -->|失敗| ERROR
+    RESET["main(): balancing_f446_watchdog_capture_reset_flags()"] --> HAL["HAL_Init / SystemClock 168 MHz / MX_GPIO_CAN_TIM7_I2C_USB_Init"]
+    HAL --> BUILD{"ビルド構成マクロ"}
+    BUILD -->|"通常FW (Debug / Release)"| APP["balancing_app_init() : F446RuntimeConfig整合検査"]
+    APP -->|成功| CAN["balancing_f446_can_start() : DWT時計・CAN1/2フィルタ・IRQ開始"]
+    APP -->|失敗| ERR["Error_Handler() : IRQ禁止・停止"]
+    CAN -->|成功| IMU["balancing_f446_imu_start() : 明示設定時のみBNO055 I2C開始"]
+    CAN -->|失敗| ERR
+    IMU -->|未設定または成功| USB["balancing_f446_usb_start() : 明示設定時のみUSB Host開始"]
+    IMU -->|開始失敗| ERR
+    USB -->|未設定または成功| TIM["HAL_TIM_Base_Start_IT(&htim7) : 500 Hz周期開始"]
+    USB -->|開始失敗| ERR
+    BUILD -->|"試運転FW (BenchDebug)"| BENCH["balancing_f446_bench_start() : MotorBench / SixAxisBench初期化"]
+    BENCH -->|設定成立| TIM
+    BENCH -->|未設定または失敗| ERR
+    TIM -->|成功| WDG["balancing_f446_watchdog_start() : 明示設定時のみIWDG開始"]
+    TIM -->|失敗| ERR
+    WDG -->|無効または開始成功| LOOP["while (1) 主ループへ"]
+    WDG -->|設定異常・開始失敗| ERR
 </pre>
 
-`Core/Src/main.c` のUSER CODEが入口です。Application初期化は成否を返し、失敗時にはCAN・TIM7・IWDGに進みません。通常FWの設定は F446RuntimeConfig.hpp の productionRuntimeConfig に集約します。IMU・USB Hostの未有効化は正常な未起動として扱い、明示設定の開始失敗時には周期へ進みません。IWDGは既定無効。周辺初期化と実際の通信開始は別です。
+### 1.2 500 Hz 制御周期と背景ポーリングの全体シーケンス
 
-## 2. 割り込みと通常制御周期
+F446はRTOSを使わず、**割り込み（ISR）では時刻付きイベント採取とフラグ更新だけ**を行い、すべての制御演算・状態遷移・CAN送信調停を `main.c` の `while (1)` 主ループ内で順序確定的に実行します。
 
 <pre class="mermaid">
 sequenceDiagram
-    participant T as TIM7 ISR
-    participant M as main
-    participant A as Application
-    participant C as CanRuntime
-    participant P as ControlCycle
-    participant W as WatchdogPort
-    T->>M: pending と sequence を更新
-    M->>A: begin_control_tick(sequence)
-    A->>A: CycleHealthMonitor.begin
-    M->>C: balancing_f446_can_service
-    C->>C: CAN1/2イベント回収と観測コピー
-    M->>A: balancing_app_control_tick
-    A->>A: 観測と操作・電源を固定
-    A->>P: drive_runtime::step → DriveExecution（明示設定時）→ ControlCycle.step
-    P-->>A: ControlTickResult
-    Note over A: #88の明示設定時は停止予約・送信処理も行う
-    A->>A: 診断・表示・観測ack
-    A->>W: 健全な完了証跡がある場合のみrefresh
-    A->>A: ARM準備の観測診断を更新
-    M->>M: imu_poll と app_poll
+    participant ISR as TIM7 / CAN / I2C / USB ISR
+    participant MAIN as main.c while(1)
+    participant CANRT as CanRuntime (f446_can1_runtime)
+    participant APP as Application (application.cpp)
+    participant EXEC as DriveExecution
+    participant CYC as ControlCycle
+    participant WDG as WatchdogPort (IWDG)
+
+    ISR->>MAIN: TIM7 500 Hz (2 ms) : control_tick_pending=1, ++sequence
+    MAIN->>APP: 1. balancing_app_begin_control_tick(sequence)
+    APP->>APP: DWT時刻取得 & CycleHealthMonitor::begin()
+
+    MAIN->>CANRT: 2. balancing_f446_can_service()
+    CANRT->>CANRT: CAN1/CAN2 RX・TX終端・BusOff回収 → MotorObservationSnapshot固定
+
+    MAIN->>APP: 3. balancing_app_control_tick()
+    APP->>APP: 同一時刻nowUsでIMU姿勢・F303電源状態・CAN2/USB操作イベントを固定
+    APP->>EXEC: drive_runtime::step() → DriveExecution::step()
+    EXEC->>CYC: ControlCycle::step() (状態推定 → LQR/VMC → 状態遷移)
+    CYC-->>EXEC: ControlTickResult (RobotSequenceResult + MotorCommandPreview)
+    EXEC->>EXEC: 駆動時: MotorFramePlan生成 & 4ms/2ms周期予約 / 非駆動時: withdraw & ゼロ停止予約
+    EXEC->>CANRT: MotorService::applySequence & CanTxScheduler::service() → bxCAN送信
+    APP->>APP: CAN2コマンド応答・Fault診断・テレメトリ更新・LED/Buzzer出力
+    APP->>WDG: CycleHealthMonitor::complete() 成立時のみ HAL_IWDG_Refresh()
+
+    Note over MAIN,CANRT: 4. 次のTIM7割り込みまでの余剰時間（背景ポーリング）
+    MAIN->>MAIN: balancing_f446_imu_poll() : BNO055 I2C非同期読出し → 相補フィルタ更新
+    MAIN->>CANRT: balancing_f446_can_poll() : メールボックス空き確保のためRX/TX終端を先行回収
+    MAIN->>APP: balancing_app_poll() : USB DualSense処理・保留中CAN送信・CAN2背景テレメトリ1件送信
 </pre>
 
-タイマISRは演算しません。主ループが未処理番号を回収します。実測時刻を使用し、同じデータに新しい測定時刻を付けません。欠落・重複・未完了は周期監視で区別されます。
+### 1.3 `ControlCycle::step()` 内の制御演算と状態判定の順序
 
-## 3. CAN受信から観測まで
-
-<pre class="mermaid">
-flowchart LR
-    IRQ["CAN1/2 IRQ"] --> PORT["CanPort.captureInterrupt"]
-    PORT --> QUEUE["時刻付きRX/TX/異常イベント"]
-    QUEUE --> ROUTER["CanRouter: 主ループ配送"]
-    ROUTER --> ML["MotorCanLink"]
-    ML --> MS["MotorService"]
-    MS --> M["RS06×4 / C620×2"]
-    MS --> SNAP["MotorObservationSnapshot"]
-    ROUTER --> C2["Can2ServiceLink"]
-    C2 --> P["PowerBoardService"]
-    C2 --> R["RemoteControlService"]
-    C2 --> D["DiagnosticsService"]
-</pre>
-
-CAN2自作通信は設定が有効な場合だけ配送します。受信の分類と数値の復号、機器状態の保持は別の責務です。TX終端はSchedulerで照合した後で要求元へ配送します。
-
-## 4. ControlCycleの数値処理
+1周期（2 ms）の演算コアである `ControlCycle.cpp` は、HALを一切呼ばずに「状態推定 → 機構安全検査 → バランシング制御演算 → モータ換算 → 状態機械更新」を1回ずつ実行します。
 
 <pre class="mermaid">
 flowchart TB
-    IN["ControlTickInput"] --> EST["StateEstimator.update"]
-    EST --> SNAP{"ControlSnapshotが成立?"}
-    SNAP -->|成功| MATH["必要時 BalanceControl.initialize / compute"]
-    SNAP -->|失敗| SEQ["RobotSequence.update"]
-    MATH --> CMD["MotorCommand.evaluate"]
-    CMD --> SEQ
-    IN --> LIMIT["StateEstimator.checkJointRanges: 設定時のみ拒否側へ反映"]
-    LIMIT --> SEQ
-    IN --> SEQ
-    SEQ --> RES["ControlTickResult"]
-    RES --> PREVIEW["条件成立時のみ数学プレビュー"]
-    PREVIEW -. PC上のSILだけ .-> FRAME["MotorFramePlan → 模擬CAN"]
+    IN["ControlTickInput (同一周期のセンサ観測・操作目標・インターロック)"] --> DT["周期時間差 elapsed 計算 (BALANCING中 6 ms以上で ControlTiming FAULT)"]
+    DT --> EST["StateEstimator::update() : 車輪オドメトリ + IMU姿勢 + 脚順運動学 → ControlSnapshot(6状態)"]
+    EST --> RANGE["StateEstimator::checkJointRanges() & checkMechanismSafety() : 関節可動範囲・停止余裕包絡"]
+    RANGE --> ARM_INIT{"DISARMED中にARM要求?"}
+    ARM_INIT -->|はい| CAPTURE["BalanceControl::initialize() : 現在左右脚長を固定目標としてラッチ & Yaw積分クリア"]
+    ARM_INIT -->|いいえ| IS_BAL{"現在 BALANCING かつ異常なし?"}
+    CAPTURE --> SEQ["RobotSequence::update() : 故障最優先ラッチ & 運転状態・DesiredMotorState決定"]
+    IS_BAL -->|はい| REF["BalanceControl::advancePositionReference() : 移動位置基準更新・誤差クランプ"]
+    REF --> LQR["BalanceControl::compute() : 6状態LQR → 脚長/Roll PD → 倒立優先車輪配分 → Yaw PI → VMC → ガスばね補償"]
+    LQR --> MCMD["MotorCommand::evaluate() : RS06トルク[Nm]・C620電流[A]換算と軸別飽和"]
+    MCMD --> SEQ
+    IS_BAL -->|いいえ| SEQ
+    SEQ --> OUT["ControlTickResult (状態・FAULT記録・DriveAllowed時のみMotorCommandPreview出力)"]
 </pre>
 
-演算はARM前の脚長初期化や、既にBALANCINGの場合など必要なときだけ行います。状態機械は一周期に一度更新します。関節範囲外・設定済み範囲の確認不能は既存の機構安全条件へ反映し、範囲内でもSafeを生成しません（レビュー版）。現行通常実機設定ではARM条件は成立せず、数学プレビューを実機へ送りません。
+### 1.4 CAN受信スナップショットとCAN送信スケジューラ（250 Hz / 500 Hz / 停止優先）
 
-## 5. 共通駆動実行と停止専用出力
-
-<pre class="mermaid">
-flowchart TB
-    NORMAL["通常 DriveRuntime"] --> CHECK{"明示停止設定"}
-    CHECK -->|未設定| OFF["ControlCycleのみ・送信なし"]
-    CHECK -->|成立、生成関数なし| EXEC["DriveExecution"]
-    SIL["PCのみ: 人工設定とフレーム生成"] --> EXEC
-    EXEC --> CYCLE["ControlCycle: 1回の状態判定"]
-    EXEC --> STOP["MotorService: 状態要求"]
-    STOP --> LINK["MotorCanLink"]
-    EXEC --> TX["MotorPeriodicTx: ゼロ、SILのみ4/2ms指令"]
-    LINK --> S1["CAN1 Scheduler"]
-    TX --> S1
-    TX --> S2["CAN2 Scheduler"]
-    S1 --> ACK["IRQ → Router → 終端照合"]
-    S2 --> ACK
-    ACK --> EXEC
-</pre>
-
-通常の明示停止設定では生成関数を渡さずStopAllとC620全ゼロに限定します。SILは人工設定とMotorFramePlanを接続しますが、実機用のフレーム生成は未接続です。共通DriveExecutionは状態判定を一周期に一度だけ実行し、MotorPeriodicTxの世代・終端管理を再利用します。RS06は3メールボックスで4軸を停止します。
-
-## 6. 操作・電源・表示
+**(A) 受信経路（IRQ採取から観測スナップショットまで）**
 
 <pre class="mermaid">
 flowchart LR
-    USB["USB HCD / Host"] --> PROTO["DualSenseProtocol"]
-    PROTO --> HID["DualSenseService"]
-    HID --> R["RemoteControlService"]
-    CAN["Can2ServiceLink"] --> R
-    CAN --> PWR["PowerBoardService"]
-    R --> A["Application"]
-    PWR --> A
-    A --> S["RobotSequence"]
-    S --> D["DiagnosticsService"]
-    S --> LED["StatusIndicator"]
-    LED --> GPIO["StatusIndicatorPort / GPIO"]
+    IRQ["CAN1 / CAN2 RX・TX・SCE IRQ"] --> PORT["CanPort::captureInterrupt (DWT時刻付きリングキュー)"]
+    PORT --> ROUTER["CanRouter::dispatch (CAN1/CAN2交互回収・外形分類)"]
+    ROUTER -->|"RS06 Type2/24 & C620 0x201/0x202"| LINK["MotorCanLink → MotorService (Rs06Motor×4 / C620Motor×2)"]
+    LINK --> SNAP["MotorObservationSnapshot (制御周期先頭で世代確定)"]
+    ROUTER -->|"CAN2 自作プロトコル 12 ID"| C2["Can2ServiceLink"]
+    C2 --> PWR["PowerBoardService (F303電源状態・500 ms鮮度)"]
+    C2 --> REM["RemoteControlService (Pi速度指令・操作要求)"]
+    C2 --> DIAG["DiagnosticsService (テレメトリ購読・設定読出し)"]
 </pre>
 
-操作量とARM/DISARMイベントは別です。電源報告はON操作の代わりではありません。USB・CAN2自作通信・GPIO出力には明示設定が必要です。
+**(B) 送信経路（周期レート分離と3メールボックス優先調停）**
 
-## 7. 運転状態の仕様と実装境界
+STM32 bxCAN の送信メールボックスは各バス3個です。4台ある RS06 の古い指令がソフトウェアキューに滞留しないよう、`CanTxScheduler` は**①停止専用枠 → ②通常イベントFIFO → ③周期指令枠（最新世代上書き） → ④背景テレメトリ（最大1枠）**の厳格な優先順で送信します。
+
+<pre class="mermaid">
+flowchart TB
+    DEC["DriveExecution::step()"] --> ALLOWED{"DriveAllowed かつ Preview有効?"}
+    ALLOWED -->|"はい (BALANCING)"| PLAN["MotorFramePlan::compose() : RS06 Type1×4 + C620 0x200×1"]
+    PLAN -->|"4 ms (250 Hz) 境界"| Q1["MotorPeriodicTx::queue(CAN1, RS06×4) : 旧世代未完了なら重ねず待機"]
+    PLAN -->|"毎周期 2 ms (500 Hz)"| Q2["MotorPeriodicTx::queue(CAN2, C620 0x200)"]
+    ALLOWED -->|"いいえ (DISARMED / ARMING / FAULT / 異常)"| STOP["tx_.withdraw() 旧周期破棄・abort + tx_.queueZero(CAN2 0x200ゼロ電流)"]
+    STOP --> SEQ_APPLY["MotorService::applySequence(StopAll / EnableRs06)"]
+    Q1 --> S1["CAN1 CanTxScheduler (優先順: 1.RS06 Type4停止 → 2.Type3/24 → 3.Type1周期指令)"]
+    SEQ_APPLY --> S1
+    Q2 --> S2["CAN2 CanTxScheduler (優先順: 1.停止 → 2.緊急イベント → 3.0x200周期電流 → 4.Can2ServiceLink背景1枠)"]
+    STOP --> S2
+    S1 --> HW["CanPort::trySend() → bxCAN 3メールボックス → TX終端回収・送達期限監視"]
+    S2 --> HW
+</pre>
+
+### 1.5 運転状態遷移と停止・復帰 (`RobotSequence.cpp`)
 
 <pre class="mermaid">
 stateDiagram-v2
     [*] --> DISARMED
-    DISARMED --> ARMING: ARMと全前提成立
-    ARMING --> BALANCING: 4軸の当該セッション確認
-    ARMING --> DISARMED: DISARM
-    BALANCING --> DISARMED: DISARM
-    DISARMED --> FAULT: 故障
-    ARMING --> FAULT: 故障/期限/有効化失敗
-    BALANCING --> FAULT: 故障
-    FAULT --> DISARMED: 明示CLEAR_FAULTと現周期観測・停止送達・保護条件成立
+    DISARMED --> ARMING: ARM要求 + 全インターロック成立 (IMU/6軸/電源ON/設定認定/機構Safe/中立)
+    ARMING --> BALANCING: 期限内にRS06全4軸のType3送信完了後の新規有効化応答を確認
+    ARMING --> DISARMED: 手動DISARM要求
+    BALANCING --> DISARMED: 手動DISARM要求
+    DISARMED --> FAULT: 非常停止 / 確定故障検出
+    ARMING --> FAULT: 非常停止 / 故障 / インターロック喪失 / ARM期限超過 / 有効化失敗
+    BALANCING --> FAULT: 非常停止 / 6 ms周期超過 / 通信・送達期限切れ / 関節・停止包絡逸脱 / 電源断
+    FAULT --> DISARMED: 明示CLEAR_FAULT + 故障解消 + RS06全4軸無効化確認 + FAULT後のC620ゼロ電流送達完了
 </pre>
 
-これは [動作仕様](specs/behavior/robot_operation.md) の簡略図で、詳細な例外や条件は仕様と `RobotSequence.cpp` に従います。SILでは一連の遷移を検証済み。FAULT解除（#147）ではApplicationの観測確認→DriveExecutionの停止確認→ControlCycleの現周期推定・保護確認→RobotSequenceの一度の判定となる。解除と同周期のARMは運転開始に流用しない。通常FWとSILの周期実行所有者を共用するレビュー版を追加しました。実機ARMING・非ゼロ駆動には実機検証済みパラメータと独立機構安全判定・実機用生成境界が必要で、引き続き未接続です。物理非常停止は別系統です。
+- **停止時の動作**: `DISARMED` または `FAULT` に入った瞬間、周期駆動フレームを撤回し、RS06 全4軸へ停止フレーム（Type 4）を最優先送出し続け、C620 へ `0x200` 全ゼロ電流を送出します。
+- **FAULTラッチと復帰**: 一度 `FAULT` に入ると原因が消えても自動復帰しません。初回原因は `triggerFlags`、後続の二次異常は `subsequentFlags` に分離記録され、明示 `CLEAR_FAULT` と全軸停止送達確認が揃った周期でのみ `DISARMED` に戻ります（同一周期の ARM 同時成立は禁止）。
 
-## 8. IWDG
+### 1.6 操作入力・LED表示・車輪原点リセット
 
 <pre class="mermaid">
 flowchart LR
-    START["番号付き周期開始"] --> PROCESS["CAN回収・制御/停止・診断"]
-    PROCESS --> DONE{"CycleHealthMonitor.complete"}
-    DONE -->|有効な新規完了| PORT["WatchdogPort"]
-    PORT --> WDG["F446Watchdog / HAL_IWDG_Refresh"]
-    DONE -->|未完了・重複・欠落等| NO["更新しない"]
+    USB["USB Host (DualSense)"] --> DS["DualSenseService (OPTIONS長押しARM / ○長押しDISARM / スティック)"]
+    CAN2["Can2ServiceLink (Pi遠隔指令)"] --> REM["RemoteControlService"]
+    DS --> REM
+    REM -->|"デッドゾーン・通信断減速・復帰時ニュートラル確認・加減速制限"| TARGET["OperatorTarget (目標前後速度・目標Yaw角速度)"]
+    TARGET --> EXEC["DriveExecution / ControlCycle"]
 </pre>
 
-IWDGを有効にした場合のみ更新されます。FAULT中でも停止処理を完了した健全周期は更新可。ISR・背景pollだけでは更新しません。物理リセット期限は未測定。
+- **操作元の排他**: 操作元（`USB_DUALSENSE` / `CAN_REMOTE`）の切り替えは `DISARMED` 中のみ受理されます。一方、停止操作（DualSense `○` 長押し DISARM、CAN `DISARM`、CAN `EMERGENCY_STOP`）は選択中の操作元に関係なく常に有効です。
+- **車輪原点再設定 (`resetApplicationWheelReference`)**: 電源再投入なしに車輪累積位置をゼロに戻す明示APIです。`DISARMED`・周期外・バス空き確認時に `MotorService`（左右 `C620Motor`）と `StateEstimator` の世代番号を一括更新し、旧世代フレームによる位置ジャンプを防ぎます。
 
-## 9. ARM準備診断
+---
 
-<pre class="mermaid">
-flowchart LR
-    CFG["起動固定の数学設定"] --> FORM["inspectArmConfiguration"]
-    BUS["CAN起動成功時の軸割当"] --> FORM2["inspectArmMotorConfiguration"]
-    FORM --> STATIC["configuration 不足ビット"]
-    FORM2 --> STATIC
-    OBS["最新周期の観測・推定・電源"] --> DYNAMIC["inspectArmObservations"]
-    DYNAMIC --> LIVE["observation 不足ビット"]
-    STATIC --> REPORT["ApplicationObservation.armReadiness"]
-    LIVE --> REPORT
-</pre>
+## 第2部：F446 試運転ファームウェア (`BenchDebug`)
 
-ARM準備診断は状態機械へ許可を与えない。実機駆動経路が未接続であることと、実機機構安全の未検証を常に報告する。起動時の数値形式検査と毎周期の観測不成立を区別する。
-
-## 10. 車輪原点の明示再設定
+`BALANCING_BENCH_BUILD` でビルドされる試運転FW（`balancing_f446_bench.elf`）は、通常の姿勢制御を介さずにモータの配線・ID・回転方向・フィードバックを確認するための独立ランタイム（`f446_motor_bench_runtime.cpp`）です。設定プロファイルにより **単軸 (`MotorBench`)** または **6軸 (`SixAxisBench`)** のいずれか一方のみが動作します。
 
 <pre class="mermaid">
 flowchart TB
-    A["resetApplicationWheelReference"] --> B{"明示許可・DISARMED・周期外・操作/故障なし"}
-    B -->|不成立| N["拒否・通常配送を維持"]
-    B -->|成立| C{"推定器世代・両CANの空きと異常確認"}
-    C -->|不成立| N
-    C -->|成立| D["MotorService: 左右世代を一括更新"]
-    D --> E["StateEstimator.reset: 同じ次世代へ"]
-    E --> F["旧観測・推定・待機テレメトリを無効化"]
-    F --> G["左右の新規報告を待つ"]
+    TICK["TIM7 500 Hz イベント (sequence)"] --> GUARD["serviceCanBench / serviceCanSixAxisBench"]
+    GUARD --> CHECK{"毎周期の安全前提: permit==true かつ 周期連続(6 ms未満) かつ 実IWDG起動・更新成功済み?"}
+    CHECK -->|"不成立 (駆動中なら即Faultラッチ)"| FAULT_STOP["強制停止 (RS06 Type4停止 + C620 0x200ゼロ電流)"]
+    CHECK -->|成立| POLL["CAN受信・TX終端回収 & CAN2 EMERGENCY_STOP監視"]
+    POLL --> ESTOP{"CAN2 ESTOP / BusOff / RxLost / モータFault?"}
+    ESTOP -->|あり| FAULT_STOP
+    ESTOP -->|なし| STATE["Bench状態機械 (Disabled → Stopping → Idle → Enabling → Pulsing → Stopping)"]
+    STATE --> TX["上限 0.5 Nm/A・最大 200 ms パルス送信 (非Pulsing時は常時停止/ゼロ電流送信)"]
+    TX --> WDG["周期処理時間 6 ms未満確認 → WatchdogPort::refresh() (HAL_IWDG_Refresh)"]
 </pre>
 
-原点更新は受信復旧やARM/DISARMでは自動実行しません。旧イベントを廃棄して強制的に空にしない設計です。現在はSILで明示APIを検証し、実機の操作経路には接続していません。
+- **単軸でもCAN2非常停止を監視**: C620試験時は同一CAN2上で、RS06試験時は `rs06Can2StopReceiver = true` により受信専用CAN2ポートを同時起動して、F303やPiからの `EMERGENCY_STOP` フレームで即座に `Fault` 遮断します。
 
-## 11. 単軸試運転の明示操作
+---
 
-<pre class="mermaid">
-flowchart TB
-    T["TIM7 番号付き周期"] --> S["serviceCanBench"]
-    S --> B["MotorBench.poll: CAN回収・保護・停止確認"]
-    B --> O{"正常周期・FAULTなし・明示操作あり"}
-    O -->|あり、ホストのみ| A["STARTまたはSTOP: 同時ならSTOP"]
-    O -->|なし| TX["既存状態に従い送信"]
-    A --> TX
-    TX --> C["選択した1バスのCAN送信"]
-</pre>
+## 第3部：F303 電源基板ファームウェア
 
-実機C入口は操作なし固定。既定の起動設定は無効。操作は再試行しない。既存の停止・期限・IWDG監視を維持する。
+### 3.1 起動と 1 kHz 電源監視・CAN周期シーケンス
 
-## 12. 詳細資料
-
-- [CAN送信調停](design/can-scheduler.md)
-- [観測データの流れ](design/observation-snapshot.md)
-- [制御数学](software-core.md)
-- [単軸試運転](design/motor-layer.md)
-- [検証記録](verification/index.md)
-
-整理前の詳細図（旧C11、SILの各段階、ジャンプ等）は [整理前の全文（Git履歴）](https://github.com/kou-pen/balancing/blob/cb3abeda89acdbcb08fd9890735f2b8c95ed9d83/docs/diagrams.md) に保存されています。ジャンプは [後続仕様](specs/behavior/jump.md) です。
-
-## F303 PowerController（論理実装・レビュー版）
-
-<pre class="mermaid">
-stateDiagram-v2
-    [*] --> OFF: バッテリー接続
-    [*] --> FAULT: 異常または未判別リセット
-    OFF --> Charging: 投入意図と新規正常観測
-    Charging --> Overlap: 電圧差の連続成立
-    Overlap --> BusCheck: 新規観測と切替待機成立 / プリチャージ解除
-    BusCheck --> ON: 解除後の新規正常観測が連続成立
-    Charging --> FAULT: 保護異常または期限
-    Overlap --> FAULT: 保護異常または期限
-    BusCheck --> FAULT: 電圧異常・欠測・期限
-    ON --> FAULT: 保護異常
-    Charging --> OFF: 通常OFFまたは物理ESTOP
-    Overlap --> OFF: 通常OFFまたは物理ESTOP
-    BusCheck --> OFF: 通常OFFまたは物理ESTOP
-    ON --> OFF: 通常OFFまたは物理ESTOP
-    OFF --> FAULT: CAN ESTOPまたは保護異常
-    FAULT --> Charging: 明示POWER_ONと新規正常観測
-</pre>
-
-Charging・Overlap・BusCheckは外部へPRECHARGEと報告する。ONはBUS READYであり独立導通証明ではない。CAN ESTOP/保護異常は全段階でFAULT。物理ESTOPによるOFFでは投入意図を維持し、CAN OFFでは消去する。GPIOは#141でOFF専用経路を統合。能動出力適用は#143で統合、ONは既定禁止。
-
-## F303 ADC観測から電源状態判定まで（論理コア）
-
-<pre class="mermaid">
-flowchart LR
-    ADC["ADC/DMA（未接続）"] -.-> S["PowerAdcSample 生値と取得時刻"]
-    S --> M["PowerMonitor.evaluate"]
-    C["PowerController"] -->|現在状態| M
-    M --> O["PowerObservation 物理量・valid・protectionOk・busVoltageReady"]
-    O --> I["PowerInputs（結合試験で接続）"]
-    I --> C
-    C --> R["論理出力要求"]
-    R -.-> GPIO["BoardIO（未実装）"]
-</pre>
-
-Monitorは電源状態を変更せず、Controllerが唯一の状態所有者。観測と保護判定の境界を実際のControllerへ渡すホスト結合試験を追加した。GPIO/ADC/周期処理への接続は未実装。
-
-## F303電源CANの論理対向（ホスト）
-
-<pre class="mermaid">
-flowchart LR
-    RX["F446/Pi要求フレーム"] --> PC["PowerCan"]
-    CODEC["既存PowerBoardCodec"] <--> PC
-    OBS["PowerInputs"] --> PC
-    PC -->|1周期1回| CTRL["PowerController"]
-    CTRL --> PC
-    PC --> TX["論理出力・送信候補"]
-    TX -->|POWER_STATUS| F446["F446 PowerBoardService"]
-    TX -.-> IO["GPIO適用・実CAN送信（未接続）"]
-</pre>
-
-同周期の要求はESTOP、OFF、ONの優先順。状態報告と応答の符号化は既存Codecを使用する。F446の受信サービスには実フレーム形式の候補を直接渡して検証した。実バスでの送信完了を確認したものではない。
-
-## F303基板論理出力とLED（レビュー版）
-
-<pre class="mermaid">
-flowchart LR
-    CTRL["PowerController / PowerCan"] --> IO["BoardIO.evaluate"]
-    GATE["出力直前の安全条件"] --> IO
-    IO --> OUT["両電源の論理出力要求"]
-    IO --> LED["LEDの論理点灯"]
-    OUT -.-> GPIO["実GPIO（未接続）"]
-    LED -.-> GPIO
-</pre>
-
-BoardIOは状態の所有者ではなく、出力要求の整合と安全条件を確認する。実GPIOへの適用と遮断ラッチ確認の不可分性、拒否時のController通知とCAN候補破棄は今後の接続作業。
-
-## F303 applicationの周期処理（論理統合）
-
-<pre class="mermaid">
-flowchart TD
-    T["1 kHzタイマ通知・ADC・CANスナップショット"] --> A["application.runCycle"]
-    A --> M["PowerMonitor"]
-    M --> C["PowerCan / PowerController"]
-    C --> B["BoardIO"]
-    B --> G{"出力適用コールバック成功?"}
-    G -->|成功・周期正常| X["CAN候補とIWDG更新許可"]
-    G -->|失敗| F["FAULT・候補破棄・IWDG更新なし"]
-    G -->|周期異常| F
-</pre>
-
-ADC/TIM2とCAN IRQのソフトウェア入口を実装済み。出力適用コールバックはホスト上の模擬基板に置き換える。既定起動ではCANを開始せず、実GPIOへの適用は行わない。
-
-## F303 CANと1 kHz周期の接続
+F303は TIM2 の 1 kHz 更新イベントで ADC1（3チャネル Circular DMA）をトリガし、主ループの `balancing_f303_poll()` で 1 ms ごとに保護判定・GPIO適用・CAN送受信・IWDG更新を実行します。
 
 <pre class="mermaid">
 sequenceDiagram
-    participant I as CAN IRQ / F303CanPort
-    participant M as F303InputBridge / F303CanCycle
-    participant A as Application
-    participant B as 出力適用（模擬基板）
-    I->>I: FIFO0取得・停止イベント記録
-    M->>I: serviceTx（周期通知なしでも実施）
-    M->>I: IRQ排他でcapture / take
-    M->>A: ADC・周期・CANバッチ
-    A->>B: BoardIO論理要求
-    B-->>A: 適用結果
-    A-->>M: 周期結果・送信候補
-    M->>I: 新規受信・停止再確認
-    alt 周期完了・外部送信許可・停止なし
-        M->>I: ESTOP、STATUS、応答の順で受付
-    else 適用失敗・停止・送信許可なし
-        M->>I: 既存メールボックス取消要求、候補破棄
-    end
+    participant HW as TIM2 (1 kHz) / ADC1 DMA / EXTI / CAN IRQ
+    participant BR as F303InputBridge
+    participant CYC as F303CanCycle
+    participant APP as application::runCycle
+    participant CTRL as PowerMonitor / PowerCan / PowerController
+    participant GPIO as BoardIO / F303BoardGpio
+    participant WDG as F303Watchdog (IWDG)
+
+    HW->>BR: ADC DMA完了時刻記録 & TIM2 pendingTicks++ (滞留>1ならISRで即BRR遮断)
+    BR->>BR: BasepriGuard内でGPIO入力・DWT時刻・ADC 3ch生値を一括採取
+    BR->>CYC: runF303CanCycle()
+    CYC->>CYC: CAN TX終端・期限回収 & RX FIFO0採取 (停止フレームがあれば即BRR遮断)
+    CYC->>APP: Application::runCycle(ADC生値, CAN受信バッチ, timingOk)
+    APP->>CTRL: 1. PowerMonitor::evaluate (Vbat, Vbus, Imon換算・範囲/過電流判定)
+    APP->>CTRL: 2. PowerCan::step (ESTOP > OFF > ON 優先集約) → PowerController::step()
+    APP->>GPIO: 3. BoardIO::evaluate → F303BoardGpio::apply (PrimaskGuard前後照合 + BSRR書込み)
+    GPIO-->>APP: 適用結果 (失敗時は即forceOff + EmergencyStop再評価でFAULTラッチ)
+    CYC->>CYC: 適用後安全再確認 → EmergencyStop / PowerStatus(100ms) / PowerResult の順でCAN送信
+    BR->>WDG: GPIO出力レジスタODRと安全条件を再確認し成立時のみ HAL_IWDG_Refresh()
 </pre>
 
-起動経路レビュー版ではCAN開始/送信・IWDG開始/更新を固定設定と適用証跡の最終確認に接続する。既定設定はCAN未開始・IWDG無効・電源ON禁止。V3 GPIO入力とfalling EXTIによる両EN Lowを#141、BSRRによる出力適用と前後再確認を#143で統合。実機の物理遮断は未検証。TX監視はTME割込を無効にしてRQCP/TXOK/ALST/TERRをメインループで回収する。期限値は明示設定が必要で実機値未確定。取消要求は取消完了とは別。
+### 3.2 プリチャージの内部3段階と電源状態遷移 (`PowerController.cpp`)
 
-## F303 IWDG起動・更新（レビュー版）
+大容量コンデンサへの突入電流を防ぐため、電源投入時は内部で **`Charging` → `Overlap` → `BusCheck` → `On`** の4段階を踏みます（外部CANの `POWER_STATUS` には `Charging`〜`BusCheck` の間 `PRECHARGE` と報告し、主経路単独でのバス電圧維持を確認してから `ON` を報告します）。
 
 <pre class="mermaid">
-flowchart TD
-    R["main: RCC CSR保存"] --> I["HAL・ADC DMA・TIM2初期化"]
-    I --> S{"F303Watchdog.start"}
-    S -->|既定無効| C["1 kHz Application"]
-    S -->|明示設定で開始成功| C
-    S -->|起動失敗| E["Error_Handler"]
-    C --> G{"正常完了・新規周期・最終確認成立?"}
-    G -->|IWDG開始済み・成立| W["HAL_IWDG_Refresh"]
-    G -->|未成立/無効| N["更新なし"]
-    W -->|失敗| N
+stateDiagram-v2
+    [*] --> OFF: 正常な電池接続リセット (POR完全一致)
+    [*] --> FAULT: 異常または未判別リセット
+    OFF --> Charging: 投入要求 + 新規正常ADC観測 (PB5 Precharge=ON, PB6 Main=OFF)
+    Charging --> Overlap: |Vbat - Vbus| <= 許容差 が stableUs 連続成立 (PB5=ON, PB6=ON)
+    Overlap --> BusCheck: overlapSettleUs 経過後の新規正常観測 (PB5=OFF, PB6=ON)
+    BusCheck --> ON: Vbus正常かつ |Vbat - Vbus| <= 許容差 が stableUs 連続成立 (BUS READY)
+    Charging --> FAULT: 保護異常 / 観測欠落 / prechargeTimeoutUs 超過
+    Overlap --> FAULT: 保護異常 / 電圧差逸脱 / overlapTimeoutUs 超過
+    BusCheck --> FAULT: 保護異常 / バス電圧低下 / busCheckTimeoutUs 超過
+    ON --> FAULT: 過電圧・低電圧・持続過電流・ON時電圧差超過・ハード異常・CAN ESTOP
+    Charging --> OFF: CAN POWER_OFF または 物理ESTOP
+    Overlap --> OFF: CAN POWER_OFF または 物理ESTOP
+    BusCheck --> OFF: CAN POWER_OFF または 物理ESTOP
+    ON --> OFF: CAN POWER_OFF または 物理ESTOP
+    OFF --> FAULT: CAN ESTOP または ハード異常
+    FAULT --> Charging: 明示CAN POWER_ON + 新規正常ADC観測 (CAN POWER_OFFでは解除しない)
 </pre>
 
-正常完了したFAULT保持周期も更新対象。IRQや周期通知なしのpollからは更新しない。既定設定は無効かつ再確認コールバック未接続。リセット原因は生値保存のみで、PORフラグから自動投入を推論しない。期限・LSI・物理遮断は実機確認後。
+### 3.3 ハードウェア即時遮断の多層経路
 
-## Raspberry PiのROS 2操作インターフェース（試験モード接続）
+1 kHz 主ループを待たず、以下のいずれが発生しても即座に `GPIOB->BRR = PB5 | PB6` で両MOSFETを同時遮断します。
+1. **Priority 0 EXTI 割り込み**: 過熱 (`TPS_FLT_T_N`)・過電流 (`TPS_FLT_I_N`)・物理非常停止 (`ESTOP_OK`) の立下りエッジ（`BasepriGuard` 排他区間中も最優先で割り込む）。
+2. **CAN RX / エラー割り込み**: `EMERGENCY_STOP`・`POWER_OFF` 受信または `Bus-Off` 検出時点。
+3. **ADC Overrun / DMAエラー割り込み**: 異常検出時点で即時遮断（OFF確認後に主ループが 100 ms 間隔でADC再開を試行するが、`FAULT` ラッチは維持）。
+4. **TIM2 周期滞留割り込み**: `pendingTicks > 1`（1 ms 以内に前周期が完了しなかった瞬間）。
+5. **GPIO ON 書込み前後の二重照合**: `BSRR` 書込み直前・直後の `IDR`/`ODR`/CAN停止フラグ不一致時。
+6. **CPU例外ハンドラ (`stm32f3xx_it.c`)**: `NMI` / `HardFault` / `MemManage` / `BusFault` / `UsageFault` 発生時に HAL 非経由で直接 `GPIOB->BRR` を叩いて停止。
+7. **IWDG ハードウェアリセット & 外部プルダウン**: リセットによるピン High-Z 期間も回路側の外部 10 kΩ プルダウン抵抗で Low を維持。
 
-[ROS 2インターフェース設計](design/pi-ros-interfaces.md) に、サービス受付、CAN応答と状態報告の分離を示すシーケンス図を掲載する。
+---
 
-[操作受付・試験用送信候補](design/pi-ros-operation.md)に、通常起動と試験モードの区別、実CANに接続しない候補受付・照合のシーケンスを掲載する。
+## 第4部：Raspberry Pi（ROS 2 & Web UI）
 
-## Raspberry Piの手動速度指令（CAN未接続）
+### 4.1 CAN受信からブラウザ監視・rosbag2記録までの流れ
 
 <pre class="mermaid">
 flowchart LR
-    MAN["cmd_vel_manual / TwistStamped"] --> MUX["twist_mux / 手動のみ"]
-    MUX --> RAW["cmd_vel_mux"]
-    RAW --> GUARD["manual_command_guard"]
-    GUARD --> OUT["cmd_vel / stamp保持"]
-    OUT -.-> CAN["CAN送信境界（未接続）"]
+    CAN["SocketCAN (カーネル受信時刻)"] --> SC["ros2_socketcan receiver"]
+    SC -->|"from_can_bus"| NODE["CanReceiveNode (CanPeer復号 + PeerState鮮度管理)"]
+    NODE -->|"power/status, robot/status (500 ms鮮度)"| STATE["balancing_web : MonitorState"]
+    NODE -->|"robot/attitude 他 観測8トピック (250 ms鮮度)"| STATE
+    STATE -->|"GET /api/state (100 ms poll)"| UI["ブラウザ監視画面 (/)"]
+    NODE -->|"公開トピック群"| REC["Recorder : ros2 bag record (MCAP子プロセス)"]
+    UI -->|"POST /api/recording/start, stop"| REC
 </pre>
 
-[手動mux設計](design/pi-manual-mux.md)を参照。自律入力は登録しない。
+- 単軸ベンチ監視（`/motor-bench`）および 6軸2バス監視（`six_axis_monitor.launch.py` → `/six-axis-monitor`）では、モータ生フィードバック（RS06 Type 2/24、C620 `0x201/0x202`）を `motor_feedback.py` で直接復号して波形・鮮度を表示します。
 
-## Raspberry PiのWeb状態監視
+### 4.2 スコープ付き明示操作と手動速度指令のシーケンス
 
-[Web状態モニター設計](design/pi-web-monitor.md)にROS購読からHTTP表示までの処理図を掲載する。[試験用Web操作](design/pi-web-operation.md)にHTTP受付から人工CAN候補・応答照合までの図を掲載する。実機操作は未接続。[rosbag2記録管理](design/pi-web-recording.md)に独立記録プロセスの処理図を掲載する。
+物理CANへの送信は明示的な起動引数を指定し、かつブラウザ接続をローカル（`127.0.0.1`）に限定したときのみ有効になります。
 
-[隔離vcan結合試験](development/pi-vcan-test.md)に実SocketCANノードと仮想バスの試験構成を掲載する（4試験群PASS）。
+<pre class="mermaid">
+sequenceDiagram
+    participant UI as ローカルブラウザ (127.0.0.1)
+    participant WEB as balancing_web (OperationTest / ManualInputTest)
+    participant MUX as twist_mux
+    participant NODE as CanReceiveNode (OperationGate / MotionCandidate)
+    participant BUS as SocketCAN (CAN2)
 
-[監視・記録用Launch](development/pi-monitor-launch.md)に起動対象とrouterなしpeer通信の境界を掲載する。SocketCANは受信インターフェースを指定した場合のみ起動する。送信・実機操作は起動しない。
+    Note over UI,BUS: 明示操作 (POWER_ON / OFF / ARM / DISARM / CLEAR_FAULT / SELECT_SOURCE / ESTOP)
+    UI->>WEB: POST /api/operation/submit (CSRFトークン照合・停止はキュー先頭割込み)
+    WEB->>NODE: Operate.srv (operation, source, correlation_id)
+    NODE->>NODE: OperationGate事前検査 (scope: robot / power / stop / bench_estop)
+    NODE->>BUS: OperationCanSocket 非ブロッキング単発送信 (再送なし) & PeerState追跡登録
+    BUS-->>NODE: F303 PowerResult または F446 RemoteResult 応答フレーム
+    NODE-->>WEB: robot/operation_result (MATCHED / TIMEOUT / CANCELLED) & 旧状態キャッシュ失効
 
-[Web非駆動入力試験](design/pi-web-input-test.md)にHTTP入力と試験キャッシュの境界を掲載する。
-
-[LAN直接監視](development/pi-remote-monitor.md)に外部PCからの接続手順を掲載する。
+    Note over UI,BUS: 認定手動速度入力 (physical_web_motion:=true 時のみ)
+    UI->>WEB: POST /api/input-test/open → update (初回は中立0,0強制・押下中60 ms更新)
+    WEB->>MUX: cmd_vel_manual (TwistStamped, 10 ms周期 / 解放時はゼロ1回送出)
+    MUX->>NODE: cmd_vel
+    NODE->>NODE: MotionCandidate検査 (単調時刻・認定期限・上限・Power=ON・BALANCING/中立)
+    NODE->>BUS: MOTION_COMMAND (0x0880c401) 単発送信
+</pre>

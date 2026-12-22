@@ -2,6 +2,7 @@
 #include "balancing_app_bridge.h"
 #include "balancing/app/ApplicationObservation.hpp"
 #include "balancing/app/F446RuntimeConfig.hpp"
+#include "balancing/app/DriveExecution.hpp"
 #include "balancing/device/ImuObservation.hpp"
 #include "balancing/device/F446Watchdog.hpp"
 #include "balancing/communication/can/PowerBoardCodec.hpp"
@@ -12,6 +13,7 @@
 #include <cstring>
 #include <cstdio>
 #include <limits>
+#include <cmath>
 
 using namespace balancing;
 namespace {
@@ -79,6 +81,59 @@ void tick(unsigned seq,bool collect=true,unsigned dt=2000){
     balancing_app_control_tick();own();
 }
 StopOutputSummary summary(){return applicationObservation()->stopOutput;}
+
+// Deliberately give the unbound runtime otherwise valid mathematical inputs.
+// No CAN owner exists. The upstream readiness flags cannot substitute for it.
+void testUnboundDriveGate(){
+    StateEstimatorConfig ec{};
+    for(auto& leg:ec.legs){
+        leg.motor={{0,0},{0,0},{1,1},1,1,true};
+        leg.fixture={.2f,.15f,.15f,.25f,.25f,.02f,.01f,-1};
+    }
+    ec.wheels={{{.1f,10,1,true},{.1f,10,-1,true}}};
+    BalanceControlConfig bc{};
+    bc.lqr.verified=true;bc.lqr.max_position_error_m=.2f;
+    bc.lqr.gain[LqrWheelTotal][LqrPitch]=2;
+    bc.legPd={100,10,2,.5f,4,true};
+    bc.yawPi={3,4,2,true};bc.wheelTorqueLimitNm={5,5};
+    MotorCommandConfig mc{};
+    for(auto& a:mc.rs06)a={1,1,4,true};
+    mc.c620={{{.5f,1,10,true},{.5f,-1,10,true}}};
+    StateEstimator estimator{ec};BalanceControl control{bc};
+    MotorCommand converter{mc};RobotSequence seq{{200000,true}};
+    ControlCycle cycle{estimator,seq,control,converter};
+    RemoteControlService remote{};DriveRuntimeExecution runtime;
+    ApplicationObservation obs{};DriveExecutionResult result{};
+    std::array<C620Motor,2> wheels{C620Motor{{4000,true}},C620Motor{{4000,true}}};
+    assert(!runtime.bound());
+    for(unsigned n=1;n<=3;++n){
+        const auto now=2000ull*n;
+        ControlTickInput tick{};
+        tick.firstElapsed=std::chrono::microseconds{2000};
+        tick.operations.arm=true;
+        tick.interlocks={true,true,true,true,true,true,MechanismSafety::Safe};
+        tick.observations.imu={now,.1f,0,0,0,0,true,true};
+        tick.observations.motors.sampledAtUs=now;
+        for(unsigned i=0;i<4;++i){
+            auto& a=tick.observations.motors.rs06[i];
+            a.latest=Rs06FeedbackSample{Rs06StateReport{static_cast<std::uint8_t>(i+1),0xa6,
+                Rs06Report::Status,Rs06Mode::Running,0,-1.57079632679f,0,0,30},now};
+            a.fresh=true;
+        }
+        for(unsigned i=0;i<2;++i){
+            wheels[i].onFeedback(C620Feedback{static_cast<std::uint8_t>(i+1),1000,0,0,30},now);
+            tick.observations.motors.c620[i]=wheels[i].feedback(now);
+        }
+        tick.armFeedback.axes.fill(Rs06ArmStatus::Confirmed);
+        runtime.step(cycle,seq,remote,obs,tick,result);
+        assert(result.control.estimate);
+        assert(result.control.sequence.state==RobotState::Disarmed);
+        assert(result.control.sequence.armSession==0);
+        assert(result.control.sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!result.control.mathematicalTorques && !result.control.motorCommandPreview);
+        assert(result.outputInhibited && !result.frames);
+    }
+}
 }
 TestDwtRegisters* DWT=&dwt;
 TestCoreDebugRegisters* CoreDebug=&debug;
@@ -103,6 +158,7 @@ int main(int argc,char** argv){
     assert(argc==2);
     const char* mode=argv[1];
     if (!std::strcmp(mode,"--readiness")) {
+        testUnboundDriveGate();
         using I=ArmReadinessIssue;
         assert(validRuntimeConnections(productionRuntimeConfig));
         assert(!productionRuntimeConfig.selfDefinedCan2 &&
@@ -253,6 +309,31 @@ int main(int argc,char** argv){
         assert(!startCanObservation(&h1,&h2,cfg,true));
         return 0;
     }
+    if(!std::strcmp(mode,"--boot-silence")){
+        // 製品の固定設定（productionRuntimeConfig）で起動し、10秒相当を回す。
+        // 両バスから受信が届き続けても、利用者の明示操作なしにはCAN1・CAN2へ
+        // 一切送信しないこと（初回通電の「受信のみ」前提）を、レジスタ境界で確認する。
+        // 一度でも載せたフレームはTXRQが残るため、最後に数えれば取りこぼさない。
+        assert(!resetApplicationWheelReference());
+        assert(balancing_app_init());
+        assert(balancing_f446_can_start(&h1,&h2));
+        for(unsigned i=1;i<=5000;++i){
+            // RS06の報告（任意のモータID）とC620の報告を毎周期流す。
+            resetReport(1u+(i%4u));
+            rx2(0x201u,8u);
+            tick(i);balancing_app_poll();own();
+            assert(!pending(1) && !pending(2,false));
+        }
+        assert(!summary().enabled && !pending(1) && !pending(2,false));
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Disarmed);
+        // 受信は実際に処理されている（無送信は入力が無かったためではない）。
+        BF446Can1Snapshot s1{};BF446Can2Snapshot s2{};
+        assert(balancing_f446_can1_snapshot(&s1) && balancing_f446_can2_snapshot(&s2));
+        assert(s1.rx_frames>=4000u && s2.rx_frames>=4000u);
+        assert(!s1.bus_off && !s2.bus_off);
+        std::puts("PASS: boot silence on both buses with traffic");
+        return 0;
+    }
     const bool collision=!std::strcmp(mode,"--collision");
     Can2ObservationProfile profile{};
     profile.communication={200000,100000,20000,20,1000,4,collision?0xD001u:0xCA2u,false};
@@ -347,6 +428,125 @@ int main(int argc,char** argv){
     tick(3);
     assert(!pending(1)&&pending(2)==1 && summary().zeroSent==2);
     for(const auto& status:summary().rs06) assert(!status.stopPending && !status.disableConfirmed);
+    if (!std::strcmp(mode,"--six-axis-endurance")) {
+        // 10秒の連続模擬通信。RS06は4ms、C620は2msごとに異なる値を
+        // IRQから回収する。通常FWの停止専用経路は常に0x200ゼロのみ。
+        // 周期・IDはホストfixtureであり、実機の送信設定ではない。
+        std::array<std::uint64_t,6> stamps{};
+        std::array<unsigned,6> raw{};
+        const auto initial=summary().zeroSent;
+        for(unsigned n=4;n<5004;++n){
+            advance(100);finish(1);finish(2);
+            unsigned spent=100;
+            if(n%2==0){
+                for(unsigned i=0;i<4;++i){
+                    advance(10);spent+=10;stamps[i]=*observationClockUs();
+                    raw[i]=0x7000u+((n+i*257u)%4096u);
+                    const auto id=(2u<<24)|((11u+i)<<8)|0x5au;
+                    const auto low=(raw[i]>>8)|((raw[i]&255u)<<8)|0x00800000u;
+                    can1.sFIFOMailBox[0]={(id<<3)|CAN_RI0R_IDE,8,low,0x2c010080u};
+                    can1.RF0R.count=1;assert(irq(1));
+                }
+            }
+            for(unsigned i=0;i<2;++i){
+                advance(10);spent+=10;stamps[4+i]=*observationClockUs();
+                raw[4+i]=(1000u+n+i*2048u)%8192u;
+                const auto low=(raw[4+i]>>8)|((raw[4+i]&255u)<<8)|0x01000000u;
+                can2.sFIFOMailBox[0]={(0x201u+i)<<21,8,low,0x001e0000u};
+                can2.RF0R.count=1;assert(irq(2));
+            }
+            tick(n,true,2000-spent);
+            const auto snap=motorObservation();
+            assert(snap);
+            for(unsigned i=0;i<4;++i){
+                const auto& a=snap->motors.rs06[i];
+                assert(a.latest&&a.fresh&&a.latest->receivedAtUs==stamps[i]);
+                assert(a.latest->report.motorId==11u+i);
+                const double expected=(double(raw[i])/65535.*2.-1.)*12.566370614359172;
+                assert(std::abs(a.latest->report.angleRad-expected)<1e-5);
+                assert(summary().rs06[i].disableConfirmed);
+            }
+            for(unsigned i=0;i<2;++i){
+                const auto& a=snap->motors.c620[i];
+                assert(a.latest&&a.fresh&&a.latest->receivedAtUs==stamps[4+i]);
+                assert(a.latest->report.motorId==1u+i&&a.latest->report.encoderRaw==raw[4+i]);
+                assert(!a.position);
+            }
+            const auto o=applicationObservation();
+            assert(o&&o->cycle&&o->cycle->sequence.state==RobotState::Disarmed);
+            assert(o->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+            assert(!o->cycle->motorCommandPreview&&!o->cycle->estimate);
+            assert(!pending(1)&&pending(2)==1);
+            assert(summary().zeroSent==initial+n-3);
+        }
+        // 6軸通信が続いた後でCAN1 RX欠落を注入。正常な後続報告で
+        // 異常を隠さずFAULT保持、車輪ゼロを継続。物理停止は証明しない。
+        advance(100);finish(2);
+        can1.RF0R.flags=CAN_RF0R_FOVR0;assert(irq(1));
+        tick(5004,true,1900);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        assert(pending(2)==1);
+        advance(100);finish(1);finish(2);
+        tick(5005,true,1900);
+        advance(100);finish(1);finish(2);
+        advance(100);
+        for(unsigned id=11;id<=14;++id)resetReport(id);
+        tick(5006,true,1800);
+        assert(applicationObservation()->cycle->sequence.state==RobotState::Fault);
+        assert(applicationObservation()->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!applicationObservation()->cycle->motorCommandPreview&&pending(2)==1);
+        std::puts("PASS: 5000 stop-only cycles, six-axis independent RX, zero delivery, RX-loss fault");
+        return 0;
+    }
+    if (!std::strcmp(mode,"--six-axis-observation")) {
+        // 実機のID・角度・通信周期は未確認。ここでは通常FWの停止専用
+        // 経路で6軸を同時期に観測し、異なる報告を混同しないことを検証する。
+        advance(100);finish(2);
+        std::array<std::uint64_t,6> stamps{};
+        for(unsigned i=0;i<4;++i){
+            advance(10);stamps[i]=*observationClockUs();
+            const unsigned raw=0x7000u+i*0x0100u;
+            const std::uint32_t id=(2u<<24)|((11u+i)<<8)|0x5au;
+            const std::uint32_t low=(raw>>8)|((raw&255u)<<8)|0x00800000u;
+            can1.sFIFOMailBox[0]={(id<<3)|CAN_RI0R_IDE,8,low,0x2c010080u};
+            can1.RF0R.count=1;assert(irq(1));
+        }
+        for(unsigned i=0;i<2;++i){
+            advance(10);stamps[4+i]=*observationClockUs();
+            const unsigned raw=0x1000u+i*0x0100u;
+            const std::uint32_t low=(raw>>8)|((raw&255u)<<8)|0x01000000u;
+            can2.sFIFOMailBox[0]={(0x201u+i)<<21,8,low,0x001e0000u};
+            can2.RF0R.count=1;assert(irq(2));
+        }
+        tick(4,true,1800);
+        const auto snapshot=motorObservation();
+        assert(snapshot);
+        for(unsigned i=0;i<4;++i){
+            const auto& a=snapshot->motors.rs06[i];
+            assert(a.fresh&&a.latest&&a.latest->receivedAtUs==stamps[i]);
+            assert(a.latest->report.motorId==11u+i&&a.latest->report.mode==Rs06Mode::Reset);
+            const double expected=(double(0x7000u+i*0x0100u)/65535.*2.-1.)*12.566370614359172;
+            assert(std::abs(a.latest->report.angleRad-expected)<1e-5);
+            assert(summary().rs06[i].disableConfirmed);
+        }
+        for(unsigned i=0;i<2;++i){
+            const auto& a=snapshot->motors.c620[i];
+            assert(a.fresh&&a.latest&&a.latest->receivedAtUs==stamps[4+i]);
+            assert(a.latest->report.motorId==1u+i&&a.latest->report.encoderRaw==0x1000u+i*0x0100u);
+            assert(a.latest->report.rpm==1);
+            // 連続性の実機条件を設定していない。生値は取得できても位置は認定しない。
+            assert(!a.position&&a.continuity==C620ContinuityStatus::Unverified);
+        }
+        // 6軸の報告が揃っても推定・駆動の認定は行わない。通常FWの停止
+        // フレーム以外をpending()が拒否することも含めて境界を検査する。
+        const auto observation=applicationObservation();
+        assert(observation&&observation->cycle&&observation->motors);
+        assert(observation->cycle->sequence.desiredMotorState==DesiredMotorState::StopAll);
+        assert(!observation->cycle->motorCommandPreview&&!observation->cycle->estimate);
+        assert(!pending(1)&&pending(2)==1);
+        std::puts("PASS: production six-axis raw observation, separate timestamps, unverified continuity and stop-only output");
+        return 0;
+    }
     if (reportMode) {
         advance(100);
         for (unsigned id=11;id<=14;++id) resetReport(id);

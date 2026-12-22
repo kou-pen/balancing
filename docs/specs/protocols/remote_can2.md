@@ -61,7 +61,8 @@ FAULT_1～3は同じ内部イベント番号の下位16bitで関連づける。3
 | 7 | ClockRegression |
 | 8 | ControlTiming |
 | 9 | ArmTimeout |
-| 10–15 | 予約 |
+| 10 | AttitudeLimit（BALANCING中の姿勢保護限界の超過） |
+| 11–15 | 予約 |
 
 主原因は単一ビット。3パートの送信完了はPC受信や物理停止の証明ではない。
 

@@ -94,6 +94,7 @@ add_executable(balancing_cpp_app_tests
     ${F446_APP}/Src/balancing/communication/can/CanTxScheduler.cpp
     ${F446_APP}/Src/balancing/app/DriveRuntime.cpp
     ${F446_APP}/Src/balancing/app/DriveExecution.cpp
+    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CONTROL_MATH_SOURCES}
     ${F446_APP}/Src/balancing/app/RobotSequence.cpp
     ${F446_APP}/Src/balancing/app/application.cpp
@@ -178,11 +179,29 @@ target_link_libraries(balancing_motor_bench_tests PRIVATE balancing_core balanci
 target_compile_options(balancing_motor_bench_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_motor_bench_tests COMMAND balancing_motor_bench_tests)
 
+add_executable(balancing_six_axis_bench_tests
+    tests/test_six_axis_bench.cpp
+    ${F446_APP}/Src/balancing/bench/SixAxisBench.cpp
+    ${F446_APP}/Src/balancing/app/MotorService.cpp
+    ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
+    ${F446_APP}/Src/balancing/device/Rs06Motor.cpp
+    ${F446_APP}/Src/balancing/device/C620Motor.cpp
+    ${F446_APP}/Src/balancing/communication/can/CanPort.cpp
+    ${BALANCING_CAN_DISPATCH_SOURCES}
+)
+target_include_directories(balancing_six_axis_bench_tests PRIVATE tests/stubs_can1)
+target_link_libraries(balancing_six_axis_bench_tests PRIVATE balancing_core balancing_motor_codecs m)
+target_compile_options(balancing_six_axis_bench_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME balancing_six_axis_bench_tests COMMAND balancing_six_axis_bench_tests)
+
 # BenchDebug runtime with independent hardware mock; one boot per process.
 add_executable(balancing_f446_bench_runtime_tests
     tests/test_f446_bench_runtime.cpp
     ${F446_APP}/Src/balancing/bench/f446_motor_bench_runtime.cpp
     ${F446_APP}/Src/balancing/bench/MotorBench.cpp
+    ${F446_APP}/Src/balancing/bench/SixAxisBench.cpp
+    ${F446_APP}/Src/balancing/app/MotorService.cpp
+    ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
     ${F446_APP}/Src/balancing/device/Rs06Motor.cpp
     ${F446_APP}/Src/balancing/device/C620Motor.cpp
     ${F446_APP}/Src/balancing/communication/can/CanPort.cpp
@@ -194,13 +213,14 @@ target_compile_definitions(balancing_f446_bench_runtime_tests PRIVATE BALANCING_
 target_include_directories(balancing_f446_bench_runtime_tests PRIVATE tests/stubs_can1)
 target_link_libraries(balancing_f446_bench_runtime_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_bench_runtime_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault)
+foreach(mode rs wheel failures rollback gap iwdg operation-rs operation-wheel operation-fault wheel-clock-race six-axis six-axis-no-iwdg six-axis-failures six-axis-rollback six-axis-start-fault six-axis-input-boundary six-axis-permit-loss single-watchdog-start-rs single-watchdog-start-wheel single-watchdog-active-wheel wheel-estop-pi wheel-estop-f303 rs-estop-pi rs-estop-f303 rs-estop-busoff rs-estop-rxlost rs-estop-rollback single-permit-rs single-permit-rs-enable single-permit-wheel single-permit-no-iwdg single-permit-frozen)
     add_test(NAME balancing_f446_bench_runtime_${mode}_tests COMMAND balancing_f446_bench_runtime_tests --${mode})
 endforeach()
 
 # Startup, RX observation and IRQ ownership at both STM32F446 CAN buses.
 set(BALANCING_CAN_RUNTIME_SOURCES
     ${F446_APP}/Src/balancing/app/DriveExecution.cpp
+    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CONTROL_MATH_SOURCES}
     ${BALANCING_RS06_SERVICE_SOURCES}
     ${F446_APP}/Src/balancing/app/MotorCanLink.cpp
@@ -230,13 +250,12 @@ add_executable(balancing_f446_stop_output_tests
 target_include_directories(balancing_f446_stop_output_tests PRIVATE tests/stubs_can1 ${F446_APP}/Inc)
 target_link_libraries(balancing_f446_stop_output_tests PRIVATE balancing_core balancing_motor_codecs m)
 target_compile_options(balancing_f446_stop_output_tests PRIVATE -Wall -Wextra -Wpedantic)
-foreach(mode default collision normal timing faults retry readiness report)
+foreach(mode default boot-silence collision normal timing faults retry readiness report six-axis-observation six-axis-endurance)
     add_test(NAME balancing_f446_stop_output_${mode}_tests COMMAND balancing_f446_stop_output_tests --${mode})
 endforeach()
 add_executable(balancing_f446_can1_runtime_tests
     tests/test_f446_can1_runtime.cpp
     tests/sil/DriveRuntime.cpp
-    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${BALANCING_CAN_RUNTIME_SOURCES}
 )
 target_include_directories(balancing_f446_can1_runtime_tests PRIVATE
@@ -249,6 +268,8 @@ add_test(NAME balancing_f446_can1_runtime_tests COMMAND balancing_f446_can1_runt
 add_test(NAME balancing_f446_can_rollback_failure_tests COMMAND balancing_f446_can1_runtime_tests --rollback-failure)
 add_test(NAME balancing_f446_motor_observation_tests COMMAND balancing_f446_can1_runtime_tests --motor-observation)
 add_test(NAME balancing_f446_can2_services_tests COMMAND balancing_f446_can1_runtime_tests --can2-services)
+add_test(NAME balancing_f446_can2_unconfigured_status_tests COMMAND balancing_f446_can1_runtime_tests --can2-unconfigured-status)
+add_test(NAME balancing_f446_can2_attitude_tests COMMAND balancing_f446_can1_runtime_tests --can2-attitude)
 add_test(NAME balancing_f446_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --usb-host)
 add_test(NAME balancing_f446_drive_sil_usb_host_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-usb-host)
 foreach(mode success disabled hardware frozen initfail unverified invalid invalidzero unbound uncaptured late)
@@ -256,6 +277,9 @@ foreach(mode success disabled hardware frozen initfail unverified invalid invali
 endforeach()
 add_test(NAME balancing_f446_watchdog_tests COMMAND balancing_f446_can1_runtime_tests --watchdog)
 add_test(NAME balancing_f446_drive_sil_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil)
+foreach(mode nonlinear nonlinear-gas nonlinear-tx nonlinear-rx)
+    add_test(NAME balancing_f446_drive_sil_${mode}_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-${mode})
+endforeach()
 add_test(NAME balancing_f446_usb_input_tests COMMAND balancing_f446_can1_runtime_tests --usb-input)
 add_test(NAME balancing_f446_drive_sil_usb_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-usb)
 add_test(NAME balancing_f446_drive_sil_timeout_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-timeout)
@@ -273,6 +297,10 @@ add_test(NAME balancing_f446_drive_sil_invalid_rs_deadline_tests COMMAND balanci
 add_test(NAME balancing_f446_drive_sil_invalid_wheel_deadline_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-wheel-deadline)
 add_test(NAME balancing_f446_drive_sil_invalid_model_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-invalid-model)
 add_test(NAME balancing_f446_drive_sil_estop_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-estop)
+add_test(NAME balancing_f446_drive_sil_physical_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical)
+add_test(NAME balancing_f446_drive_sil_physical_unverified_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical-unverified)
+add_test(NAME balancing_f446_drive_sil_physical_no_watchdog_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-physical-no-watchdog)
+add_test(NAME balancing_f446_drive_sil_compose_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-compose-error)
 add_test(NAME balancing_f446_drive_sil_tx_error_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-tx-error)
 add_test(NAME balancing_f446_drive_sil_rs_timeout_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-rs-timeout)
 add_test(NAME balancing_f446_drive_sil_stale_tests COMMAND balancing_f446_can1_runtime_tests --drive-sil-stale)
@@ -327,6 +355,7 @@ add_test(NAME balancing_f446_state_estimator_tests COMMAND balancing_f446_state_
 # Test only: no CAN/HAL actuator output is linked into the executable.
 add_executable(balancing_f446_sil_control_cycle_tests
     tests/test_f446_sil_control_cycle.cpp
+    ${F446_APP}/Src/balancing/communication/can/MotorFramePlan.cpp
     ${F446_APP}/Src/balancing/app/ControlCycle.cpp
     ${F446_APP}/Src/balancing/control/controller/MotorCommand.cpp
     ${F446_APP}/Src/balancing/control/controller/BalanceControl.cpp
@@ -430,6 +459,14 @@ target_include_directories(balancing_f446_remote_control_codec_tests PRIVATE ${F
 target_compile_options(balancing_f446_remote_control_codec_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_f446_remote_control_codec_tests COMMAND balancing_f446_remote_control_codec_tests)
 
+# DualSense USB 0x01の想定配置の復号（実機未確認）。
+add_executable(balancing_f446_dualsense_layout_tests tests/test_f446_dualsense_layout.cpp
+    ${F446_APP}/Src/balancing/communication/usb/DualSenseProtocol.cpp)
+target_include_directories(balancing_f446_dualsense_layout_tests PRIVATE ${F446_APP}/Inc)
+target_link_libraries(balancing_f446_dualsense_layout_tests PRIVATE m)
+target_compile_options(balancing_f446_dualsense_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME balancing_f446_dualsense_layout_tests COMMAND balancing_f446_dualsense_layout_tests)
+
 # 診断・設定読出しの純粋コーデック。実機I/Oなし。
 add_executable(balancing_f446_diagnostics_codec_tests tests/test_f446_diagnostics_codec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
@@ -528,6 +565,7 @@ target_compile_options(balancing_f303_runtime_startup_tests PRIVATE -Wall -Wextr
 add_test(NAME balancing_f303_runtime_startup_tests COMMAND balancing_f303_runtime_startup_tests)
 add_test(NAME balancing_f303_runtime_active_tests COMMAND balancing_f303_runtime_startup_tests active)
 add_test(NAME balancing_f303_runtime_logic_tests COMMAND balancing_f303_runtime_startup_tests logic)
+add_test(NAME balancing_f303_runtime_power_bench_tests COMMAND balancing_f303_runtime_startup_tests power-bench)
 
 # F303実applicationとF446実状態機械の独立周期を仮想時計で接続する。
 add_executable(balancing_f303_f446_power_sil tests/test_f303_f446_power_sil.cpp
@@ -608,5 +646,22 @@ add_test(NAME balancing_pi_operation_queue_tests
 # 単軸の受信ログ解析を人工CANフレームだけで検証する。
 add_test(NAME balancing_motor_bench_log_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_motor_bench.py)
+add_test(NAME balancing_six_axis_bench_log_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_analyze_six_axis_bench.py)
+add_test(NAME balancing_wheel_calibration_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_wheel_calibration.py)
 add_test(NAME balancing_pi_bench_monitor_tests
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_bench_monitor.py)
+add_test(NAME balancing_pi_six_axis_monitor_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_pi_six_axis_monitor.py)
+
+# 既存6軸校正と実測トルク換算候補の結合検査。
+add_test(NAME balancing_motor_conversion_calibration_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_motor_conversion_calibration.py)
+
+# 実機設定の候補統合。物理再計算はNumPy/SciPy導入環境で追加検証。
+add_test(NAME balancing_runtime_calibration_bundle_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_calibration_bundle.py)
+# F303 ADC校正候補の入力・float32誤差・出力境界を検証。
+add_test(NAME balancing_f303_adc_calibration_tests
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_f303_adc_calibration.py)

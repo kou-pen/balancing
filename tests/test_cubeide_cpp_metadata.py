@@ -13,7 +13,7 @@ from pathlib import Path
 
 from tools.sync_cubeide_cpp import PROJECT, cxx_metadata
 from tools.verify_f446_build import (SOURCES, verify_configuration, verify_mode_symbols,
-                                     NORMAL_SYMBOLS, BENCH_SYMBOLS, FORBIDDEN_SYMBOLS)
+                                     NORMAL_SYMBOLS, BENCH_SYMBOLS, FORBIDDEN_SYMBOLS, NORMAL_DRIVE_SYMBOLS)
 
 
 class CubeIdeMetadataTests(unittest.TestCase):
@@ -260,6 +260,12 @@ class CubeIdeModeSymbolTests(unittest.TestCase):
         self.assertEqual(verify_mode_symbols(bench+pulse,"BenchDebug"),[])
         for x in FORBIDDEN_SYMBOLS:
             self.assertTrue(verify_mode_symbols(bench+"08000000 T "+x,"BenchDebug"))
+            self.assertTrue(verify_mode_symbols(normal+"08000000 T "+x,"Debug"))
+            self.assertTrue(verify_mode_symbols(normal+"08000000 T "+x,"Release"))
+        for x in NORMAL_DRIVE_SYMBOLS:
+            self.assertTrue(verify_mode_symbols(bench+"08000000 T "+x,"BenchDebug"))
+            self.assertEqual(verify_mode_symbols(normal+"08000000 T "+x,"Debug"),[])
+            self.assertEqual(verify_mode_symbols(normal+"08000000 T "+x,"Release"),[])
         self.assertTrue(verify_mode_symbols("","BenchDebug"))
         self.assertTrue(verify_mode_symbols(bench.replace(" T balancing_f446_bench_start"," T _GLOBAL__sub_I_balancing_f446_bench_start"),"BenchDebug"))
 
