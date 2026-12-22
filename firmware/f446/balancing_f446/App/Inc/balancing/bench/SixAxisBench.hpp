@@ -77,6 +77,7 @@ private:
     BenchState state_{BenchState::Disabled};
     std::array<float,6> output_{};
     std::optional<std::uint64_t> lastPoll_,lastRsDue_;
+    std::uint64_t latestRxUs_{0}; ///< 受信イベントの最新時刻（採取後に届いた報告の評価用）
     std::uint64_t requestedAt_{},pulseAt_{},stopAt_{};
     ArmSessionId session_{};
 };

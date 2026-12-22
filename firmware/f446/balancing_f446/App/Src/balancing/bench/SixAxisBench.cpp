@@ -72,6 +72,8 @@ BenchOperationResult SixAxisBench::poll(std::uint64_t now,bool permit,SixAxisBen
     lastPoll_=now;
     can1_.pollBus(now);can2_.pollBus(now);
     pollCanEvents(&can1_,&can2_,router_);
+    // MotorBenchと同じ。採取後に届いた報告で鮮度なしと誤判定しない。
+    if(latestRxUs_>now && latestRxUs_-now<controlGapUs){now=latestRxUs_;lastPoll_=now;}
     const auto motorFaults=motors_.takeObservedFaults(now);
     const bool txFault=tx_.takeFault();
     if(motorFaults!=FaultFlags::None || txFault) stop(true);
@@ -138,6 +140,7 @@ BenchOperationResult SixAxisBench::poll(std::uint64_t now,bool permit,SixAxisBen
     return result;
 }
 void SixAxisBench::onCanReceive(CanBus bus,CanRxTarget target,const CanFrame& f,std::uint64_t at) noexcept {
+    if(at>latestRxUs_) latestRxUs_=at;
     if(target==CanRxTarget::EmergencyStop){stop(true);return;}
     // 通常の機器リンクと同じ復号・軸割当。既知軸の壊れた報告は停止へ。
     if(bus==CanBus::Can2 && !f.extended && (f.id==0x201u||f.id==0x202u) &&

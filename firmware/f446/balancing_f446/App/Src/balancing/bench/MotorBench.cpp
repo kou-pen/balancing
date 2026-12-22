@@ -128,6 +128,10 @@ BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation
     // 停止専用CAN2も操作開始前の有限イベント回収に含める。
     pollCanEvents(bus()==CanBus::Can1?&port_:nullptr,
                   bus()==CanBus::Can2?&port_:stopPort_,router_);
+    // 時刻採取とイベント回収の間にIRQが報告を取り込むと、その受信時刻は
+    // 評価時刻nowより新しくなり、鮮度なしと誤判定してFAULTになる。
+    // 周期内（6 ms未満）の差だけ評価時刻を進める。それ以上の先行は従来通り異常。
+    if (latestRxUs_>now && latestRxUs_-now<kControlGapUs) { now=latestRxUs_; lastPoll_=now; }
 
     if (pending_ && elapsed(now,pending_->atUs,config_.txTimeoutUs)) {
         if (!pending_->abortRequested) {
@@ -214,6 +218,7 @@ BenchOperationResult MotorBench::poll(std::uint64_t now,BenchOperation operation
 
 void MotorBench::onCanReceive(CanBus b,CanRxTarget target,const CanFrame& frame,std::uint64_t at) noexcept
 {
+    if (at>latestRxUs_) latestRxUs_=at;
     // CAN2の固定ID・IDE・DLCをRouterが確認した既存非常停止。
     // 同周期の操作処理より先にFAULTを保持し、復帰による再始動を禁止する。
     if(b==CanBus::Can2 && (bus()==CanBus::Can2 || stopPort_) && target==CanRxTarget::EmergencyStop){

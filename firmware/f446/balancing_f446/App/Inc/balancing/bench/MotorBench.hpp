@@ -112,6 +112,8 @@ private:
     BenchState state_{BenchState::Disabled};
     std::optional<Pending> pending_{};
     std::optional<std::uint64_t> lastPoll_{},lastDue_{},lastPulseSent_{};
+    /** @brief 受信イベントの最新時刻。採取後に届いた報告の評価時刻を揃える。 */
+    std::uint64_t latestRxUs_{0};
     std::uint64_t requestedAt_{},pulseAt_{},serial_{};
     std::uint32_t txFailures_{};
     float output_{};
