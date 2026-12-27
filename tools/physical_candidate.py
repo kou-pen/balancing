@@ -84,10 +84,12 @@ def derive(changes):
     p=parameters(changes)
     g=geometry(p["length"])
     W=g["points"]["W"]
-    remaining=p["leg_assembly"]-sum(MASS)-DEFAULTS["wheel_mass"]-p["spring_cad"]
     masses=np.array([p[f"leg{i+1}_mass"] for i in range(6)])
     inertias=np.array([p[f"leg{i+1}_izz"] for i in range(6)])
     if min(masses)<=0 or min(inertias)<=0: raise ValueError("リンク質量と慣性は正値")
+    # 片脚アセンブリの質量はリンク・車輪・CAD上のばねを含む。
+    # 部品質量の更新は未分類質量との再配分であり、全体に二重加算しない。
+    remaining=p["leg_assembly"]-float(np.sum(masses))-p["wheel_mass"]-p["spring_cad"]
     body=p["cad_mass"]-2*p["leg_assembly"]+p["electrical"]+p["fixed_fraction"]*(2*remaining+p["hardware"])
     lump=(1-p["fixed_fraction"])*(remaining+p["hardware"]/2)
     if remaining<0 or body<=0: raise ValueError("CAD質量の内訳が不整合")

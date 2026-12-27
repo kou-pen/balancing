@@ -26,6 +26,15 @@ constexpr F303RuntimeConfig logicBenchConfig(std::uint32_t txDeadlineMs) noexcep
     return config;
 }
 
+/** @brief 単体電源試験の固定構成。通常の全保護を維持し、自動投入だけを禁止する。
+ * @warning 既定では能動出力不可。認定済み配線・校正・閾値・CAN・IWDGを別途設定する。
+ * @spec{BOARD-F303-001}
+ */
+constexpr F303RuntimeConfig powerBenchConfig(F303RuntimeConfig approved={}) noexcept {
+    approved.application.controller.manualStartOnly=true;
+    return approved;
+}
+
 /** @brief 起動済みHALハンドルからADC DMA、CAN、IWDG、TIM2を順序付きで開始。
  * @param config 起動固定設定。能動電源には検証済み電源設定・CAN・IWDGが必要。
  * @param adc ADC1ハンドル。

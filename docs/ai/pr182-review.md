@@ -28,10 +28,10 @@ P0は固定脚長。P1可変脚長・P2ジャンプの完了条件は変更し�
 | 優先 | 観点 | 入口 |
 |---|---|---|
 | 1 | 六節リンク拘束、組立分岐、±π制約、Jの微分・仮想仕事、実機座標へ変換できる根拠 | [脚運動学](../design/leg-kinematics.md)、LegKinematics.cpp、StateEstimator.cpp |
-| 2 | 車輪相対角と地面変位、Pitch/脚角・左右トルク符号、慣性/重心・平衡点、連続/離散モデル、入力保持と遅延 | tools/physical_candidate.py、linear_sim.py、[Webモデル](../design/simulation-web.md) |
-| 3 | K_300と脚長別Kの区別、Q/R選定の過適合、線形極と飽和付き時間応答、個別軸負荷、固定脚長の制約 | tools/fixed_gain_sensitivity.py、physical_robustness.py、tune_fixed_gain.py、[統合候補](../design/sixbar-integration-candidate.md) |
+| 2 | 車輪相対角と地面変位、Pitch/脚角・左右トルク符号、慣性/重心・平衡点、連続/離散モデル、入力保持と遅延 | tools/physical_candidate.py、linear_sim.py、[Webモデル](../research/simulation-web.md) |
+| 3 | K_300と脚長別Kの区別、Q/R選定の過適合、線形極と飽和付き時間応答、個別軸負荷、固定脚長の制約 | tools/fixed_gain_sensitivity.py、physical_robustness.py、tune_fixed_gain.py、[統合候補](../research/sixbar-integration-candidate.md) |
 | 4 | ばねの実機反力・取付・伸縮補助の符号、支持力と押し戻し、二重計上、実軸制限 | tools/sixbar_integration_bench.cpp、既存GasCylinderCompensation |
-| 5 | float32近似、テーブル境界、ゲインの相対誤差指標、近似前後の点ごとの安定余裕、DWT計測と実機WCETの区別 | [軽量化](../design/f446-computation-optimization.md)、[ゲイン補間](../design/gain-scheduling-web.md)、tests/f446_math_timing_probe.cpp |
+| 5 | float32近似、テーブル境界、ゲインの相対誤差指標、近似前後の点ごとの安定余裕、DWT計測と実機WCETの区別 | [軽量化](../research/f446-computation-optimization.md)、[ゲイン補間](../research/gain-scheduling-web.md)、tests/f446_math_timing_probe.cpp |
 | 6 | 停止位置固定の契約、補正時のトルク段差、通信失効・中立・再ARM、候補が製品経路に混入しないこと | tools/stop_reference_candidate.py、BalanceControl.cpp、ControlCycle.cpp |
 | 7 | ARM条件、fixtureOnly、停止優先、期限・CAN送信終端、機構安全・独立停止、I2C/USB/IRQ、電源・Web/ROS操作境界 | [全体レビュー引継ぎ](review-handoff.md)、docs/specs/、F446/F303/Pi実コード |
 | 8 | Web APIの入力検証、候補のエクスポート、実機設定との分離、ブラウザ未試験、テストの独立性・合否の意味 | tools/simulation_web.py、simulation_web.html、tests/test_*candidate.py |

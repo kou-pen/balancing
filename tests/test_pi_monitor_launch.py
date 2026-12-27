@@ -190,6 +190,12 @@ def run(directory, *, isolated_vcan=False):
                 time.sleep(.1)
                 launch.send_signal(signal.SIGINT)
                 assert launch.wait(timeout=18) == 0, "launch shutdown with incomplete HTTP"
+            # Launchの終了0に加え、Web自身の正常終了を確認する。
+            launch_log.seek(0)
+            output = launch_log.read()
+            assert any(" [monitor-" in line and "process has finished cleanly" in line
+                       for line in output.splitlines()), output[-6000:]
+            assert "rcl_shutdown already called" not in output, output[-6000:]
             assert (path / "metadata.yaml").is_file()
             reader = rosbag2_py.SequentialReader()
             reader.open(rosbag2_py.StorageOptions(uri=str(path), storage_id="mcap"),

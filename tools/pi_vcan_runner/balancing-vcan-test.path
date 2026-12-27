@@ -2,7 +2,7 @@
 Description=Balancing vcan test request watcher
 
 [Path]
-PathExists=/home/dev-admin/chatgpt-workspace/balancing-bench-operation/build/pi-vcan-runner/request
+PathExists=/home/dev-admin/chatgpt-workspace/balancing-vcan-runner/build/pi-vcan-runner/request
 Unit=balancing-vcan-test.service
 
 [Install]

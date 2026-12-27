@@ -81,7 +81,7 @@
 | [data-model.md](../design/data-model.md) | データの所有権、モジュール境界、共有スナップショット |
 | [leg-kinematics.md](../design/leg-kinematics.md) | 六節リンクの脚長・角度・ヤコビアンとホスト試験モデル |
 | [leg-pd-roll.md](../design/leg-pd-roll.md) | 固定脚長PDとRoll支持力、ARM時の脚長目標 |
-| [linear-simulation.md](../design/linear-simulation.md) | 離散線形モデルと実機非依存の制御シミュレーション |
+| [linear-simulation.md](../research/linear-simulation.md) | 離散線形モデルと実機非依存の制御シミュレーション |
 | [motor-layer.md](../design/motor-layer.md) | RS06・C620のコーデック、単軸試運転、HAL接続 |
 | [observation-snapshot.md](../design/observation-snapshot.md) | 500 Hz制御に渡す観測コピーとセンサ時刻の管理 |
 | [operator-input.md](../design/operator-input.md) | USB／CANの操作元切替、通信断、復帰とニュートラル判定 |

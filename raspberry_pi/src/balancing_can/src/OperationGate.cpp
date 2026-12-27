@@ -21,9 +21,22 @@ bool validArguments(Operation op, std::uint8_t source) noexcept {
 }
 
 const char* operationRejection(Operation op, std::uint8_t source,
-                               const PeerSnapshot& s) noexcept {
+                               const PeerSnapshot& s,OperationScope scope) noexcept {
     using namespace protocol;
     if (!validArguments(op, source)) return "invalid operation or source";
+    // 単体電源試験の非停止操作はPOWER_ONのみ。F446の観測履歴があれば
+    // 単体構成と矛盾するのでONを拒否する。観測不在は物理切離しの証明ではない。
+    if (scope==OperationScope::PowerBench) {
+        // 誤接続時にもDISARMを妨げない。停止は通常構成と同じ扱い。
+        if (isStopOperation(op)) return nullptr;
+        if (op!=Operation::PowerOn) return "power bench accepts power operations only";
+        if (s.robot) return "robot observed; power bench requires isolated F303";
+        if (!s.powerFresh || !s.power) return "fresh power status required";
+        if (s.powerPending || s.robotPending) return "operation pending";
+        if (s.power->value.state!=WirePowerState::Off && s.power->value.state!=WirePowerState::Fault)
+            return "power must be off or fault";
+        return nullptr;
+    }
     // 停止には最新の電源・運転報告や空き応答枠を要求しない。
     if (isStopOperation(op)) return nullptr;
     if (!s.powerFresh || !s.robotFresh || !s.power || !s.robot)

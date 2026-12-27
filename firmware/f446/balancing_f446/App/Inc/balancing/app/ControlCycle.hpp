@@ -24,7 +24,7 @@ struct ControlTickInput {
     Rs06ArmFeedback armFeedback{};
     FaultFlags observedFaults{FaultFlags::None};
     BalanceReference target{};
-    // 明示SIL時のみ使用。実測推定から移動位置基準を生成する候補則。
+    // 選択元の操作目標。実測または人工推定から移動位置基準を生成する。
     std::optional<OperatorTarget> movingTarget{};
     // 初回のみ使用。TIM7の単なるカウントから実測時刻を捏造しない。
     std::chrono::microseconds firstElapsed{0};
@@ -42,6 +42,7 @@ struct ControlTickResult {
     std::optional<MotorCommandPreview> motorCommandPreview{};
     std::optional<BalanceReference> appliedReference{};
     FaultFlags observedFaults{FaultFlags::None};
+    MechanismSafety mechanism{MechanismSafety::Unverified}; ///< 当該周期の独立判定
 };
 
 /** @brief F446制御主ループのHAL非依存な500 Hz処理順序を一箇所に定義する。
@@ -67,7 +68,7 @@ public:
      *  @param[in] input 上流が単調時計で採取し今周期に固定した観測・状態。
      *  @param[out] result 欠損周期では部分的な駆動プレビューを返さない。
      *  @pre 主ループからのみ呼び、各周期に新しい観測時刻を与える。
-     *  @warning 本結果を実機へ送ってはならない。ホスト専用DriveCycleの模擬CAN試験に限り符号化・配送する。
+     *  @warning 数値結果単独で送信しない。用途と結合条件を照合するDriveExecutionが送信を所有する。
      *  @spec{BOARD-F446-001}
      */
     void step(const ControlTickInput& input, ControlTickResult& result) noexcept;
@@ -75,6 +76,8 @@ public:
      *  @spec{BOARD-F446-001}
      */
     ControlTickResult step(const ControlTickInput& input) noexcept;
+    /** @brief 起動時固定の用途。 @spec{CTRL-EST-001} */
+    bool isPhysical() const noexcept { return estimator_.isPhysical(); }
 
 private:
     StateEstimator& estimator_;

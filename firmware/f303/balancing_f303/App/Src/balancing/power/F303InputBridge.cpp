@@ -13,6 +13,14 @@ using balancing::power::CycleInput;
 
 // 実機設定はここに集約する。推定値・人工試験値を設定しない。
 constexpr balancing::power::F303RuntimeConfig productionConfig{};
+#if defined(BALANCING_F303_LOGIC_BENCH) && defined(BALANCING_F303_POWER_BENCH)
+#error "logic and power bench modes are exclusive"
+#endif
+#ifdef BALANCING_F303_POWER_BENCH
+// 実機確認済み設定のみ別途採用する。空のままでは主電源を投入できない。
+constexpr auto powerBench=balancing::power::powerBenchConfig();
+static_assert(powerBench.application.controller.manualStartOnly);
+#endif
 #ifdef BALANCING_F303_LOGIC_BENCH
 // 試験用ELFのみ。期限はビルド時の明示値で、製品設定へ転記しない。
 #ifndef BALANCING_F303_LOGIC_TX_DEADLINE_MS
@@ -112,6 +120,8 @@ extern "C" bool balancing_f303_start(ADC_HandleTypeDef* adc, TIM_HandleTypeDef* 
                                      CAN_HandleTypeDef* can) {
 #ifdef BALANCING_F303_LOGIC_BENCH
     return balancing::power::startF303Runtime(logicConfig,adc,timer,can);
+#elif defined(BALANCING_F303_POWER_BENCH)
+    return balancing::power::startF303Runtime(powerBench,adc,timer,can);
 #else
     return balancing::power::startF303Runtime(productionConfig,adc,timer,can);
 #endif

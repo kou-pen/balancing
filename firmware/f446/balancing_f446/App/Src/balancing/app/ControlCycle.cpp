@@ -58,6 +58,13 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
         result.estimateError = std::get<StateEstimateError>(estimated);
     }
 
+    // 転倒後も駆動し続けないための保護。BALANCING中だけFAULTにする。
+    // 初期姿勢をARM拒否に使わず（MOTOR-151）、倒れたままのCLEAR_FAULTも妨げない。
+    // 傾いたままARMされても、最初の数値指令を作る前の周期でここに到達して止まる。
+    if (sequence_.state()==RobotState::Balancing && result.estimate &&
+        estimator_.attitudeLimitExceeded(result.estimate->body))
+        observed=observed|FaultFlags::AttitudeLimit;
+
     RobotSequenceInput decision{};
     decision.operations = input.operations;
     decision.rs06 = input.armFeedback;
@@ -69,7 +76,9 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
     const bool hasEstimate = result.estimate.has_value();
     decision.interlocks.imuReady &= hasEstimate;
     decision.interlocks.motorsReady &= hasEstimate;
-    decision.interlocks.driveLimitsVerified &= converter_.hasVerifiedConfiguration();
+    decision.interlocks.driveLimitsVerified &= converter_.hasVerifiedConfiguration() &&
+        hasEstimate && converter_.acceptsDomain(result.estimate->fixtureOnly) &&
+        estimator_.attitudeLimitConfigured(); // 設定の有無だけ。現在の傾きは見ない
 
     // 明示設定された関節範囲は上流の機構安全入力を拒否側にだけ補強する。
     // 不完全な設定や欠測で旧Safeを引き継がない。範囲内からSafeは作らない。
@@ -81,6 +90,16 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
              decision.interlocks.mechanism==MechanismSafety::Safe)
         decision.interlocks.mechanism=MechanismSafety::Unverified;
 
+    // 実機用途では認定済み停止包絡を独立に要求する。上位のSafeを
+    // そのまま採用せず、外部Unsafeは包絡内でも拒否する。
+    // SILの人工interlockは既存のまま。未認定包絡で非ゼロ指令は成立しない。
+    if (estimator_.isPhysical()) {
+        const auto safety=estimator_.checkMechanismSafety(input.observations.motors);
+        if (decision.interlocks.mechanism!=MechanismSafety::Unsafe)
+            decision.interlocks.mechanism=safety;
+    }
+
+    result.mechanism=decision.interlocks.mechanism;
     const auto before = sequence_.state();
     if (before == RobotState::Fault && decision.operations.clearFault) {
         // 解除は非駆動への遷移。推定・校正・機構安全は次のARMで検査する。
@@ -133,7 +152,7 @@ void ControlCycle::step(const ControlTickInput& input, ControlTickResult& result
     result.sequence = sequence_.update(decision, nowUs);
     result.observedFaults = decision.observedFaults;
     if (result.sequence.desiredMotorState == DesiredMotorState::DriveAllowed) {
-        // コマンドをハードウェアへ公開せず、fixtureOnlyの数学値としてだけ返す。
+        // 用途付き候補を返す。CANへの配送と送達期限はDriveExecutionが所有する。
         result.mathematicalTorques = torques;
         result.motorCommandPreview = preview;
     } else if (result.sequence.state == RobotState::Disarmed ||

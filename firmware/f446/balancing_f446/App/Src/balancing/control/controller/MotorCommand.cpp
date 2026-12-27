@@ -43,8 +43,8 @@ bool MotorCommand::valid(const C620CurrentConversion& axis) noexcept
            axis.maxAbsCurrentA > 0.0f && axis.maxAbsCurrentA <= kC620ProtocolMaxA;
 }
 
-MotorCommand::MotorCommand(const MotorCommandConfig& config) noexcept
-    : config_{config}, configValid_{true}
+MotorCommand::MotorCommand(const MotorCommandConfig& config,ControlDomain domain) noexcept
+    : config_{config}, domain_{domain}, configValid_{true}
 {
     for (std::size_t i = 0; i < config_.rs06.size(); ++i) {
         const auto& axis = config_.rs06[i];
@@ -71,9 +71,9 @@ MotorCommandPreview MotorCommand::evaluate(const BalanceControlOutput& input) co
         result.status = CommandStatus::UnverifiedConfiguration;
         return result;
     }
-    if (!input.fixtureOnly) {
-        // このAPIは数学fixtureの比較だけに使用する。
-        // 上流のフラグを変えて非ゼロ値を「実機用」に昇格させない。
+    if (!acceptsDomain(input.fixtureOnly)) {
+        // 起動時の用途が異なる数学出力を変換しない。フラグの書換えによる
+        // 人工データの実機昇格を行う処理はこの層に置かない。
         result.status = CommandStatus::InvalidInput;
         return result;
     }
@@ -143,6 +143,7 @@ MotorCommandPreview MotorCommand::evaluate(const BalanceControlOutput& input) co
         std::any_of(result.rs06.begin(), result.rs06.end(), anySaturated) ||
         std::any_of(result.c620.begin(), result.c620.end(), anySaturated);
     result.status = saturated ? CommandStatus::Saturated : CommandStatus::Ready;
+    result.fixtureOnly=domain_==ControlDomain::Fixture;
     return result;
 }
 

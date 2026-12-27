@@ -38,7 +38,23 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(len(info["mass_terms"]),10)
         self.assertAlmostEqual(sum(row[0] for row in info["mass_terms"]),info["total_mass"])
         self.assertGreater(min(np.linalg.eigvalsh(info["mass_matrix"])),0)
-        self.assertAlmostEqual(derive({"leg1_mass":.2})[2]["total_mass"],14.18535)
+        # 片脚総質量が同じなら、部品質量の変更は内訳の再配分。
+        for changes in ({"leg1_mass":.2},{"wheel_mass":.56},
+                        {"leg1_mass":.2,"wheel_mass":.56}):
+            with self.subTest(changes=changes):
+                _,changed,details=derive(changes)
+                self.assertAlmostEqual(details["total_mass"],13.98535)
+                self.assertAlmostEqual(details["unclassified_leg_mass_each"],
+                    info["unclassified_leg_mass_each"]-sum(
+                        changes[k]-v for k,v in (("leg1_mass",.1),("wheel_mass",.46))
+                        if k in changes))
+                self.assertNotEqual(changed["A"],model["A"])
+        # 機体の実質量が増えた場合は片脚と全体の総量も明示的に更新する。
+        _,_,heavier=derive({"leg1_mass":.2,"leg_assembly":2.11223,"cad_mass":10.53425})
+        self.assertAlmostEqual(heavier["total_mass"],14.18535)
+        self.assertAlmostEqual(heavier["unclassified_leg_mass_each"],info["unclassified_leg_mass_each"])
+        with self.assertRaisesRegex(ValueError,"CAD質量"):
+            derive({"wheel_mass":2.})
         self.assertAlmostEqual(derive({"hardware":1.})[2]["total_mass"],14.48535)
         self.assertAlmostEqual(derive({"fixed_fraction":0.})[2]["total_mass"],13.98535)
         self.assertFalse(model["physical_verified"])

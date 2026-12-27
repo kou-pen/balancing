@@ -28,13 +28,14 @@ assert "tests/sil/DriveCycle.cpp" not in cmake
 assert "${F446_APP}/Src/balancing/app/DriveExecution.cpp" in cmake
 normal=(APP / "Src/balancing/app/DriveRuntime.cpp").read_text()
 sil=(ROOT / "tests/sil/DriveRuntime.cpp").read_text()
-# 同じ実行所有者を呼ぶが、人工設定と生成関数は引き続き試験側に限定。
+# 同じ実行所有者を呼ぶ。人工設定と人工コールバックは試験側に限定。
 assert "DriveRuntimeExecution runtime;" in normal and "DriveRuntimeExecution runtime;" in sil
 assert "DriveControlConfig configuration() noexcept { return productionRuntimeConfig.drive; }" in normal
 config = (APP / "Inc/balancing/app/F446RuntimeConfig.hpp").read_text()
 assert "inline constexpr F446RuntimeConfig productionRuntimeConfig{};" in config
 assert "DriveControlConfig drive{};" in config
 assert "runtime.bind(sequence,motors,link,can1,can2);" in normal
+assert "runtime.bindPhysical(sequence,motors,link,can1,can2,productionRuntimeConfig,config)" in normal
 assert "composeFixture" not in normal
 assert "runtime.bind(sequence,motors,link,tx1,tx2,profile->tx,composeFixture);" in sil
 for adapter in (normal, sil):

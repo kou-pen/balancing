@@ -1,5 +1,7 @@
 # フォルダ別コード案内（F446・F303・Raspberry Pi）
 
+> 2026-12-21の注記: 本書の基準は2026-12-07のmaster b317479です。「全98 Appファイル」「46本の.cpp」などの数は、その後の統合・追加（六節リンク候補、6軸ベンチ等）を反映していない可能性があります。現状はDoxygenのフォルダ一覧で確認してください。
+
 全体を2026-12-07のmaster b317479で確認。F446の詳細表のソースリンクは同コミットに固定。現行コードはDoxygen左側のフォルダ一覧から参照する。全98 Appファイルの所在はこのページとDoxygenの実フォルダ一覧で確認できます。旧tests/sil/DriveCycleの2ファイルはAppのDriveExecutionへ移設しました。
 
 ## 1. ディレクトリ
@@ -168,10 +170,10 @@ IWDGのC ABIはF446Watchdog.hppに同居。GPIOアダプタの宣言はStatusInd
 | tests/test_f446_stop_output.cpp | #88の実製品停止専用実装を模擬CANで検証 |
 | tests/test_f446_bench_runtime.cpp | 独立試運転の起動・停止検証 |
 | tools/run_host_tests.py | 通常/UBSanホスト試験 |
-| tools/simulation_web.py / simulation_web.html | [CAD候補・LQR設計Web](simulation-web.md)。実機操作Webとは別 |
-| tools/gain_schedule.py / physical_candidate.py / linear_sim.py | [力学候補・LQR・ゲイン補間](gain-scheduling-web.md)。実機認定なし |
-| tools/run_sixbar_closed_loop.py / build_f446_math_timing_probe.py | [統合SIL・非駆動DWT計測候補](sixbar-integration-candidate.md) |
-| tools/fixed_gain_sensitivity.py / tune_fixed_gain.py / stop_reference_candidate.py | [固定ゲイン感度・走行・停止候補](sixbar-integration-candidate.md) |
+| tools/simulation_web.py / simulation_web.html | [CAD候補・LQR設計Web](../research/simulation-web.md)。実機操作Webとは別 |
+| tools/gain_schedule.py / physical_candidate.py / linear_sim.py | [力学候補・LQR・ゲイン補間](../research/gain-scheduling-web.md)。実機認定なし |
+| tools/run_sixbar_closed_loop.py / build_f446_math_timing_probe.py | [統合SIL・非駆動DWT計測候補](../research/sixbar-integration-candidate.md) |
+| tools/fixed_gain_sensitivity.py / tune_fixed_gain.py / stop_reference_candidate.py | [固定ゲイン感度・走行・停止候補](../research/sixbar-integration-candidate.md) |
 | tools/regenerate_cubeide_f446.py | ARM管理ビルド・ELF検査 |
 
 ## 5. 詳細設計

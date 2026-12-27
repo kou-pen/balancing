@@ -1,129 +1,173 @@
-# ソフトウェア構成
+# システム全体アーキテクチャ
 
-**基準：2026-12-08、master 1d773f8（#150まで統合）。** 実機非ゼロ指令は未接続です。このページは目標構成ではなく実際のコードを中心に記述します。要求は [仕様](spec-index.md)、実装根拠は [検証記録](verification/index.md)。
+本書は、バランシングロボットのソフトウェア群が**現在どのように構成され、3つの基板（F446・F303・Raspberry Pi）とオフラインツールがどう役割分担しているか**を説明します。
 
-## 1. ロボット全体
+- 起動から制御・送信・停止までの時系列の呼び出し順 → [処理順序・シーケンス図](diagrams.md)
+- 制御アルゴリズムと数式・実装関数の対応 → [制御理論と実装の対応](software-core.md)
+- 全ソースファイルの所在と呼び出し関係 → [フォルダ別コード案内](design/public-api.md)
+
+---
+
+## 1. ハードウェア接続と3基板の責務分離
+
+ロボットは2系統の独立した 1 Mbps Classic CAN バス（**CAN1**・**CAN2**）を中心に、3台の計算機で責務を明確に分離しています。
 
 <pre class="mermaid">
 flowchart LR
-    PS5["DualSense"] -->|USB| F446["STM32F446"]
-    PI["Raspberry Pi"] <-->|CAN2| F446
-    PWR["F303 電源基板"] <-->|CAN2| F446
-    IMU["BNO055"] -->|I2C| F446
-    F446 <-->|CAN1| LEGS["RS06 脚4軸"]
-    F446 <-->|CAN2| WHEEL["C620 車輪2軸"]
+    subgraph SENSORS["直接センサ・操作器"]
+        PS5["DualSense コントローラ"]
+        IMU["BNO055 6軸IMU"]
+    end
+
+    subgraph COMPUTE["3基板構成"]
+        F446["STM32F446 メイン制御基板 / 500 Hz"]
+        F303["STM32F303 電源基板 / 1 kHz"]
+        PI["Raspberry Pi / ROS 2 Jazzy + Web"]
+    end
+
+    subgraph ACTUATORS["6軸アクチュエータ"]
+        RS06["CAN1: RS06 脚モータ × 4 (左A/B, 右A/B)"]
+        C620["CAN2: C620 + M3508 車輪 × 2 (左ID1, 右ID2)"]
+    end
+
+    PS5 -->|"USB OTG HS (FS PHY)"| F446
+    IMU -->|"I2C1 (100 kHz)"| F446
+    F446 <-->|"CAN1 (29bit拡張 / 指令250 Hz)"| RS06
+    F446 <-->|"CAN2 (11bit標準 0x200 / 指令500 Hz)"| C620
+    F303 <-->|"CAN2 (29bit自作v1 / 電源状態100 ms・ESTOP)"| F446
+    PI <-->|"CAN2 (29bit自作v1 / 監視・操作・速度)"| F446
+    PI <-->|"CAN2 (29bit自作v1 / 電源ON/OFF・状態・ESTOP)"| F303
 </pre>
 
-図は機器の接続関係であり、実機全体の動作確認結果ではありません。各機器の実装範囲は次のとおりです。
+| 基板・領域 | フォルダ | 周期 | 担当する責務 | 担当しないこと（分離境界） |
+|---|---|---|---|---|
+| **STM32F446 メイン制御** | `firmware/f446/balancing_f446/` | **500 Hz** (2 ms) | 姿勢・脚・車輪の状態推定、LQR/VMC制御演算、RS06/C620へのトルク・電流指令送信、運転状態（`DISARMED` / `ARMING` / `BALANCING` / `FAULT`）の決定 | 主電源MOSFETの直接駆動、高電圧ADC監視、大容量ログ保存 |
+| **STM32F303 電源基板** | `firmware/f303/balancing_f303/` | **1 kHz** (1 ms) | 12Sバッテリ・駆動バス電圧・電流のADC監視、プリチャージと出力状態の管理、駆動バス保護、物理非常停止の独立遮断とCAN停止処理 | モータ制御、姿勢演算、複雑な上位通信 |
+| **Raspberry Pi** | `raspberry_pi/src/` | イベント駆動 + Web 10〜20 Hz | CAN2フレームのROS 2トピック変換、ブラウザでの状態監視、rosbag2（MCAP）記録、スコープ制限付きの明示操作・手動速度送信 | **500 Hz実時間フィードバック制御**（Piが停止・切断してもF446とF303だけで安全停止できる設計） |
+| **オフラインPCツール** | `tools/` | オフライン実行 | 実機CANログからの校正候補JSON生成、CAD質量モデルからの離散LQRゲイン設計・Webシミュレーション、ビルド・テスト一括実行 | 実機への直接CAN送信やファームウェア設定の自動書き換え |
 
-| 機器・フォルダ | 責務 | 実装状況・入口 |
+### 2つのCANバスの使い分け
+
+- **CAN1（脚モータ専用バス）**: RobStride RS06 4台（左A・左B・右A・右B）のみを接続します。29bit拡張IDを使用し、通常駆動時は 4 ms（250 Hz）ごとに4台分の純トルク指令（Type 1）を送信します。
+- **CAN2（車輪＋基板間連携バス）**:
+  - **標準11bit ID (`0x200`, `0x201`, `0x202`)**: DJI C620 車輪ドライバ2台への 500 Hz 電流指令とフィードバック。
+  - **拡張29bit ID（自作プロトコル v1 全35種）**: F446・F303・Pi 間の非常停止（最優先 Priority 0）、電源ON/OFF・状態報告、ARM/DISARM/FAULT解除・速度指令、テレメトリ配信。C620予約領域（`0x1FF–0x208`, `0x700`）と衝突しないビット配置になっています（詳細: [CAN ID総覧](can-id-table.md)）。
+
+---
+
+## 2. 通常運転用ファームウェアと試運転用ファームウェアの分離
+
+実機テストを段階的に安全に進めるため、**通常運転用FW**と**試運転（ベンチ）用FW**は同一バイナリ内のモード切替ではなく、**コンパイル時に排他リンクされる別バイナリ**として構成されています。さらにPC上での閉ループ検証用に **SIL（Software-in-the-Loop）** があります。
+
+### 2.1 F446 のビルド構成と実行経路
+
+| 構成名 | ビルドマクロ / 成果物 | 起動する本体 | 用途とモータ出力範囲 |
+|---|---|---|---|
+| **通常FW** (`Debug` / `Release`) | マクロなし / `balancing_f446.elf` | `Application` (`app/application.cpp`) | 500 Hz 状態推定・LQR/VMC制御・運転状態機械をすべて実行。<br>・既定の空設定 (`productionRuntimeConfig{}`) では受信観測のみでモータ送信なし。<br>・停止専用設定時は RS06 停止 (Type 4) ＋ C620 ゼロ電流のみ送信。<br>・実機用の全校正・上限・停止包絡が認定された設定時のみ `bindPhysical` で実機駆動フレーム生成を結合。 |
+| **試運転FW** (`BenchDebug`) | `-DBALANCING_BENCH_BUILD` / `balancing_f446_bench.elf` | `MotorBench` または `SixAxisBench` (`bench/`) | 通常 `Application` や LQR 制御を一切リンクしない短時間パルス試験専用FW。<br>・**単軸 (`MotorBench`)**: 指定した RS06 1台または C620 1台のみ駆動。<br>・**6軸 (`SixAxisBench`)**: RS06×4＋C620×2 を同時短時間駆動。<br>・いずれもハード上限 **0.5 Nm / 0.5 A、最大 200 ms**、毎周期の外部 `permit` 入力、実起動済みIWDG、CAN2非常停止監視を要求。 |
+| **PC SIL** (ホスト試験) | ホスト CMake / `g++` (`__arm__` 非定義) | `Application` + `tests/sil/DriveRuntime.cpp` | PC上で本番C++制御コアと4自由度非線形プラント／模擬CANバスを閉ループ結合して検証。SIL用ヘッダは `#if defined(__arm__) #error` で実機ELFへの混入を防止。 |
+
+### 2.2 F303 のビルド構成
+
+| 構成名 | ビルドマクロ | 用途と動作範囲 |
 |---|---|---|
-| firmware/f446/ | 500 Hz倒立制御、センサ、6軸モータ、運転状態 | 以下のF446内部構成。実機非ゼロ出力は未接続 |
-| firmware/f303/ | 電源状態、プリチャージ、保護、CAN報告 | 電源論理コア・ADC/TIM2入力HAL統合済み。CAN周期統合は#138、TX終端監視は#139統合済み、IWDG接続は#140統合済み、V3 GPIO入力/OFF専用は#141、BUS READYは#142統合済み。GPIO能動出力接続は#143統合済み、起動経路統合は#144統合済み（既定禁止） |
-| raspberry_pi/src/ | CAN変換、ROS 2、Web監視・記録、操作 | #135まで操作・速度の隔離結合を統合。Web明示操作のvcan送信試験は#145統合済み |
+| **通常FW** (`Debug` / `Release`) | マクロなし (`productionConfig{}`) | 1 kHz 電源監視・プリチャージ制御の本番経路。既定設定は空（電源出力 Low 固定・CAN未開始・IWDG無効のフェイルクローズ状態）。 |
+| **ロジック試験FW** (`LogicBench`) | `-DBALANCING_F303_LOGIC_BENCH` | 48 V主電源を繋がずロジック給電のみで CAN 通信・ADC読取・GPIO入力を確認する構成。`static_assert` により物理電源ON出力とIWDGをコンパイル時に封鎖。 |
+| **単体電源試験FW** (`PowerBench`) | `-DBALANCING_F303_POWER_BENCH` | F303単体での電源試験用。`manualStartOnly = true` で自動投入を禁止。固定設定が成立した場合にのみ、明示CAN `POWER_ON` 要求で動作する。既定設定では電源出力・IWDGともに無効。 |
 
-## F303 — 電源基板の論理構成
+---
 
-<pre class="mermaid">
-flowchart LR
-    ADC["ADC1 DMA / TIM2"] --> BR["F303InputBridge"]
-    RX["CAN FIFO0 / IRQ"] -. CAN開始未有効 .-> PORT["F303CanPort"]
-    PORT --> CYCLE["runF303CanCycle"]
-    BR --> CYCLE
-    CYCLE --> APP["application / 周期管理"]
-    APP --> MON["PowerMonitor / 換算・保護"]
-    MON --> CAN["PowerCan / 要求集約・報告候補"]
-    CAN <-->|"状態評価"| PC["PowerController / 電源状態"]
-    CAN --> IO["BoardIO / 論理出力"]
-    IO --> GPIO["F303BoardGpio / ON/OFF適用・LED（既定ON禁止）"]
-    GPIO -. 実機未検証 .-> OUT["電源回路"]
-    OUT -. 入力・EXTI .-> GPIO
-    GPIO --> BR
-    IO --> GUARD["適用成功・送信直前再確認"]
-    GUARD --> PORT
-    PORT -. CAN開始未有効 .-> TX["CAN送信"]
-    TX --> TERM["TX終端・期限回収"]
-    TERM --> PORT
-    APP --> WDG["正常周期完了・再確認からIWDG更新（既定無効）"]
-</pre>
+## 3. 各基板のソフトウェア内部構造
 
-各モジュールの入口は[フォルダ別コード案内](design/public-api.md)のF303節。電源制御の要求は[F303仕様](specs/boards/f303_power.md)、実装の根拠は[電源基板の検証](verification/index.md)を参照。F303/F446独立周期の電源連携SIL（#109）まで合格。CubeMX生成プロジェクトを取り込み、ADC DMA・TIM2とC++周期入口を接続した入力検証用構成を#136で統合。電源CANのHALポートを#137で統合。CANと1 kHz周期処理の接続を#138で統合。TX終端・期限回収は#139で統合（既定起動ではフィルタ設定のみ）。IWDG起動・周期完了更新を#140で統合（既定無効）。V3回路照合・GPIO入力/EXTI/OFF専用を#141、BUS READYを#142で統合。GPIO能動出力の原子的適用と停止再確認を#143で統合。起動経路とCAN/IWDG更新の最終接続を#144で統合。既定設定では電源ON・CAN開始・IWDG開始を禁止し、実機パラメータは保留。
+### 3.1 F446 メイン制御基板 (`firmware/f446/balancing_f446/App/`)
 
-## Raspberry Pi — ROS 2の構成
-
-<pre class="mermaid">
-flowchart LR
-    V["既存CAN / 指定時のみ"] --> R["ros2_socketcan receiver"]
-    R -->|"from_can_bus"| C["balancing_can / C++"]
-    C -->|"状態・観測"| W["balancing_web / Python"]
-    W -->|"明示記録"| B["rosbag2 / MCAP"]
-    W -->|"LAN HTTP"| U["操作PCブラウザ"]
-    W -. 試験用サービス .-> C
-    W -. 試験用速度入力 .-> M["twist_mux"]
-    M -. 試験用速度候補 .-> C
-    C -. 隔離試験だけ .-> T["SocketCAN sender / 操作・速度"]
-    T -. 仮想バスのみ .-> V
-</pre>
-
-ノード間はDDSではなくrmw_zenoh_cppのpeer直接通信（router不要、Pi内loopback）。Webは信頼できるLAN内でIP:8080に直接接続する方式。監視・記録Launchは統合済み。#127でSocketCAN受信ノードを追加し、#129のpeer方式vcanでWeb状態表示・MCAP記録まで合格。#130で自動試験を統合。peer方式でホストROS結合7本も合格。#131〜#135で鮮度復帰と速度入力候補・隔離全経路を統合。全7種類のWeb明示操作の実vcan送信を#145で統合。F303 Application・F446模擬HAL実行・Pi論理コアの3機器SILは#146統合済み（[検証記録](verification/three-peer-sil-host.md)）。FAULT解除の現周期観測・停止送達確認は#147統合済み（[検証](verification/f446-fault-clear-host.md)）。Web/ROS/実vcanとF303/F446実コードを同時に結合する試験は#148統合済み（[検証](verification/pi-three-peer-vcan-host.md)）。物理CAN・実機用送信・外部ブラウザは未検証。
-
-[Piのフォルダ別コード案内](design/public-api.md) ／ [Pi仕様](specs/boards/pi.md) ／ [環境構築](development/pi-ros-setup.md) ／ [起動手順](development/pi-monitor-launch.md) ／ [LAN接続](development/pi-remote-monitor.md)。
-
-## 2. F446内部の構成
+CubeMX生成の `Core/`（`main.c` と割り込みベクタ）と、自作C++17の `App/` を C ABI ブリッジヘッダ（`App/Inc/balancing_*_bridge.h`）で疎結合しています。制御演算・状態機械（`control/`・`ControlCycle`・`RobotSequence`）は STM32 HAL に一切依存せず、PC上でそのまま単体テスト・SIL実行が可能です。
 
 <pre class="mermaid">
 flowchart TB
-    CORE["Core/Src/main.c と割り込み"] --> APP["app/ Application"]
-    CORE --> IO["device/ HAL・機器接続"]
-    IO --> COMM["communication/ CAN・USB"]
-    COMM --> APP
-    APP --> DRIVE["DriveRuntime 起動・許可境界"]
-    DRIVE --> EXEC["DriveExecution 共通周期実行"]
-    DRIVE -. 未結合時 .-> CYCLE["app/ControlCycle"]
-    EXEC --> CYCLE
-    CYCLE --> EST["control/estimator"]
-    IO --> FILTER["control/filter 姿勢フィルタ"]
-    FILTER --> APP
-    CYCLE --> SEQ["RobotSequence 状態判定"]
-    CYCLE --> CTRL["control/controller 数学演算"]
-    EXEC --> TX["MotorPeriodicTx 共通周期送信管理"]
-    TX --> COMM
-    CORE -. 別ビルド .-> BENCH["bench/ MotorBench"]
+    MAIN["Core/Src/main.c & stm32f4xx_it.c"] -->|"500 Hz TIM7 / 背景poll"| APP["app/application.cpp (Application)"]
+    MAIN -->|"CAN / I2C / USB IRQ"| DEV["device/ (CAN1/2・BNO055・USB Host・IWDG・LED)"]
+    DEV <--> COMM["communication/ (CanPort・CanRouter・CanTxScheduler・各Codec)"]
+    COMM <-->|"観測スナップショット & CAN2サービス"| APP
+    APP --> DRIVE["app/DriveRuntime & DriveExecution (駆動実行・停止・期限監視)"]
+    DRIVE --> CYCLE["app/ControlCycle (1周期の純粋な演算パイプライン)"]
+    CYCLE --> EST["control/estimator/ (StateEstimator・LegKinematics・WheelOdometry)"]
+    DEV --> FILT["control/filter/ (ImuAttitudeSource 姿勢フィルタ)"]
+    FILT --> APP
+    CYCLE --> CTRL["control/controller/ (BalanceControl LQR/VMC・MotorCommand)"]
+    CYCLE --> SEQ["app/RobotSequence (DISARMED / ARMING / BALANCING / FAULT)"]
+    DRIVE -->|"RS06 250 Hz / C620 500 Hz / 停止優先"| COMM
+    MAIN -. "BenchDebugビルド時のみ排他起動" .-> BENCH["bench/ (MotorBench / SixAxisBench)"]
 </pre>
 
-| 場所 | 主な責務 | 入口 |
-|---|---|---|
-| `Core/` | CubeMX生成初期化、TIM7割り込み、主ループ | `Core/Src/main.c` |
-| `App/.../app/` | 一周期の管理、運転状態、入力・電源・診断、モータ集合 | `application.cpp` |
-| `App/.../control/` | 状態推定、LQR/VMC、機構側→モータ側変換 | `ControlCycle.cpp` から呼ぶ |
-| `App/.../communication/` | ワイヤ形式の符号化、CANメールボックス、送信順序 | `CanRouter.cpp`、`CanTxScheduler.cpp` |
-| `App/.../device/` | 機器1台の状態・HAL接続・受信時刻 | `f446_can1_runtime.cpp`、`f446_imu_runtime.cpp` |
-| `App/.../bench/` | 通常運転と独立した単軸試運転 | `f446_motor_bench_runtime.cpp` |
+- 詳しいモジュール設計 → [F446 ファームウェア設計](design/f446-firmware.md)
 
-詳細は [フォルダ別コード案内](design/public-api.md)。実行順は [起動・周期処理図](diagrams.md)。
+### 3.2 F303 電源基板 (`firmware/f303/balancing_f303/App/`)
 
-## 3. 三つの実行経路を混同しない
+TIM2 の 1 kHz 更新トリガで ADC1（電流 `IMON`・バッテリ電圧 `VBAT`・駆動バス電圧 `DRIVE_BUS` の3チャネル）を Circular DMA で自動採取し、主ループの `runF303CanCycle()` が毎ミリ秒「換算・保護判定 → CAN要求集約・状態遷移 → GPIO出力前後照合 → CAN状態送信 → IWDG更新」を一貫実行します。
 
-| 対象 | 何が起動するか | 駆動出力 |
-|---|---|---|
-| Debug / Release | 通常Application、CAN1/2、IMU起動判断、TIM7、IWDG起動判断 | 既定はモータ送信なし。#88の明示設定時のみRS06停止＋C620全ゼロ |
-| BenchDebug | 試運転専用の起動経路 | 既定の未検証設定ではCAN開始前に停止。明示設定で停止確認。模擬操作経路は接続済み、実機パルス入力は未接続 |
-| PCのSIL | `tests/sil/DriveRuntime.cpp` と共通 `DriveExecution.cpp` | 人工モデルによるARMING・6軸指令を模擬CANで検証。人工設定とフレーム生成入口はSTM32にリンクしない |
+<pre class="mermaid">
+flowchart LR
+    HW["TIM2 1 kHz + ADC1 DMA / GPIO EXTI / CAN RX"] --> BR["F303InputBridge (採取・主ループ入口)"]
+    BR --> CYC["F303CanCycle (周期スナップショット・送信再確認)"]
+    CYC --> APP["application::runCycle (1 kHz 統合)"]
+    APP --> MON["PowerMonitor (物理値換算・過電圧/低電圧/過電流判定)"]
+    MON --> PCAN["PowerCan (ESTOP > OFF > ON 集約・100 ms状態報告生成)"]
+    PCAN <--> PCTRL["PowerController (Off / Charging / Overlap / BusCheck / On / Fault)"]
+    PCAN --> BIO["BoardIO (出力整合・LED点滅パターン)"]
+    BIO --> GPIO["F303BoardGpio (BSRR出力適用・前後安全照合 / Priority 0 BRR即時遮断)"]
+    CYC --> PORT["F303CanPort (6 ID完全一致フィルタ・3メールボックス終端監視)"]
+    BR --> WDG["F303Watchdog (リセット原因分類・完了証跡照合IWDG更新)"]
+</pre>
 
-実行中に通常/試運転を切り替える機能はありません。通常ビルドにSILの人工ゲインを投入していません。#149で通常FWとSILが `DriveRuntimeExecution` を共用し、結合・操作目標更新・周期実行・背景処理・終端配送を一元化します。設定選択と生成関数は各アダプタに分離したままです。[検証記録](verification/f446-drive-runtime-common-host.md)。
+- 詳しいモジュール設計 → [F303 電源基板ファームウェア設計](design/f303-firmware.md)
 
-## 4. 周期と実装状況
+### 3.3 Raspberry Pi (`raspberry_pi/src/`)
 
-| 処理 | 設計周期 | 現在 |
-|---|---|---|
-| TIM7、状態推定・制御 | 500 Hz / 2 ms | 実装・ホスト検証。実時間未測定 |
-| RS06 4軸の通常駆動 | 250 Hz / 4 ms | SILのみ。実機用Type1/Type3は未接続 |
-| C620共通電流 | 500 Hz / 2 ms | SIL通常指令、#88通常停止専用ゼロ指令 |
-| CAN・IMU受信 | 機器依存 | IRQ／非同期回収と時刻管理を実装 |
-| IWDG | 公称500 ms候補 | 更新経路を実装、既定無効、実測未実施 |
+ROS 2 Jazzy 上の4パッケージで構成され、DDSルータ不要の **Zenoh peer (`rmw_zenoh_cpp`, ローカルループバック固定)** で通信します。F446と同じCANプロトコルCodec（C++ソース）を共有リンクすることで、バイト解釈の不一致を防いでいます。
 
-状態機械、制御数学、CAN・USB・I2C、表示・診断は実装済みの部分とホスト検証済みの部分があります。どの設定も実機の許可を意味しません。 [最新の検証](verification/index.md) と [残作業](todo/f446.md) を確認してください。
+<pre class="mermaid">
+flowchart LR
+    BUS["SocketCAN (can0 / can1 / vcan)"] --> RX["ros2_socketcan receiver (use_bus_time=true)"]
+    RX -->|"from_can_bus"| NODE["balancing_can (CanReceiveNode / PeerState / OperationGate)"]
+    NODE -->|"状態2種・観測8種・操作結果"| WEB["balancing_web (Flask UI / MonitorState)"]
+    WEB -->|"子プロセス管理"| BAG["rosbag2 (MCAP記録)"]
+    WEB <-->|"HTTP JSON"| BROWSER["開発者ブラウザ (状態監視 / スコープ付き操作)"]
+    WEB -. "認定手動速度セッション" .-> MUX["twist_mux (cmd_vel_manual → cmd_vel)"]
+    MUX -. "MotionCandidate検査" .-> NODE
+    NODE -. "明示許可モード時のみ直接SocketCAN単発送信" .-> BUS
+</pre>
 
-## 5. 安全境界
+- 詳しいパッケージ・起動モード設計 → [Raspberry Pi ソフトウェア設計](design/pi-software.md)
 
-運転状態は DISARMED / ARMING / BALANCING / FAULT。起動時固定設定の不足と周期観測の不成立は ApplicationObservation::armReadiness に別々に記録する。これは読み取り専用の診断で、許可判定を代替しない。数学fixtureが形式検査を通っても実機駆動未接続・機構安全未検証は解消しない。関節範囲評価レビュー版では、明示設定時に校正後の4関節角を独立評価し、範囲外・確認不能なら既存の機構安全入力を拒否側へ補強する。範囲内は衝突なし・運転許可を意味しない。`RobotSequence` が状態を決定し、`ControlCycle` の数学結果だけではモータ送信を許可しません。通常運転の非ゼロ出力はまだ未接続です。物理非常停止、支持治具、原点・極性・ゲイン・物理上限、実時間・実機動作は未検証。 [動作仕様](specs/behavior/robot_operation.md) と [基板仕様](specs/boards/f446_control.md) が要求の正本です。
+---
+
+## 4. 制御周期と通信レートの一覧
+
+| 処理項目 | 実行主体 | 周期 / 期限 | 備考 |
+|---|---|---|---|
+| 状態推定・LQR/VMC・状態機械 | F446 (`TIM7` → 主ループ) | **500 Hz (2 ms)** | `BALANCING` 中に周期ギャップ `>= 6 ms`（3周期相当）で `ControlTiming` FAULT |
+| RS06 脚4軸 トルク指令 (Type 1) | F446 (`CAN1`) | **250 Hz (4 ms)** | 3個のbxCANメールボックスに旧指令を溜めず、最新世代のみ送信＋終端監視 |
+| C620 車輪2軸 電流指令 (`0x200`) | F446 (`CAN2`) | **500 Hz (2 ms)** | 非駆動・停止時はゼロ電流フレームを送出 |
+| BNO055 IMU 取得・姿勢フィルタ | F446 (`I2C1` 非同期) | DRDY または 10 ms | 鮮度上限 **50 ms**（超過で `imuReady = false`） |
+| センサフィードバック鮮度上限 | F446 (`MotorService` / `PowerBoardService`) | RS06: **30 ms** / C620: **20 ms** / F303電源: **500 ms** | いずれか途絶でインターロック喪失（駆動中は即 FAULT 停止） |
+| 電源ADC監視・プリチャージ制御 | F303 (`TIM2` + `ADC1 DMA`) | **1000 Hz (1 ms)** | 未消費周期滞留（`pendingTicks > 1`）時は ISR 内で即 MOSFET OFF |
+| `POWER_STATUS` 定期配信 | F303 → F446 / Pi (`CAN2`) | **10 Hz (100 ms)** ＋ 状態変化時即時 | Pi側の状態表示鮮度上限は既定 **500 ms**（観測トピックは **250 ms**） |
+
+---
+
+## 5. 安全設計の全体像（制御ロジックとの境界）
+
+コードを読む際に「制御そのものの計算」と「安全ゲート」を混同しないよう、本システムにかかっている安全機構を3つの層に整理します。
+
+1. **起動時の固定設定ゲート（未測定・未認定での誤起動防止）**
+   - F446の `productionRuntimeConfig{}`、試運転の `boardConfig{}`、F303の `productionConfig{}` は、実機測定値が揃うまで既定値を空（`verified = false`）にしています。
+   - 部分的な設定漏れ（例：CAN2を有効にしたのにID未設定、電源出力を有効にしたのにIWDG無効など）は起動時の `validRuntimeConnections()` / `startF303Peripherals()` で弾かれ、周期ループへ進みません。
+   - F446の `ApplicationObservation::armReadiness` は「なぜ今ARMできないか」を設定不足（`configuration`）と観測不足（`observation`）に分けてビット診断します。
+2. **実行時の単一方向ラッチと独立停止経路**
+   - 制御演算（`BalanceControl` / `MotorCommand`）の単純なトルク・電流飽和だけでは FAULT にしません。一方、通信途絶・6 ms以上の制御遅延・関節範囲/停止包絡逸脱・電源異常・非常停止が起きた場合は `RobotSequence`（F446）および `PowerController`（F303）が即座に **`FAULT` へラッチ**し、自動復帰しません。
+   - F446の停止送信（RS06 Type 4 専用優先枠＋C620 ゼロ電流）は制御フレーム生成関数（`MotorFramePlan`）を経由せず独立して送出されます。`CLEAR_FAULT` は全4軸の無効化応答とFAULT発生後の車輪ゼロ電流送達完了が確認されるまで受理されません。
+   - F303は Priority 0 EXTI（過熱・過電流・物理ESTOP）、CAN非常停止受信、ADC異常、周期滞留、CPU例外（HardFault等）の全経路で、1 kHz周期を待たずレジスタ直書き（`GPIOB->BRR`）によりプリチャージ・メイン両MOSFETを同時遮断します。
+3. **上位（Raspberry Pi Web UI）のスコープ隔離**
+   - 通常監視Launchは**受信専用**（LAN内ブラウザ閲覧可）であり、CAN送信ソケット自体を開きません。
+   - 物理CANへ操作や速度を送るモード（`physical_stop_only` / `bench_estop` / `physical_power_bench` / `physical_operation`）はローカルループバック（`127.0.0.1`）限定かつ用途別スコープで許可コマンドを制限し、自動再送を行いません。

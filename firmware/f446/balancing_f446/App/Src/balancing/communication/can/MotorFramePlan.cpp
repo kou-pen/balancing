@@ -22,8 +22,8 @@ bool validMotorIds(const std::array<std::uint8_t, 4>& ids) noexcept
 
 } // namespace
 
-MotorFramePlan::MotorFramePlan(std::array<std::uint8_t, 4> rs06MotorIds) noexcept
-    : rs06MotorIds_{rs06MotorIds}, motorIdsValid_{validMotorIds(rs06MotorIds)}
+MotorFramePlan::MotorFramePlan(std::array<std::uint8_t, 4> rs06MotorIds,ControlDomain domain) noexcept
+    : rs06MotorIds_{rs06MotorIds}, domain_{domain}, motorIdsValid_{validMotorIds(rs06MotorIds)}
 {
 }
 
@@ -44,12 +44,12 @@ MotorFramePreview MotorFramePlan::compose(
     }
 
     // 状態機械のDriveAllowedフラグだけで非ゼロを許可しない。
-    // この段階で作れるのはホストSILの数値プレビューだけ。
+    // 起動用途と上流結果の由来が異なる場合は符号化しない。
     if (!motorIdsValid_) {
         return {MotorFramePreview::Status::InvalidConfiguration};
     }
     if (sequence.state != RobotState::Balancing || sequence.armSession == 0 ||
-        !command.fixtureOnly ||
+        command.fixtureOnly!=(domain_==ControlDomain::Fixture) ||
         (command.status != CommandStatus::Ready &&
          command.status != CommandStatus::Saturated)) {
         return {MotorFramePreview::Status::NotDriveAllowed};
@@ -75,6 +75,7 @@ MotorFramePreview MotorFramePlan::compose(
     result.can2Current=*wheel;
     result.can1Count = result.can1Type1.size();
     result.status = MotorFramePreview::Status::Ready;
+    result.fixtureOnly=domain_==ControlDomain::Fixture;
     return result;
 }
 

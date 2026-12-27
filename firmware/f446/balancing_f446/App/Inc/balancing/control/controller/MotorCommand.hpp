@@ -61,7 +61,7 @@ struct C620CurrentPreview {
 };
 
 /** @brief 6軸の数学変換と軸別飽和診断。CAN送信可能なMotorTargetsではない。
- *  @warning fixtureOnly=trueを固定し、直接送信するAPIを提供しない。
+ *  @warning 起動時の用途を保持する。直接送信するAPIは提供しない。
  *  @spec{CTRL-LQR-001}
  */
 struct MotorCommandPreview {
@@ -72,7 +72,7 @@ struct MotorCommandPreview {
     bool fixtureOnly{true};
 };
 
-/** @brief MotorCommandの最終換算数学を1箇所へ集約するSIL専用段階。
+/** @brief MotorCommandの最終換算数学をSIL・実機用途で共用する。
  *  @note 実機モデルの検証状況を勝手に昇格しない。CAN/HAL/MotorServiceに依存しない。
  *  @spec{CTRL-LQR-001}
  *  @spec{PROTO-RS06-001}
@@ -82,16 +82,18 @@ class MotorCommand final {
 public:
     /** @brief 起動時に設定をコピーし、有効性を一度だけ検査する。
      *  @param[in] config 4関節＋2車輪の独立した検証済み設定。
+     *  @param[in] domain 制御器と同じ起動固定用途。
      *  @note 未確認の実機数値をデフォルトで採用しない。
      *  @spec{CTRL-LQR-001}
      */
-    explicit MotorCommand(const MotorCommandConfig& config) noexcept;
+    explicit MotorCommand(const MotorCommandConfig& config,
+                          ControlDomain domain=ControlDomain::Fixture) noexcept;
 
     /** @brief 4関節のNmと2車輪のNmから、モータNm・C620電流Aへ換算する。
-     *  @param[in] input 数学fixtureのBalanceControl出力。
+     *  @param[in] input 起動用途と一致するBalanceControl出力。
      *  @return 飽和なら制限後の値と元要求値を両方返す。
      *          無効時は全軸の出力をゼロとし、理由だけ返す。
-     *  @warning 常にfixtureOnly=true。実機へ渡す前段にしてはならない。
+     *  @warning 換算だけで駆動を許可しない。用途不一致は拒否する。
      *  @spec{CTRL-LQR-001}
      */
     MotorCommandPreview evaluate(const BalanceControlOutput& input) const noexcept;
@@ -101,6 +103,8 @@ public:
      *  @spec{CTRL-LQR-001}
      */
     bool hasVerifiedConfiguration() const noexcept { return configValid_; }
+    /** @brief 数学出力の由来と起動固定の用途が一致するか。 @spec{CTRL-LQR-001} */
+    bool acceptsDomain(bool fixtureOnly) const noexcept { return fixtureOnly==(domain_==ControlDomain::Fixture); }
 
     /** @brief 軸別の変換設定を既存の数値・通信範囲条件で検査。
      * @spec{CTRL-LQR-001}
@@ -115,6 +119,7 @@ public:
 private:
 
     MotorCommandConfig config_{};
+    ControlDomain domain_;
     std::array<float, 4> rs06Scale_{};
     std::array<float, 2> c620Scale_{};
     bool configValid_{false};

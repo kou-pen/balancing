@@ -1,6 +1,6 @@
 # 空間六節リンク動力学・路面走行Web
 
-2026-12-13、master 5cd4c15から独立。Refs #27、CTRL-LQR-001 / CTRL-EST-001。既存[2Dモデル](realtime-balance-web.md)のCAD幾何・質量台帳を再利用した未認定の空間モデル。製品FW、実機CAN、ROSには接続しない。3D表示を既存2Dの姿勢で代用せず、独立した運動方程式を解く。
+2026-12-13、master 5cd4c15から独立。Refs #27、CTRL-LQR-001 / CTRL-EST-001。既存[2Dモデル](../research/realtime-balance-web.md)のCAD幾何・質量台帳を再利用した未認定の空間モデル。製品FW、実機CAN、ROSには接続しない。3D表示を既存2Dの姿勢で代用せず、独立した運動方程式を解く。
 
 ## 起動
 
