@@ -141,6 +141,7 @@ HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
 }
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
 extern balancing::power::F303PowerTrace balancing_f303_trace;
+extern "C" void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef*);
 int main(int argc,char** argv){
     if(argc==2 && std::string(argv[1])=="logic"){
         using namespace balancing::protocol;
@@ -289,10 +290,24 @@ int main(int argc,char** argv){
             for(const auto& f:sent) if(const auto st=decodePowerStatus(f)) state=st->state;
             return state;
         };
-        request(PowerRequestKind::Off,7);for(unsigned i=0;i<3;++i)step(battery);
+        request(PowerRequestKind::Off,7);HAL_CAN_RxFifo0MsgPendingCallback(&can);
+        for(unsigned i=0;i<3;++i)step(battery);
         CHECK((b.ODR&enables)==0);
         CHECK(lastState()==WirePowerState::Off);
         request(PowerRequestKind::On,8);for(unsigned i=0;i<400;++i)step(battery);
+        CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
+        // 出力適用の途中でOFFが届くと、適用拒否が非常停止扱いになりFAULTを報告する(現状の挙動)。
+        // 出力は両方Lowで保守側。実機の12/27のOFF後FAULTの候補。
+        lateRx=*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,9});
+        step(battery);CHECK((b.ODR&enables)==0);
+        for(unsigned i=0;i<3;++i)step(battery);
+        CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Fault);
+        // FAULTへ変わった周期は固定後でも残り、適用拒否(完了なし)と判別できる。
+        {
+            const auto& last=balancing_f303_trace.faultWindow[F303PowerTrace::kWindow-1];
+            CHECK((last.flags&TraceFault) && !(last.flags&TraceCompleted));
+        }
+        request(PowerRequestKind::On,10);for(unsigned i=0;i<400;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
         // 111 count(約4.97 A)は維持、112 count(約5.02 A)は2サンプル目で遮断。
         for(unsigned i=0;i<20;++i)step(battery,111);
