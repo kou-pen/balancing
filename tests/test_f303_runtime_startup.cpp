@@ -243,7 +243,7 @@ int main(int argc,char** argv){
         resetFixture();activeFixture=true;
         constexpr auto cfg=approvedPowerBenchConfig();
         static_assert(cfg.application.controller.manualStartOnly && !cfg.batteryResetFlags);
-        static_assert(cfg.application.controller.maxVoltageDifferenceV==5.0F &&
+        static_assert(cfg.application.controller.maxVoltageDifferenceV==2.0F &&
                       cfg.application.monitor.maxAbsCurrentA==5.0F);
         ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
         activeTimer=&timer;
@@ -269,13 +269,15 @@ int main(int argc,char** argv){
         };
         for(unsigned i=0;i<10;++i){step(0);CHECK((b.ODR&enables)==0);}
         CHECK(called("watchdog") && called("refresh"));
-        // 差が約6 Vの間はメインを要求しない。
+        // 差が約6 V、および100 Ωで残る約4.2 Vではメインを要求しない。
         request(PowerRequestKind::On,1);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
         for(unsigned i=0;i<200;++i)step(2600);
         CHECK((b.ODR&enables)==GPIO_PIN_5);
-        // 41.9 V(差約4.2 V)が50 ms続くと重複区間へ進む。
+        for(unsigned i=0;i<200;++i)step(2715);
+        CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // 44.5 V(差約1.6 V)が50 ms続くと重複区間へ進む。
         unsigned ms=0;
-        while((b.ODR&enables)!=enables && ms<100){step(2715);++ms;}
+        while((b.ODR&enables)!=enables && ms<100){step(2884);++ms;}
         CHECK((b.ODR&enables)==enables && ms>=50);
         for(unsigned i=0;i<300;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && onReported());
