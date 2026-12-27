@@ -46,7 +46,7 @@
 
 試験用ビルドでRGBを結合した（DISARMED=緑点灯、ARMING=青点滅、BALANCING=青点灯、FAULT=赤点滅2 Hz、ブザーなし）。RGBはLowで点灯、Highで消灯する（2026-12-27利用者確認）。最初の版はHigh点灯として結合したため色が反転しており、修正した。修正後はDISARMEDで緑の出力ラッチ（PC2）だけがLowであることをレジスタで確認した。
 
-FAULT中にCREATE（byte 9の`0x10`、公開情報に基づく）を一度離してから2秒長押しすると、F446を再起動する。`BALANCING_F446_USB_BENCH`限定で、製品のCLEAR_FAULTではない。長押し判定はホスト試験でPASS。実機での操作は未確認。
+FAULT中にCREATE（byte 9の`0x10`、公開情報に基づく）を一度離してから2秒長押しすると、F446を再起動する。`BALANCING_F446_USB_BENCH`限定で、製品のCLEAR_FAULTではない。長押し判定はホスト試験でPASS。実機では、CAN2の非常停止でFAULT（`0x0001`）にした後、CREATE長押しでDISARMED・異常なしへ戻ることをCAN2の状態配信で確認した（PASS）。緑・赤点滅の表示は利用者が「全部動いた」と確認した。青（ARMING/BALANCING）はこの構成では表示されない。
 
 ## 確認していないこと
 - 速度・旋回の制御目標（姿勢制御中以外は0）。
