@@ -1,5 +1,6 @@
 #include "balancing/power/F303Startup.hpp"
 #include "balancing/power/F303PowerBenchConfig.hpp"
+#include "balancing/power/F303PowerTrace.hpp"
 #include "balancing/power/F303Clock.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing_f303_bridge.h"
@@ -139,6 +140,7 @@ HAL_StatusTypeDef HAL_IWDG_Init(IWDG_HandleTypeDef*){
     return record("watchdog");
 }
 HAL_StatusTypeDef HAL_IWDG_Refresh(IWDG_HandleTypeDef*){return record("refresh");}
+extern balancing::power::F303PowerTrace balancing_f303_trace;
 int main(int argc,char** argv){
     if(argc==2 && std::string(argv[1])=="logic"){
         using namespace balancing::protocol;
@@ -277,11 +279,27 @@ int main(int argc,char** argv){
         CHECK((b.ODR&enables)==enables && ms>=50);
         for(unsigned i=0;i<300;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && onReported());
+        // 診断記録はメイン要求から64周期後に固定し、投入の瞬間を残す。
+        CHECK(balancing_f303_trace.frozen && balancing_f303_trace.count==F303PowerTrace::kSize);
         // 111 count(約4.97 A)は維持、112 count(約5.02 A)は2サンプル目で遮断。
         for(unsigned i=0;i<20;++i)step(battery,111);
         CHECK((b.ODR&enables)==GPIO_PIN_6);
         step(battery,112);CHECK((b.ODR&enables)==GPIO_PIN_6);
         step(battery,112);CHECK((b.ODR&enables)==0);
+        // 再投入で記録を再開し、TPS異常の入力を原因として残して固定する。
+        for(unsigned i=0;i<10;++i)step(0);
+        request(PowerRequestKind::On,3);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
+        CHECK(!balancing_f303_trace.frozen);
+        for(unsigned i=0;i<5;++i)step(100);
+        b.IDR &= ~GPIO_PIN_4;step(200);CHECK((b.ODR&enables)==0);
+        b.IDR |= GPIO_PIN_4;step(150);step(140);
+        {
+            const auto& tr=balancing_f303_trace;
+            CHECK(tr.frozen && tr.count>=3);
+            const auto& fault=tr.entries[(tr.next+F303PowerTrace::kSize-2)%F303PowerTrace::kSize];
+            CHECK((fault.flags&TraceFault) && (fault.flags&TraceHardwareFault));
+            CHECK(fault.driveBusCount==200 && (fault.unsafe&(TraceTpsT|TraceTpsI)));
+        }
         // バスが30 V相当で止まれば、期限内にメインを要求せず遮断する。
         for(unsigned i=0;i<10;++i)step(0);
         request(PowerRequestKind::On,2);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
