@@ -14,7 +14,9 @@ constexpr F303RuntimeConfig approvedPowerBenchConfig() noexcept {
 
     auto& controller = config.application.controller;
     controller.verified = true;
-    controller.maxVoltageDifferenceV = 5.0F;
+    // 5.0 Vでは約4.7 Vの差でメインを閉じ、TPSの電流異常で遮断した(12/27実測)。
+    // J5を22 Ωへ交換する前提で2.0 Vに戻す。
+    controller.maxVoltageDifferenceV = 2.0F;
     controller.stableUs = 50000;
     controller.prechargeTimeoutUs = 2000000;
     controller.overlapSettleUs = 20000;
