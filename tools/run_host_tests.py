@@ -558,6 +558,14 @@ for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-saniti
         check=True, cwd=ROOT, timeout=30)
     subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
 
+# 試験用ビルドのFAULT復帰長押し判定。
+for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
+    path = OUT / f"test_f446_bench_reset{suffix}"
+    subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
+        "-I", str(F446_APP / "Inc"), str(ROOT / "tests/test_f446_bench_reset.cpp"),
+        *flags, "-o", str(path)], check=True, cwd=ROOT, timeout=30)
+    subprocess.run([str(path)], check=True, cwd=ROOT, timeout=30)
+
 # 診断・設定読出しの固定IDとpayload。実機送信なし。
 for suffix, flags in [("", []), ("_ubsan", ["-fsanitize=undefined", "-fno-sanitize-recover=all"])]:
     path = OUT / f"test_f446_diagnostics_codec{suffix}"

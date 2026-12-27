@@ -467,6 +467,12 @@ target_link_libraries(balancing_f446_dualsense_layout_tests PRIVATE m)
 target_compile_options(balancing_f446_dualsense_layout_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME balancing_f446_dualsense_layout_tests COMMAND balancing_f446_dualsense_layout_tests)
 
+# 試験用ビルドのFAULT復帰長押し判定。
+add_executable(balancing_f446_bench_reset_tests tests/test_f446_bench_reset.cpp)
+target_include_directories(balancing_f446_bench_reset_tests PRIVATE ${F446_APP}/Inc)
+target_compile_options(balancing_f446_bench_reset_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME balancing_f446_bench_reset_tests COMMAND balancing_f446_bench_reset_tests)
+
 # 診断・設定読出しの純粋コーデック。実機I/Oなし。
 add_executable(balancing_f446_diagnostics_codec_tests tests/test_f446_diagnostics_codec.cpp
     ${F446_APP}/Src/balancing/communication/can/DiagnosticsCodec.cpp
