@@ -90,9 +90,12 @@ int main() {
         rcc.CSR|=raw; w.captureResetFlags();
         CHECK(rcc.CSR==1 && w.resetFlags()==(raw|1));
         CHECK(w.resetCause({})==ResetCause::AbnormalOrUnknown);
-        for (const auto pattern : {RCC_CSR_PORRSTF,RCC_CSR_PORRSTF|RCC_CSR_PINRSTF})
+        for (const auto pattern : {RCC_CSR_PORRSTF,RCC_CSR_PORRSTF|RCC_CSR_PINRSTF,
+                                   RCC_CSR_PORRSTF|RCC_CSR_PINRSTF|RCC_CSR_V18PWRRSTF})
             CHECK(w.resetCause(pattern)==(raw==pattern?ResetCause::BatteryConnection:ResetCause::AbnormalOrUnknown));
         CHECK(w.resetCause(RCC_CSR_PINRSTF)==ResetCause::AbnormalOrUnknown);
+        // PORを含まないパターンは、一致しても電池接続にしない。
+        CHECK(w.resetCause(RCC_CSR_PINRSTF|RCC_CSR_V18PWRRSTF)==ResetCause::AbnormalOrUnknown);
         CHECK(w.resetCause(raw|RCC_CSR_IWDGRSTF)==ResetCause::AbnormalOrUnknown);
     }
     resetFixture();

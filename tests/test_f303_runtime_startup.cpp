@@ -245,11 +245,13 @@ int main(int argc,char** argv){
         // 承認済みPowerBench設定そのものを起動経路へ通す。ADC値は12/27の実測相当の人工入力。
         resetFixture();activeFixture=true;
         constexpr auto cfg=approvedPowerBenchConfig();
-        static_assert(cfg.application.controller.manualStartOnly && !cfg.batteryResetFlags);
+        static_assert(cfg.application.controller.manualStartOnly &&
+                      cfg.batteryResetFlags==(RCC_CSR_PORRSTF|RCC_CSR_PINRSTF|RCC_CSR_V18PWRRSTF));
         static_assert(cfg.application.controller.maxVoltageDifferenceV==2.0F &&
                       cfg.application.monitor.maxAbsCurrentA==5.0F);
         ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
         activeTimer=&timer;
+        rcc.CSR=*cfg.batteryResetFlags;   // 実基板の電源投入で読んだ値
         balancing_f303_capture_reset_flags();
         CHECK(startF303Runtime(cfg,&adc,&timer,&can));
         constexpr std::uint16_t battery=3003;   // 約46.1 V
@@ -270,6 +272,14 @@ int main(int argc,char** argv){
             });
             return on;
         };
+        // 電池接続の起動はOFF。自動投入はしない。
+        for(unsigned i=0;i<250;++i){step(0);CHECK((b.ODR&enables)==0);}
+        CHECK(std::any_of(sent.begin(),sent.end(),[](const auto& f){
+            const auto st=decodePowerStatus(f);return st&&st->state==WirePowerState::Off;
+        }));
+        CHECK(std::none_of(sent.begin(),sent.end(),[](const auto& f){
+            const auto st=decodePowerStatus(f);return st&&st->state!=WirePowerState::Off;
+        }));
         for(unsigned i=0;i<10;++i){step(0);CHECK((b.ODR&enables)==0);}
         CHECK(called("watchdog") && called("refresh"));
         // 差が約6 V、および100 Ωで残る約4.2 Vではメインを要求しない。
