@@ -42,7 +42,8 @@ F303GpioInputs F303BoardGpio::takeInputs() noexcept {
     }
     return {(levels & ESTOP_OK_Pin) != 0u && (events & ESTOP_OK_Pin) == 0u,
             (levels & faults) != faults || (events & faults) != 0u,
-            (levels & BRAKE_ACTIVE_Pin) != 0u};
+            (levels & BRAKE_ACTIVE_Pin) != 0u,
+            static_cast<std::uint16_t>((events | ~levels) & safety)};
 }
 
 bool F303BoardGpio::safetyClear() const noexcept {

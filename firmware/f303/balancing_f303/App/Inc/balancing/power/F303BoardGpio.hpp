@@ -11,6 +11,7 @@ struct F303GpioInputs {
     bool estopOk{};
     bool hardwareFault{true};
     bool brakeActive{};
+    std::uint16_t unsafePins{}; ///< Lowまたは立下りを観測した安全入力の生pin mask(診断用)
 };
 
 /** @brief V3 GPIO入力と出力適用。既定はON禁止、物理導通は確認しない。

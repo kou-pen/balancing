@@ -2,11 +2,16 @@
 #include "balancing/power/F303CanCycle.hpp"
 #include "balancing/power/F303Startup.hpp"
 #include "balancing/power/F303PowerBenchConfig.hpp"
+#include "balancing/power/F303PowerTrace.hpp"
+#include "main.h"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing/power/F303Clock.hpp"
 #include "balancing/power/F303IrqGuard.hpp"
 #include <cstdint>
 #include <limits>
+
+// 投入診断。SWDでシンボル名から読み出すため外部リンケージにする。
+balancing::power::F303PowerTrace balancing_f303_trace{};
 
 namespace {
 using balancing::power::Application;
@@ -215,6 +220,7 @@ extern "C" void balancing_f303_poll(void) {
     }
     CycleInput input{};
     bool adcFailed = false;
+    std::uint16_t unsafePins = 0;
     {
         // Cortex-M4単一コアでPriority 1以上のIRQ更新とスナップショットを排他する。
         balancing::power::BasepriGuard guard;
@@ -232,6 +238,7 @@ extern "C" void balancing_f303_poll(void) {
         input.pendingTicks = ticks;
         input.nowUs = now;
         input.adc = {valid && stamp <= now, vbat, drive, imon, stamp};
+        unsafePins = gpio.unsafePins;
         input.estopOk = gpio.estopOk;
         // OFF中もADC異常をFAULTへ遷移させ、自動起動意図を破棄する。
         input.hardwareFault = gpio.hardwareFault || adcFailed;
@@ -244,6 +251,24 @@ extern "C" void balancing_f303_poll(void) {
     balancing::power::runF303CanCycle(*application, canPort, input, result,
         applyBoard, canCommitAllowed, forceOff, &applied);
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied);
+    {
+        // 記録だけを行う。出力・状態の判定には使わない。
+        using namespace balancing::power;
+        const auto& power = result.cycle.power;
+        const unsigned flags = (power.prechargeRequested ? TracePrecharge : 0) |
+            (power.mainRequested ? TraceMain : 0) |
+            (power.state == PowerState::Fault ? TraceFault : 0) |
+            (result.cycle.completed ? TraceCompleted : 0) |
+            (input.estopOk ? TraceEstopOk : 0) | (input.hardwareFault ? TraceHardwareFault : 0) |
+            (input.shutdownPending ? TraceShutdownPending : 0) |
+            (input.pendingTicks > 1 ? TraceLateTick : 0);
+        const unsigned unsafe = ((unsafePins & TPS_FLT_T_N_Pin) ? TraceTpsT : 0) |
+            ((unsafePins & TPS_FLT_I_N_Pin) ? TraceTpsI : 0) |
+            ((unsafePins & ESTOP_OK_Pin) ? TraceEstop : 0);
+        balancing_f303_trace.push({input.adc.batteryCount, input.adc.driveBusCount,
+            input.adc.currentCount, static_cast<std::uint8_t>(flags),
+            static_cast<std::uint8_t>(unsafe)});
+    }
     // 異常を状態機械へ伝え、物理OFF適用を確認してからのみ計測を再開。
     // 復旧してもFAULTは保持。新しい有効観測と明示ONが別途必要。
     bool recoverAdc = false;
