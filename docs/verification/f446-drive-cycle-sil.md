@@ -71,3 +71,29 @@ TODO: T-F446-03/04/08〜11、T-CTRL-11。基準: master `8629cf1ebf3bc66246f7963
 両ケースとも他のセンサ・モータRX/TX終端・操作・制御周期を維持。期限到達時に新規非ゼロ指令なし、RS06 Type4 4軸とC620 0x200ゼロ1件を模擬送信終端まで確認。復旧後もFAULTを保持し自動ARMしない。電源報告は周期の20us前に採取されるため最後の周期だけ20us短縮して期限ちょうどに合わせた。IMUは姿勢供給境界の模擬であり、50ms鮮度評価を模擬側で実装しており、BNO055実機の取得/新規性検証ではない（実装の鮮度判定は別のIMU単体試験で確認）。電源期限は実製品PowerBoardServiceを経由。
 
 CTest 81/81（bac38e5e08b54de2）、通常/UBSan全件PASS（786ec183a7c64625）、CubeIDE設定25/25、CAN監査19/19。仕様参照532件、Doxygen生成（既知の日本語翻訳警告）・diff check合格。新規2ケースをCMakeと通常/UBSanホスト実行器へ登録。製品ソース変更なしのためARMビルドは再実行していない。物理通信・停止・WCETは未実施。実機用パラメータと運転許可を変更しない。
+
+## 2026-12-13：非線形プラントと実フレームの閉ループSIL
+
+Refs #27 / PR #190（4自由度ホストプラント）。既存 `test_f446_can1_runtime.cpp` のホストApplication・DriveRuntimeExecution・MotorFramePlan・CanTxScheduler・CanPort・模擬HALレジスタを使用。製品ソース、実機設定、保護条件を変更しない。送信許可を人工設定で作る既存ホスト専用DriveSil経路であり、実機の非ゼロ出力経路を有効化したものではない。
+
+`tests/sil/NonlinearCanPeer.hpp` は外部モータ役。Type3/4を正常完了させると各RS06のRunning/Resetを更新し、完了したType1のCAN IDからトルクを、標準0x200のpayloadから左右電流を独立に復号する。未搭載C620 ID3/4はゼロを検査。Previewの数値をプラントに直接渡さない。CAN1 250Hz / CAN2 500Hz、模擬送信完了後の保持と人工3/2tick遅延を用いて4自由度プラントへ入力する。RS06 Type2角度・速度・トルク・温度、C620 0x201/0x202 エンコーダ・RPM・電流の量子化報告を受信FIFOへ戻し、実装のIRQ・復号・MotorService・推定経路を通す。IMUは理想姿勢を既存の姿勢取得境界へ注入、電源は人工POWER_STATUS、速度操作は既存CAN Remote入力。実CAN配線、実機IMU、F303現物、物理通信時間・仲裁・負荷・エラー率の測定ではない。
+
+固定300mm、初期脚角/Pitch各3°、K_300候補（Q位置300/R各4）、脚PD 800N/m・40Ns/m、RS06比1.5/人工12Nm、C620人工0.5Nm/A・6A/19.2比。fixture値は `tools/generate_nonlinear_can_fixture.py` で既存CAD候補から生成し、`tests/sil/nonlinear_can_fixture.inc` に保持する（C++ビルド時にSciPy不要、再生成には既存設計依存）。実機校正・限界ではない。左右対称、符号を戻したトルクを平均、仮想車輪座標、ばね候補補助、摩擦・接地衝突・3Dなし。機体完成後の値の採用には別途検証が必要。
+
+| モード | 運転条件 | 結果 |
+|---|---|---|
+| --drive-sil-nonlinear | ばねなし、16秒、前後±0.25m/s、停止中15N×200ms外力、最後にE-STOP | 完走、FAULT、4軸Type4＋2軸ゼロ電流配送 |
+| --drive-sil-nonlinear-gas | ばねあり、同条件 | 同上 |
+| --drive-sil-nonlinear-tx | 3秒走行中（速度0.273362m/s）にC620完了喪失。RX継続 | 6ms人工期限でFAULT、未完了電流非配送、中止終端後ゼロ配送、4軸停止は独立完了 |
+| --drive-sil-nonlinear-rx | 3秒走行中にC620 DLC7破損報告 | InterlockLost、FAULT、停止/ゼロ配送 |
+
+正常運転各8000tickでType1 16000件（各軸4000）、0x200 8000件。各周期の件数・未使用軸ゼロ、全軸Enable/Stop、故障後の自動再ARMなしを検査。故障後は物理運動を積分せず停止フレーム配送を検証する。実機の停止距離や駆動遮断時間の保証ではない。
+
+| ばね | 最大脚長偏差 [mm] | 最大RS06トルク [Nm] | 最大角偏差 [deg] | 前進/後退平均 [m/s] | 最終脚長 [mm] |
+|---|---:|---:|---:|---:|---:|
+| なし | 4.07149 | 6.85173 | 4.47888 | 0.250211 / -0.250214 | 299.99391 |
+| あり | 4.36894 | 8.07562 | 4.47829 | 0.250240 / -0.250226 | 300.00592 |
+
+最大脚長観測誤差0.041mm未満、最大伸縮速度観測誤差0.000163m/s、車輪位置誤差約1µm（仮想座標）。初回TX異常試験は最終drainだけで停止4件を数えたため失敗したが、CAN1は既に独立完了していた。異常直前の軸別停止件数との差分で厳密に1件ずつ確認するよう修正した。安全期限や製品コードを変更していない。
+
+再現: `python3 tools/generate_nonlinear_can_fixture.py --check`、`cmake -S . -B build/can-nonlinear -DCMAKE_BUILD_TYPE=Debug`、`cmake --build build/can-nonlinear -j 8`、`ctest --test-dir build/can-nonlinear --output-on-failure`。4モードを通常/UBSanホスト実行器とCTestへ登録。通常・UBSanとも全114件合格（c8e03e9afc95467d / 58d92013d7b245df）、fixture再生成一致。UBSanはC/C++フラグ -fsanitize=undefined -fno-sanitize-recover=all と実行ファイルのリンク -fsanitize=undefined を指定した別CMakeビルドで実施。実機書込み・駆動・マージなし。

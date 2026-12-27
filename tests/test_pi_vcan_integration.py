@@ -31,7 +31,7 @@ def preflight():
         raise RuntimeError("test must run unprivileged inside isolated namespace")
 
 
-def run(directory):
+def run(directory, physical=False):
     preflight()
     import rclpy
     from ament_index_python.packages import get_package_prefix
@@ -60,13 +60,20 @@ def run(directory):
     try:
         ns = f"/balancing_vcan_{os.getpid()}"
         common = ["--ros-args", "-r", f"__ns:={ns}"]
-        start("balancing_can", "balancing_can_receive", common + [
-            "-p", "enable_operation_test:=true", "-p", "status_max_age_ms:=1200",
-            "-p", "response_max_age_ms:=1000", "-p", "enable_motion_test:=true",
+        # 同じ人工対向局で隔離候補経路と型付き実送信経路を別々に試験。
+        # physical=Trueでもpreflight済みのvcanだけを使用し、物理CANは開かない。
+        mode_args = ([
+            "-p", f"operation_can_interface:={INTERFACE}", "-p", "physical_motion_verified:=true",
+            "-p", "physical_motion_max_speed_mps:=1.0", "-p", "physical_motion_max_yaw_rad_s:=2.0",
+            "-p", "physical_motion_max_age_ms:=100"] if physical else [
+            "-p", "enable_operation_test:=true", "-p", "enable_motion_test:=true",
             "-p", "motion_test_max_speed_mps:=1.0", "-p", "motion_test_max_yaw_rad_s:=2.0"])
+        start("balancing_can", "balancing_can_receive", common + mode_args + [
+            "-p", "status_max_age_ms:=1200", "-p", "response_max_age_ms:=1000"])
         # 候補を本物のSocketCAN senderにつなぐのはこの隔離テストだけ。
         # loopback=trueにより別RAW socketで送信を観測する。
-        for direction in ("receiver", "sender"):
+        directions = ("receiver",) if physical else ("receiver", "sender")
+        for direction in directions:
             args = common + ["-r", f"__node:=bus_{direction}",
                              "-p", f"interface:={INTERFACE}", "-p", "enable_can_fd:=false"]
             if direction == "receiver":
@@ -119,7 +126,7 @@ def run(directory):
                 pump()
 
         # Lifecycleは実際のサービスでconfigure/activate。起動しただけでは送受信しない。
-        for direction in ("receiver", "sender"):
+        for direction in directions:
             lifecycle = node.create_client(ChangeState, f"bus_{direction}/change_state")
             until(lifecycle.service_is_ready, "lifecycle discovery", 12)
             for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
@@ -131,10 +138,12 @@ def run(directory):
             node.destroy_client(lifecycle)
 
         until(lambda: client.service_is_ready() and node.count_publishers("from_can_bus") > 0
-              and node.count_subscribers("operation_frame_candidate") > 0
+              and (physical or node.count_subscribers("operation_frame_candidate") > 0)
               and velocity.get_subscription_count() == 1
-              and node.count_publishers("motion_frame_candidate") == 1
+              and node.count_publishers("motion_frame_candidate") == (0 if physical else 1)
               and all(k in latest for k in ("power", "robot")), "ROS discovery", 12)
+        if physical:
+            assert node.count_publishers("operation_frame_candidate") == 0
         # graph発見直後の経路確立待ち。既存の鮮度・応答期限は変えない。
         drain(1.0)
 
@@ -224,7 +233,16 @@ def run(directory):
         assert len(bus_frames) == before
         print("PASS no response / stale status / no automatic CAN retransmission", flush=True)
 
-        # 速度候補はROSで観測するだけ。senderのremapは操作専用のまま。
+        if physical:
+            report(2, 3, 1, 60)
+            rid = operation(q.CLEAR_FAULT, 0x0880C404)
+            send(0x08804C06, struct.pack(">HHBBBB", rid, 4, 0, 0, 0, 0))
+            result(q.CLEAR_FAULT, rid, OperationResult.MATCHED)
+            report(2, 0, 1, 61)
+            rid = operation(q.SELECT_SOURCE, 0x0880C405, source=0)
+            send(0x08804C06, struct.pack(">HHBBBB", rid, 5, 0, 0, 0, 0))
+            result(q.SELECT_SOURCE, rid, OperationResult.MATCHED)
+        # 人工試験は速度候補のみ。物理用途の分岐では実SocketCAN送信を隔離vcanで観測。
         def twist(speed=0.0, yaw=0.0, age_ns=0, frame_id="base_link", other=0.0):
             m = TwistStamped()
             sec, ns = divmod(time.time_ns() - age_ns, 10**9)
@@ -236,22 +254,28 @@ def run(directory):
             return m
 
         def reject(m):
-            count = len(motion_frames)
+            observed = bus_frames if physical else motion_frames
+            count = len(observed)
             velocity.publish(m)
             drain()
-            assert len(motion_frames) == count, "unexpected motion candidate"
+            assert len(observed) == count, "unexpected motion output"
 
         def accept(m):
-            count = len(motion_frames)
+            observed = bus_frames if physical else motion_frames
+            count = len(observed)
             velocity.publish(m)
-            until(lambda: len(motion_frames) > count, "motion candidate")
-            f = motion_frames[-1]
-            assert f.id == 0x0880C401 and f.is_extended and f.dlc == 8
-            assert not f.is_rtr and not f.is_error
-            assert f.header.stamp == m.header.stamp
-            assert bytes(f.data) == struct.pack(">ff", m.twist.linear.x, m.twist.angular.z)
+            until(lambda: len(observed) > count, "motion output")
+            payload = struct.pack(">ff", m.twist.linear.x, m.twist.angular.z)
+            if physical:
+                assert observed[-1] == (0x0880C401 | socket.CAN_EFF_FLAG, payload)
+            else:
+                f = motion_frames[-1]
+                assert f.id == 0x0880C401 and f.is_extended and f.dlc == 8
+                assert not f.is_rtr and not f.is_error
+                assert f.header.stamp == m.header.stamp
+                assert bytes(f.data) == payload
             drain()
-            assert len(motion_frames) == count + 1
+            assert len(observed) == count + 1
 
         before = len(bus_frames)
         reject(twist())
@@ -275,8 +299,12 @@ def run(directory):
         accept(twist(-0.5, 1.0))
         until(lambda: not latest["power"].fresh and not latest["robot"].fresh, "motion status expiry")
         reject(twist())
-        assert len(bus_frames) == before, "motion test must not transmit on vcan"
-        print("PASS ROS cmd_vel -> motion candidate; stale/invalid rejected; no CAN transmission", flush=True)
+        if physical:
+            assert len(bus_frames) == before + 4
+            print("PASS typed operation and bounded motion -> direct vcan; no raw candidate sender or retry", flush=True)
+        else:
+            assert len(bus_frames) == before, "motion test must not transmit on vcan"
+            print("PASS ROS cmd_vel -> motion candidate; stale/invalid rejected; no CAN transmission", flush=True)
     finally:
         if bus is not None:
             bus.close()
@@ -290,6 +318,172 @@ def run(directory):
             log.seek(0)
             print(log.read()[-2500:])
             log.close()
+
+
+def run_stop_only(directory, power_bench=False):
+    """停止専用またはF303単体の送信経路を隔離vcanで検証。物理CANは開かない。"""
+    preflight()
+    import rclpy
+    from ament_index_python.packages import get_package_prefix
+    from balancing_interfaces.srv import Operate
+    from balancing_interfaces.msg import OperationResult, PowerStatus, RobotStatus
+    from can_msgs.msg import Frame
+    from lifecycle_msgs.srv import ChangeState
+    from lifecycle_msgs.msg import Transition
+    from rclpy.qos import QoSProfile, ReliabilityPolicy
+    from test_pi_ros_receive import peer_config, stop
+    peer_config()
+    # 同一プロセスで停止専用と単体電源試験を順に実行しても旧graphを混ぜない。
+    mode = "power_bench" if power_bench else "stop_only"
+    ns = f"/balancing_{mode}_{os.getpid()}"
+    executable = Path(get_package_prefix("balancing_can")) / "lib/balancing_can/balancing_can_receive"
+    node = bus = proc = receiver = None
+    with (directory / "stop-only.log").open("w+") as log, \
+            (directory / "receiver.log").open("w+") as rx_log:
+        try:
+            proc = subprocess.Popen([str(executable), "--ros-args", "-r", f"__ns:={ns}",
+                                     *(["-p", f"operation_can_interface:={INTERFACE}",
+                                        "-p", "power_bench_only:=true"] if power_bench else
+                                       ["-p", f"stop_can_interface:={INTERFACE}"])],
+                                    stdout=log, stderr=subprocess.STDOUT)
+            # 人工応答も実vcanからカーネルstamp付き受信経路へ流す。
+            rx_exe = Path(get_package_prefix("ros2_socketcan")) / "lib/ros2_socketcan/socket_can_receiver_node_exe"
+            receiver = subprocess.Popen([str(rx_exe), "--ros-args", "-r", f"__ns:={ns}",
+                                         "-r", "__node:=bus_receiver", "-p", f"interface:={INTERFACE}",
+                                         "-p", "enable_can_fd:=false", "-p", "use_bus_time:=true",
+                                         "-p", "warn_on_receive_timeout:=false"],
+                                        stdout=rx_log, stderr=subprocess.STDOUT)
+            rclpy.init()
+            node = rclpy.create_node("test_stop", namespace=ns)
+            client = node.create_client(Operate, "robot/operate")
+            latest, results, raw = {}, [], []
+            observers = [node.create_subscription(PowerStatus, "power/status", lambda m: latest.update(power=m), 10),
+                         node.create_subscription(RobotStatus, "robot/status", lambda m: latest.update(robot=m), 10),
+                         node.create_subscription(Frame, "from_can_bus", raw.append,
+                                                  QoSProfile(depth=64, reliability=ReliabilityPolicy.BEST_EFFORT))]
+            sub = node.create_subscription(OperationResult, "robot/operation_result", results.append, 10)
+            bus = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+            bus.bind((INTERFACE,))
+            bus.setblocking(False)
+            frames = []
+
+            def pump():
+                assert proc.poll() is None and receiver.poll() is None
+                rclpy.spin_once(node, timeout_sec=0.01)
+                while True:
+                    try:
+                        i, n, d = struct.unpack("=IB3x8s", bus.recv(16))
+                    except BlockingIOError:
+                        break
+                    frames.append((i, d[:n]))
+
+            def until(condition, timeout=5):
+                end = time.monotonic() + timeout
+                while not condition():
+                    assert time.monotonic() < end, (frames, results)
+                    pump()
+
+            def drain(seconds=0.15):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end:
+                    pump()
+
+            def call(op, source=0):
+                f = client.call_async(Operate.Request(operation=op, source=source))
+                until(f.done)
+                return f.result()
+
+            def receive(identifier, payload):
+                before = len(raw)
+                stamp = time.time_ns()
+                ident = identifier | socket.CAN_EFF_FLAG
+                assert bus.send(struct.pack("=IB3x8s", ident, len(payload), payload.ljust(8, b"\0"))) == 16
+                until(lambda: any(f.id == identifier and bytes(f.data[:f.dlc]) == payload for f in raw[before:]))
+                received = next(f for f in raw[before:] if f.id == identifier and bytes(f.data[:f.dlc]) == payload)
+                assert stamp // 1000 * 1000 <= received.header.stamp.sec * 10**9 + received.header.stamp.nanosec <= time.time_ns()
+
+            lifecycle = node.create_client(ChangeState, "bus_receiver/change_state")
+            until(lifecycle.service_is_ready, 12)
+            for transition in (Transition.TRANSITION_CONFIGURE, Transition.TRANSITION_ACTIVATE):
+                req = ChangeState.Request()
+                req.transition.id = transition
+                future = lifecycle.call_async(req)
+                until(future.done)
+                assert future.result().success
+            node.destroy_client(lifecycle)
+            until(lambda: client.service_is_ready() and node.count_publishers("from_can_bus") == 1
+                  and sub.get_publisher_count() > 0 and all(k in latest for k in ("power", "robot")), 12)
+            drain(1.0)
+            assert node.count_publishers("operation_frame_candidate") == 0
+            assert node.count_publishers("motion_frame_candidate") == 0
+            assert node.count_subscribers("cmd_vel") == 0
+            q = Operate.Request
+            for op in (q.POWER_ON, q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE, 255):
+                assert call(op).submission == Operate.Response.REJECTED
+            assert call(q.POWER_OFF, 1).submission == Operate.Response.REJECTED
+            drain()
+            assert not frames
+            if power_bench:
+                # F303の状態だけで明示ONを受理。応答と状態は別。
+                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 1, 0))
+                until(lambda: latest["power"].fresh and latest["power"].sequence == 1)
+                res = call(q.POWER_ON)
+                assert res.submission == Operate.Response.SUBMITTED
+                until(lambda: len(frames) == 1)
+                assert frames[0] == (0x0840C801 | socket.CAN_EFF_FLAG, struct.pack(">H", res.request_id))
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                receive(0x08408C04, struct.pack(">HHBBBB", res.request_id, 1, 0, 2, 0, 0))
+                until(lambda: any(m.request_id == res.request_id and m.completion == OperationResult.MATCHED for m in results))
+                # 受理応答だけでONにしない。新規状態報告を待つ。
+                until(lambda: not latest["power"].fresh)
+                assert latest["power"].state == PowerStatus.OFF
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                # F446報告が一度でもあれば単体構成とみなさない。鮮度失効後も拒否。
+                receive(0x0CC04C01, struct.pack(">BBHHH", 0, 1, 0, 0, 0))
+                until(lambda: latest["robot"].has_sample)
+                until(lambda: not latest["robot"].fresh)
+                receive(0x0840BC03, struct.pack(">BBHHH", 0, 0, 0, 2, 0))
+                until(lambda: latest["power"].fresh and latest["power"].sequence == 2)
+                assert call(q.POWER_ON).submission == Operate.Response.REJECTED
+                for op in (q.ARM, q.CLEAR_FAULT, q.SELECT_SOURCE):
+                    assert call(op).submission == Operate.Response.REJECTED
+                drain()
+                assert len(frames) == 1
+                frames.clear()
+            # 状態報告が不明でも停止は許可し、結果と状態成立は区別する。
+            for op, ident, response, reg in ((q.POWER_OFF, 0x0440C802, 0x08408C04, 2),
+                                              (q.DISARM, 0x0480C403, 0x08804C06, 3)):
+                before = len(frames)
+                res = call(op)
+                assert res.submission == Operate.Response.SUBMITTED
+                until(lambda: len(frames) > before)
+                assert frames[before:] == [(ident | socket.CAN_EFF_FLAG, struct.pack(">H", res.request_id))]
+                receive(response, struct.pack(">HHBBBB", res.request_id, reg, 0, 3, 0, 0))
+                until(lambda: any(m.request_id == res.request_id and m.operation == op
+                                  and m.completion == OperationResult.MATCHED for m in results))
+                drain()
+                assert len(frames) == before + 1
+            res = call(q.EMERGENCY_STOP)
+            assert res.submission == Operate.Response.SUBMITTED_UNTRACKED
+            expected_count = 3
+            until(lambda: len(frames) == expected_count)
+            assert frames[-1] == (0x0004FC01 | socket.CAN_EFF_FLAG, b"")
+            drain()
+            assert len(frames) == expected_count
+            print("PASS F303-only operation / robot observation blocks ON / exact stops" if power_bench else
+                  "PASS stop-only service -> direct SocketCAN / exact replies / no drive frames", flush=True)
+        finally:
+            if bus is not None:
+                bus.close()
+            if node is not None:
+                node.destroy_node()
+            if rclpy.ok():
+                rclpy.shutdown()
+            stop(receiver)
+            stop(proc)
+            for output in (log, rx_log):
+                output.seek(0)
+                print(output.read()[-2000:])
 
 
 if __name__ == "__main__":
@@ -320,4 +514,19 @@ if __name__ == "__main__":
     from test_pi_ros_operation import run as run_ros_operation
     with tempfile.TemporaryDirectory(prefix="balancing-ros-operation-") as directory:
         run_ros_operation(Path(directory))
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-stop-only-") as directory:
+        run_stop_only(Path(directory))
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-operation-") as directory:
+        run(Path(directory), physical=True)
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-power-bench-") as directory:
+        run_stop_only(Path(directory), power_bench=True)
+    from test_pi_physical_web_vcan import run as run_physical_web
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-web-") as directory:
+        run_physical_web(Path(directory))
+    from test_pi_six_axis_monitor_vcan import run as run_six_axis_monitor
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-six-axis-monitor-") as directory:
+        run_six_axis_monitor(Path(directory))
+    from test_pi_physical_web_motion_vcan import run as run_physical_web_motion
+    with tempfile.TemporaryDirectory(prefix="balancing-vcan-physical-web-motion-") as directory:
+        run_physical_web_motion(Path(directory))
     print("VCAN integration PASS")

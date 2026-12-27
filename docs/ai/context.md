@@ -77,6 +77,23 @@ commit_policy:
   source_comment_focus: [algorithm_reason, invariants, units, rejection_conditions, safety_boundary]
   test_comment_focus: [fixture_purpose, boundary_rationale, expected_failure]
   exception: "If technically inseparable, justify mixed files in PR body"
+pr_policy:
+  authority: docs/development/github-governance.md
+  agent_rules: AGENTS.md
+  max_open_repository_prs: 3
+  count_drafts: true
+  check_open_prs_before: [session_start, resume, create_pr]
+  check_open_prs_after: [consolidation, session_end]
+  reuse_existing_pr_for: [same_feature, bugfix, regression_test, documentation, review_fix]
+  new_pr_requires_independent_review_scope: true
+  default_base: master
+  stacked_pr_requires_documented_dependency: true
+  at_limit: reuse_or_consolidate_before_new_work
+  over_limit_requires_user_approval: true
+  listing_unavailable: do_not_create_pr
+  consolidation_requires: [latest_remote_head, ancestor_or_verified_equivalence, target_mapping, evidence, remote_push, close_only_verified_duplicates]
+  preserve_source_branches_until_master_integration_and_no_dependents: true
+  master_merge_requires_explicit_user_approval: true
 status_vocabulary:
   - PASS
   - FAIL

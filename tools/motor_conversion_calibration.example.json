@@ -1,0 +1,118 @@
+{
+  "left_wheel": {
+    "conditions": "",
+    "max_error_nm": null,
+    "fit": [
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      }
+    ],
+    "validation": [
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      }
+    ]
+  },
+  "right_wheel": {
+    "conditions": "",
+    "max_error_nm": null,
+    "fit": [
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      }
+    ],
+    "validation": [
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      },
+      {
+        "command_raw": null,
+        "wheel_torque_nm": null,
+        "evidence": ""
+      }
+    ]
+  }
+}

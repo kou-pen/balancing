@@ -236,6 +236,61 @@ void testJointRangesInCalibratedCoordinates()
     assert(estimator.checkJointRanges(input)==R::Unverified);
 }
 
+void testMechanismEnvelope()
+{
+    // 人工包絡。4次元直積の衝突確認・停止距離の実測は行っていない。
+    auto cfg=fixtureConfig();
+    for(auto& leg:cfg.legs){
+        leg.model=LegGeometryModel::CadSixbarCandidate;
+        leg.geometryVerified=true;
+        leg.motor.drivingTeeth=1;leg.motor.drivenTeeth=2;
+        leg.motor.direction={1,-1};
+    }
+    cfg.jointRanges=std::array<JointRange,4>{{{-2,2,true},{-2,2,true},{-2,2,true},{-2,2,true}}};
+    cfg.mechanism={{.25f,.25f,.25f,.25f},{1,1,1,1},1500,true};
+    using S=MechanismSafety;
+    MotorFeedbackSnapshot input{};input.sampledAtUs=8000;fillLegs(input,7000);
+    for(auto& a:input.rs06){a.latest->report.angleRad=0;a.latest->report.velocityRadPerSec=0;}
+    StateEstimator est{cfg,ControlDomain::Physical};
+    assert(est.hasMechanismEnvelope()&&est.checkMechanismSafety(input)==S::Safe);
+    assert(StateEstimator{cfg}.checkMechanismSafety(input)==S::Unverified);
+    auto bad=cfg;bad.mechanism.verified=false;
+    assert((StateEstimator{bad,ControlDomain::Physical}.checkMechanismSafety(input)==S::Unverified));
+    bad=cfg;bad.jointRanges.reset();
+    assert((!StateEstimator{bad,ControlDomain::Physical}.hasMechanismEnvelope()));
+    bad=cfg;bad.mechanism.stopTravelRad[3]=2.f;
+    assert((!StateEstimator{bad,ControlDomain::Physical}.hasMechanismEnvelope()));
+    bad=cfg;bad.mechanism.stopTravelRad[0]=std::numeric_limits<float>::quiet_NaN();
+    assert((!StateEstimator{bad,ControlDomain::Physical}.hasMechanismEnvelope()));
+    bad=cfg;bad.mechanism.maxJointSpeedRadS[3]=0;
+    assert((!StateEstimator{bad,ControlDomain::Physical}.hasMechanismEnvelope()));
+    bad=cfg;bad.legs[1].geometryVerified=false;
+    assert((!StateEstimator{bad,ControlDomain::Physical}.hasMechanismEnvelope()));
+    // 両端の等号を拒否。減速比・逆方向も校正後の座標で判定する。
+    input.rs06[1].latest->report.angleRad=3.5f;
+    assert(est.checkMechanismSafety(input)==S::Unsafe);
+    input.rs06[1].latest->report.angleRad=-3.5f;
+    assert(est.checkMechanismSafety(input)==S::Unsafe);
+    input.rs06[1].latest->report.angleRad=3.49f;
+    assert(est.checkMechanismSafety(input)==S::Safe);
+    input.rs06[1].latest->report.velocityRadPerSec=-2.f;
+    assert(est.checkMechanismSafety(input)==S::Safe);
+    input.rs06[1].latest->report.velocityRadPerSec=-2.01f;
+    assert(est.checkMechanismSafety(input)==S::Unsafe);
+    input.rs06[1].latest->report.velocityRadPerSec=0;
+    input.rs06[3].latest->receivedAtUs=6499;
+    assert(est.checkMechanismSafety(input)==S::Unverified);
+    input.rs06[3].latest->receivedAtUs=6500;
+    assert(est.checkMechanismSafety(input)==S::Safe);
+    input.rs06[3].latest->receivedAtUs=8001;
+    assert(est.checkMechanismSafety(input)==S::Unverified);
+    input.rs06[3].latest->receivedAtUs=7000;
+    input.rs06[3].latest->report.velocityRadPerSec=std::numeric_limits<float>::infinity();
+    assert(est.checkMechanismSafety(input)==S::Unverified);
+    input.rs06[1].latest->report.angleRad=3.5f;
+    assert(est.checkMechanismSafety(input)==S::Unsafe); // 別軸欠測でも既知逸脱を優先
+}
+
 void testInvalidInputDoesNotProducePartialSnapshot()
 {
     StateEstimator estimator{fixtureConfig()};
@@ -337,6 +392,7 @@ int main()
 {
     testSixAxisAndImuOneTick();
     testJointRangesInCalibratedCoordinates();
+    testMechanismEnvelope();
     testInvalidInputDoesNotProducePartialSnapshot();
     testStaleWheelBoundaryAndImuRecovery();
     std::puts("PASS: StateEstimator IMU + 6 motors, C11 math, time stamps and failure isolation");

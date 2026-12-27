@@ -156,6 +156,12 @@ def run(directory, board_executable=None):
             else:
                 launch.send_signal(signal.SIGINT)
             assert launch.wait(timeout=20) == 0
+            # launchの終了コード0だけでは子プロセスの例外を検出できない。
+            # Webのsignal終了とfinallyの競合を個別に検査する。
+            logs[0].seek(0)
+            output = logs[0].read()
+            assert "[INFO] [monitor-6]: process has finished cleanly" in output, output[-6000:]
+            assert "rcl_shutdown already called" not in output, output[-6000:]
             end = time.monotonic() + 5
             managed = {"socket_can_receiver", "socket_can_motion_sender", "socket_can_operation_sender",
                        "balancing_can_receive", "balancing_web_monitor", "twist_mux"}

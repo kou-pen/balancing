@@ -2,6 +2,10 @@
 
 2026-12-08。ユーザー指示：全体レビューはGeminiに依頼する。実機パラメータ・校正前の独立レビュー用入口。本書はレビュー結果でも実機運転許可でもない。実装レビュー基準はmasterの `6df06b664d95cf29aea7e98734199c83e4ccae7d`（#151統合後）。レビュー実施時には対象の `git rev-parse HEAD` を記録し、この基準以降に差分がある場合は対象範囲を明示する。
 
+## 最新のレビュー対象（2026-12-13）
+
+**[実機移行前・最新統合系列の独立レビュー依頼](prehardware-review-refresh-20261213.md)** を現在の入口とする。旧統合版からPR #220までの現行コードと認定・未接続の境界を照合する。[旧統合版レビュー依頼](prehardware-review-20261213.md) および以下のPR #182や初回レビューは過去の記録であり、最新対象ではない。
+
 ## レビュー対応後の入口
 
 Geminiの初回レビューに対する対応履歴と残件の暫定棚卸しは[指摘対応表](gemini-review-status.md)を参照。以下は初回レビュー時点の入口・範囲を基礎とし、最新の証拠は対応表と現行コードで確認する。
@@ -14,10 +18,10 @@ CAD六節リンク候補、LQR設計Web、ゲイン補間、ガスばね補償�
 
 | 入口 | 確認事項 |
 |---|---|
-| [Web設計モデル](../design/simulation-web.md) | 質量配分、慣性行列、座標・入力符号、平衡点、離散化 |
-| [ゲインスケジュール](../design/gain-scheduling-web.md) | 近似誤差指標、float32、脚指令保持、遅延評価、P1との境界 |
-| [軽量化方針](../design/f446-computation-optimization.md) | 幾何式、LUT精度、計測と推定の区別 |
-| [統合候補と最新試験](../design/sixbar-integration-candidate.md) | 通常LegKinematics/StateEstimatorでの明示モデル選択、fixtureOnly維持、ARM診断、閉ループSIL、DWT独立ELF |
+| [Web設計モデル](../research/simulation-web.md) | 質量配分、慣性行列、座標・入力符号、平衡点、離散化 |
+| [ゲインスケジュール](../research/gain-scheduling-web.md) | 近似誤差指標、float32、脚指令保持、遅延評価、P1との境界 |
+| [軽量化方針](../research/f446-computation-optimization.md) | 幾何式、LUT精度、計測と推定の区別 |
+| [統合候補と最新試験](../research/sixbar-integration-candidate.md) | 通常LegKinematics/StateEstimatorでの明示モデル選択、fixtureOnly維持、ARM診断、閉ループSIL、DWT独立ELF |
 
 設定・校正の実施順、設定先、記録欄、数値設定だけでは解決しない残件は[実機設定・校正の作業順](../development/physical-calibration-plan.md)に集約した。実機の各欄は未測定。
 

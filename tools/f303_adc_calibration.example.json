@@ -1,0 +1,119 @@
+{
+  "battery": {
+    "minCount": null,
+    "maxCount": null,
+    "max_abs_error": null,
+    "fit": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ],
+    "validation": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ]
+  },
+  "driveBus": {
+    "minCount": null,
+    "maxCount": null,
+    "max_abs_error": null,
+    "fit": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ],
+    "validation": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ]
+  },
+  "current": {
+    "minCount": null,
+    "maxCount": null,
+    "max_abs_error": null,
+    "fit": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ],
+    "validation": [
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      },
+      {
+        "count": null,
+        "reference": null,
+        "evidence": ""
+      }
+    ]
+  }
+}

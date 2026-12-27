@@ -1,4 +1,4 @@
-"""BOARD-PI-001: 通常は受信監視。隔離試験だけ送信を含む一括起動。"""
+"""BOARD-PI-001: 通常は受信監視。明示停止モードまたは隔離試験を分離して起動。"""
 import json
 import os
 import subprocess
@@ -8,6 +8,7 @@ from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, EmitEvent, LogInfo, OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, UnsetEnvironmentVariable, SetLaunchConfiguration
 from balancing_web.motor_feedback import BenchSelection
+from balancing_web.manual_input_test import PhysicalMotionLimits
 from launch.conditions import IfCondition, UnlessCondition
 from launch.event_handler import BaseEventHandler
 from launch.events import Shutdown, matches_action
@@ -24,6 +25,13 @@ def generate_launch_description():
     namespace = LaunchConfiguration("namespace")
     shutdown_requested = False
     test_mode = LaunchConfiguration("isolated_operation_test")
+    stop_mode = LaunchConfiguration("physical_stop_only")
+    operation_mode = LaunchConfiguration("physical_operation")
+    power_bench = LaunchConfiguration("physical_power_bench")
+    physical_motion = LaunchConfiguration("physical_motion_verified")
+    physical_web = LaunchConfiguration("physical_web_operation")
+    web_motion = LaunchConfiguration("physical_web_motion")
+    bench_estop_if = LaunchConfiguration("bench_estop_can_interface")
     # 同じ起動引数をCANとWebへ渡し、表示と照合の期限を揃える。
     age_names = ("status_max_age_ms", "observation_max_age_ms", "response_max_age_ms")
     age_params = {name: ParameterValue(LaunchConfiguration(name), value_type=int) for name in age_names}
@@ -36,9 +44,52 @@ def generate_launch_description():
 
     def configure_bench(context):
         selection = BenchSelection.from_strings(*(LaunchConfiguration(n).perform(context) for n in bench_names))
-        if selection is not None and IfCondition(test_mode).evaluate(context):
+        if selection is not None and (IfCondition(test_mode).evaluate(context) or IfCondition(stop_mode).evaluate(context) or IfCondition(operation_mode).evaluate(context) or IfCondition(power_bench).evaluate(context)):
             raise RuntimeError("bench monitor is incompatible with operation test")
-        return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters)]
+        stop_if = bench_estop_if.perform(context)
+        if stop_if:
+            motor_if = LaunchConfiguration("can_interface").perform(context)
+            if (selection is None or not motor_if or LaunchConfiguration("web_host").perform(context) != "127.0.0.1"
+                    or IfCondition(physical_web).evaluate(context) or IfCondition(web_motion).evaluate(context)
+                    or any(IfCondition(mode).evaluate(context) for mode in (test_mode, stop_mode, operation_mode, power_bench, physical_motion))):
+                raise RuntimeError("bench ESTOP requires explicit bench observation and loopback only")
+            if (selection.motor == "rs06") == (motor_if == stop_if):
+                raise RuntimeError("bench ESTOP CAN2 must differ from RS06 CAN1 and match C620 CAN2")
+        return [SetLaunchConfiguration("monitor_rx_filters", selection.filters() if selection else normal_filters),
+                SetLaunchConfiguration("bench_estop_enabled", "true" if stop_if else "false")]
+
+    def configure_stop(context):
+        stop = IfCondition(stop_mode).evaluate(context)
+        operate = IfCondition(operation_mode).evaluate(context)
+        test = IfCondition(test_mode).evaluate(context)
+        bench = IfCondition(power_bench).evaluate(context)
+        if sum((stop, operate, test, bench)) > 1:
+            raise RuntimeError("physical operation, power bench, stop-only and isolated test are exclusive")
+        if IfCondition(physical_motion).evaluate(context) and not operate:
+            raise RuntimeError("physical motion requires physical operation mode")
+        interface = LaunchConfiguration("can_interface").perform(context)
+        if (stop or operate or bench) and not interface:
+            raise RuntimeError("physical operation requires an explicit CAN interface")
+        web = IfCondition(physical_web).evaluate(context)
+        # 操作サービスの明示起動だけではWeb操作を公開しない。独立opt-inとloopbackを必須とする。
+        if web and (not (stop or operate or bench) or test or LaunchConfiguration("web_host").perform(context) != "127.0.0.1"):
+            raise RuntimeError("physical Web operation requires an explicit physical mode and loopback HTTP")
+        motion = IfCondition(web_motion).evaluate(context)
+        timeout = 0.0
+        if motion:
+            if not (web and operate and IfCondition(physical_motion).evaluate(context)):
+                raise RuntimeError("physical Web motion requires explicit robot Web operation and verified motion")
+            limits = PhysicalMotionLimits(
+                float(LaunchConfiguration("physical_motion_max_speed_mps").perform(context)),
+                float(LaunchConfiguration("physical_motion_max_yaw_rad_s").perform(context)),
+                int(LaunchConfiguration("physical_motion_max_age_ms").perform(context)))
+            timeout = limits.age_ms / 1000
+        bench_stop = bool(bench_estop_if.perform(context))
+        return [SetLaunchConfiguration("physical_web_mux_timeout_s", str(timeout)),
+                SetLaunchConfiguration("stop_can_interface", bench_estop_if.perform(context) if bench_stop else interface if stop else ""),
+                SetLaunchConfiguration("operation_can_interface", interface if (operate or bench) else ""),
+                SetLaunchConfiguration("physical_web_scope", "bench_estop" if bench_stop else "power" if bench else "stop" if stop else "robot"),
+                SetLaunchConfiguration("read_only_web", "false" if (test or web or bench_stop) else "true")]
 
     def check_test_environment(context):
         # 送信を伴う起動は非特権の隔離vcanだけ。物理CANへ設定を流用しない。
@@ -99,6 +150,16 @@ def generate_launch_description():
                                "--enable-input-test", "--enable-input-ros-test"],
                     output="screen", sigterm_timeout="12", sigkill_timeout="3",
                     on_exit=[stop_all("Web test monitor exited")])
+    physical_web_node = Node(package="balancing_web", executable="monitor", namespace=namespace,
+                    arguments=["--host", "127.0.0.1", "--port", LaunchConfiguration("web_port"),
+                               "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, *bench_args,
+                               "--physical-operation-scope", LaunchConfiguration("physical_web_scope"),
+                               "--physical-web-motion", web_motion,
+                               "--physical-motion-max-speed-mps", LaunchConfiguration("physical_motion_max_speed_mps"),
+                               "--physical-motion-max-yaw-rad-s", LaunchConfiguration("physical_motion_max_yaw_rad_s"),
+                               "--physical-motion-max-age-ms", LaunchConfiguration("physical_motion_max_age_ms")],
+                    output="screen", sigterm_timeout="12", sigkill_timeout="3",
+                    on_exit=[stop_all("Physical Web monitor exited")])
     active = set()
 
     def transport_active(context, label):
@@ -109,6 +170,9 @@ def generate_launch_description():
         active.add(label)
         if IfCondition(test_mode).evaluate(context) and active == {"receiver", "motion", "operation"}:
             return [test_web]
+        # 実機操作は既存の直接SocketCANサービスへ委譲するため、受信端点のみ必要。
+        if (IfCondition(physical_web).evaluate(context) or bench_estop_if.perform(context)) and label == "receiver":
+            return [physical_web_node]
         return []
 
     transport = [receiver, *senders]
@@ -158,6 +222,22 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("isolated_operation_test", default_value="false", choices=["false", "true"],
                               description="Artificial full-path test in isolated vcan namespace only"),
+        DeclareLaunchArgument("physical_stop_only", default_value="false", choices=["false", "true"],
+                              description="Explicit stop-only ROS service; no drive commands or Web operation"),
+        DeclareLaunchArgument("physical_operation", default_value="false", choices=["false", "true"],
+                              description="Explicit typed physical CAN operation service; no raw sender"),
+        DeclareLaunchArgument("physical_power_bench", default_value="false", choices=["false", "true"],
+                              description="Explicit F303-only bench; physically isolate all drive hardware"),
+        DeclareLaunchArgument("physical_web_operation", default_value="false", choices=["false", "true"],
+                              description="Explicit loopback-only typed Web operation"),
+        DeclareLaunchArgument("physical_web_motion", default_value="false", choices=["false", "true"],
+                              description="Explicit manual Web motion; requires verified motion bounds"),
+        DeclareLaunchArgument("physical_motion_verified", default_value="false", choices=["false", "true"]),
+        DeclareLaunchArgument("physical_motion_max_speed_mps", default_value="0.0"),
+        DeclareLaunchArgument("physical_motion_max_yaw_rad_s", default_value="0.0"),
+        DeclareLaunchArgument("physical_motion_max_age_ms", default_value="0"),
+        DeclareLaunchArgument("bench_estop_can_interface", default_value="",
+                              description="Explicit bench CAN2 ESTOP only; loopback HTTP, no start"),
         DeclareLaunchArgument("bench_motor", default_value="off", choices=["off", "c620", "rs06"]),
         *[DeclareLaunchArgument(name, default_value="") for name in bench_names[1:]],
         DeclareLaunchArgument("can_interface", default_value="",
@@ -181,12 +261,21 @@ def generate_launch_description():
                                'mode="peer";connect/endpoints=[];listen/endpoints=["tcp/127.0.0.1:0"];'
                                'scouting/multicast/enabled=true;scouting/multicast/interface="127.0.0.1"'),
         OpaqueFunction(function=configure_bench),
+        OpaqueFunction(function=configure_stop),
         OpaqueFunction(function=check_test_environment),
         *handlers, *transport,
         Node(package="balancing_can", executable="balancing_can_receive",
              namespace=namespace, parameters=[{
                  **age_params,
                  "enable_operation_test": ParameterValue(test_mode, value_type=bool),
+                 "stop_can_interface": ParameterValue(LaunchConfiguration("stop_can_interface"), value_type=str),
+                 "bench_estop_only": ParameterValue(LaunchConfiguration("bench_estop_enabled"), value_type=bool),
+                 "operation_can_interface": ParameterValue(LaunchConfiguration("operation_can_interface"), value_type=str),
+                 "power_bench_only": ParameterValue(power_bench, value_type=bool),
+                 "physical_motion_verified": ParameterValue(physical_motion, value_type=bool),
+                 "physical_motion_max_speed_mps": ParameterValue(LaunchConfiguration("physical_motion_max_speed_mps"), value_type=float),
+                 "physical_motion_max_yaw_rad_s": ParameterValue(LaunchConfiguration("physical_motion_max_yaw_rad_s"), value_type=float),
+                 "physical_motion_max_age_ms": ParameterValue(LaunchConfiguration("physical_motion_max_age_ms"), value_type=int),
                  "enable_motion_test": ParameterValue(test_mode, value_type=bool),
                  # 人工試験用固定値。実機用上限ではない。
                  "motion_test_max_speed_mps": 1.0,
@@ -194,7 +283,7 @@ def generate_launch_description():
              }],
              output="screen", on_exit=[stop_all("CAN receiver exited")]),
         Node(package="balancing_web", executable="monitor", namespace=namespace,
-             condition=UnlessCondition(test_mode),
+             condition=IfCondition(LaunchConfiguration("read_only_web")),
              arguments=["--host", LaunchConfiguration("web_host"),
                         "--port", LaunchConfiguration("web_port"),
                         "--bag-dir", LaunchConfiguration("bag_dir"), *age_args, *bench_args],
@@ -206,4 +295,12 @@ def generate_launch_description():
                              "config" / "manual_twist_mux.yaml")],
              remappings=[("cmd_vel_out", "cmd_vel")], output="screen",
              on_exit=[stop_all("test mux exited")]),
+        # 認定済み通信期限を使用。人工試験のtimeoutを実機へ流用しない。
+        Node(package="twist_mux", executable="twist_mux", name="twist_mux", namespace=namespace,
+             condition=IfCondition(web_motion),
+             parameters=[str(Path(get_package_share_directory("balancing_bringup")) /
+                             "config" / "manual_twist_mux.yaml"),
+                         {"topics.manual.timeout": ParameterValue(LaunchConfiguration("physical_web_mux_timeout_s"), value_type=float)}],
+             remappings=[("cmd_vel_out", "cmd_vel")], output="screen",
+             on_exit=[stop_all("physical manual mux exited")]),
     ])

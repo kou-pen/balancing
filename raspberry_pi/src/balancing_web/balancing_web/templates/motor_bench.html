@@ -3,7 +3,11 @@
 <title>単軸モータ監視</title><link rel="stylesheet" href="/static/monitor.css"><script src="/static/motor_bench.js" defer></script></head>
 <body><main>
 <header><div><p class="eyebrow">BALANCING / BENCH</p><h1>単軸モータ監視</h1><p id="selection">対象確認中</p></div><span id="connection" role="status">未接続</span></header>
+{% if bench_estop %}
+{% include "bench_estop.html" %}
+{% else %}
 <p>受信専用。回転・停止指令は送信しません。表示は物理停止や安全性の証明ではありません。</p>
+{% endif %}
 <p><a href="/">機体モニター・rosbag2記録へ</a>（記録では from_can_bus を選択）</p>
 <h2>最新の受信値</h2>
 <section class="measurements" id="motor-values"></section>

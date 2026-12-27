@@ -239,11 +239,13 @@ const opResults = document.getElementById("op-results");
 const opError = document.getElementById("op-error");
 const stopOps = [2,4,7];
 let opToken = null, opEnabled = false, opReady = false, opPending = false, opBusy = 0, opEpoch = 0;
+let opScope = null, opAllowed = [];
 function opUpdateButtons() {
   for (const button of opButtons) {
     const stop = stopOps.includes(Number(button.dataset.op));
     // 停止は他のHTTP要求や状態更新待ちで妨げない。サーバ側が受付を判定する。
-    button.disabled = !opEnabled || !opToken || (!stop && (!opReady || opBusy > 0 || opPending));
+    button.hidden = !opAllowed.includes(Number(button.dataset.op));
+    button.disabled = button.hidden || !opEnabled || !opToken || (!stop && (!opReady || opBusy > 0 || opPending));
   }
 }
 async function opPoll() {
@@ -255,10 +257,16 @@ async function opPoll() {
         opPanel.hidden = !data.enabled;
         if (!data.enabled) { opEnabled=false; opToken=null; opUpdateButtons(); return; }
         opEnabled = data.enabled;
+        opScope = data.scope;
+        opAllowed = Array.isArray(data.allowed_operations) ? data.allowed_operations : [];
+        const titles = {test:"操作試験（実機未接続）", robot:"実機操作", power:"F303単体電源操作", stop:"実機停止専用", bench_estop:"試運転CAN非常停止専用"};
+        document.getElementById("op-heading").textContent = titles[opScope] || "操作モード不明";
+        document.getElementById("monitor-mode").textContent = opScope === "test" ? "状態監視・人工操作試験" : "状態監視・明示実機操作（loopback限定）";
+        document.getElementById("op-scope").textContent = opScope === "power" ? "駆動機器を物理的に切り離したF303単体試験専用。" : opScope === "test" ? "人工試験専用。" : "物理非常停止を併用してください。速度操作は別途明示設定した場合のみ有効です。";
         opToken = data.token;
         opReady = data.enabled && data.ready;
         opPending = data.operations.some(r=>["queued","calling","submitted"].includes(r.phase));
-        opStatus.textContent = opReady ? "試験サービス接続中" : "試験サービス未確認";
+        opStatus.textContent = opReady ? "操作サービス接続中" : "操作サービス未確認";
         opResults.replaceChildren();
         for (const r of [...data.operations].reverse()) {
           const names = ["","POWER ON","POWER OFF","ARM","DISARM","CLEAR FAULT","SELECT SOURCE","ESTOP"];
@@ -272,7 +280,7 @@ async function opPoll() {
         }
       }
     } catch (_) {
-      if (epoch === opEpoch) { opReady=false; opStatus.textContent="試験サービス未確認"; }
+      if (epoch === opEpoch) { opReady=false; opStatus.textContent="操作サービス未確認"; }
     }
     opUpdateButtons();
   }
@@ -281,7 +289,14 @@ async function opPoll() {
 for (const button of opButtons) button.addEventListener("click", async ()=>{
   if (button.disabled || !opToken) return;
   const operation = Number(button.dataset.op), source = Number(button.dataset.source ?? 0);
-  if (!stopOps.includes(operation) && !window.confirm(button.textContent + " の試験要求を送信しますか？")) return;
+  if (!stopOps.includes(operation) && !window.confirm(button.textContent + (opScope === "test" ? " の試験要求を送信しますか？" : " の実機操作要求を送信しますか？"))) return;
+  // 別操作を選んだ時点で、待機中のARMは無効にする。古い確認で後からARMしない。
+  cancelArmWait("");
+  if (inputPhysical && operation === 3) { beginArmWait(); return; }
+  if (inputPhysical && (stopOps.includes(operation) || operation === 6)) releaseInput();
+  await submitOperation(operation,source);
+});
+async function submitOperation(operation,source) {
   ++opEpoch; ++opBusy; opUpdateButtons(); opError.textContent="";
   try {
     await bagFetch("/api/operation/submit",{method:"POST",
@@ -289,10 +304,10 @@ for (const button of opButtons) button.addEventListener("click", async ()=>{
       body:JSON.stringify({operation,source})});
   } catch (_) { opError.textContent="受付結果未確認または拒否。自動再送しません。"; }
   finally { opReady=false; --opBusy; opUpdateButtons(); }
-});
+}
 opPoll();
 
-// 実機非接続のUI試験。押下中だけ新しいサンプルを送り、解放・画面離脱で停止する。
+// 手動入力。人工試験・明示実機モードとも、押下中のみ新規入力、解放・離脱で破棄。
 const inputPanel = document.getElementById("manual-input-test");
 const inputHold = document.getElementById("input-hold");
 const inputForward = document.getElementById("input-forward");
@@ -301,6 +316,34 @@ const inputStatus = document.getElementById("input-status");
 const inputValue = document.getElementById("input-value");
 let inputToken = null, inputSession = null, inputHeld = false, inputGeneration = 0;
 let inputSequence = 0, inputReady = false, inputOpening = false, inputDisabled = false;
+let inputPhysical = false;
+// 実機のARMはF446が新規の中立入力の継続を要求する。確認画面とARMボタンの操作中は
+// 入力を送れないので、確認を先に済ませ、入力ボタンを押している間に一度だけ送信する。
+// 時間は画面操作用。中立の成立とARM可否の最終判定はF446が行う。
+const armStatus = document.getElementById("arm-status");
+const armWaitMs = 10000, armNeutralMs = 1000;
+let armDeadline = null, armNeutralSince = null, armTimer = null;
+function cancelArmWait(message) {
+  if (armDeadline === null) return;
+  clearTimeout(armTimer);
+  armDeadline = null; armNeutralSince = null;
+  armStatus.textContent = message;
+}
+function beginArmWait() {
+  armDeadline = performance.now()+armWaitMs;
+  armNeutralSince = null;
+  armTimer = setTimeout(()=>cancelArmWait("ARM待機の時間切れ。ARMは送信していません。"),armWaitMs);
+  armStatus.textContent = "ARM待機中：10秒以内に下の入力ボタンを押し続けてください。中立を送信してからARMします。離すと取り消します。";
+}
+function advanceArmWait() {
+  // 受理された中立入力の直後だけ呼ぶ。押下の継続は呼出側が確認済み。
+  const now = performance.now();
+  if (armNeutralSince === null) armNeutralSince = now;
+  if (now-armNeutralSince < armNeutralMs || now >= armDeadline) return;
+  if (!opEnabled || !opToken || !opReady || opBusy > 0 || opPending) return;
+  cancelArmWait("ARMを送信しました。結果は操作履歴で確認してください。");
+  submitOperation(3,0);
+}
 for (const axis of [inputForward,inputTurn]) {
   axis.addEventListener("input",()=> {
     document.getElementById(axis.id+"-value").textContent = Number(axis.value).toFixed(2);
@@ -328,6 +371,8 @@ function resetInputAxes() {
 }
 function releaseInput() {
   ++inputGeneration;
+  // 確認画面を閉じた後の遅いblurでは取り消さず、有効だった入力が途切れた場合だけ取り消す。
+  if (inputHeld) cancelArmWait("入力が途切れたためARMを取り消しました（解放または通信遅延）。ARMからやり直してください。");
   inputHeld = false;
   const session = inputSession, token = inputToken;
   inputSession = null;
@@ -337,20 +382,25 @@ function releaseInput() {
 async function sendInput(generation,session,token) {
   if (!inputHeld || generation !== inputGeneration || document.hidden) return;
   const started = performance.now();
+  // ARM待機中は軸を操作しても中立だけを送る。
+  if (armDeadline !== null) resetInputAxes();
   try {
     await inputPost("update",{session,sequence:++inputSequence,
-      forward:Number(inputForward.value),turn:Number(inputTurn.value)},token);
+      forward:inputPhysical && inputSequence === 1 ? 0 : Number(inputForward.value),
+      turn:inputPhysical && inputSequence === 1 ? 0 : Number(inputTurn.value)},token);
   } catch (_) {
     if (generation === inputGeneration) releaseInput();
     return;
   }
   if (inputHeld && generation === inputGeneration) {
+    if (armDeadline !== null) advanceArmWait();
     // RTTを毎回60msに加算しない。要求の重複送信も行わない。
     setTimeout(()=>sendInput(generation,session,token),Math.max(0,60-(performance.now()-started)));
   }
 }
 async function beginInput() {
   if (!inputReady || inputOpening || inputHeld || document.hidden || !inputToken) return;
+  if (inputPhysical) resetInputAxes();
   inputHeld = true;
   inputOpening = true;
   const generation = ++inputGeneration, token = inputToken;
@@ -377,6 +427,15 @@ for (const event of ["pointerup","pointercancel","lostpointercapture"]) {
   inputHold.addEventListener(event,releaseInput);
 }
 inputHold.addEventListener("keydown",event=>{
+  // マウス押下中・Space長押し中でも矢印キーで正規化入力を調整できる。
+  if (inputPhysical && inputHeld && ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(event.code)) {
+    event.preventDefault();
+    const axis = ["ArrowUp","ArrowDown"].includes(event.code) ? inputForward : inputTurn;
+    const delta = ["ArrowUp","ArrowRight"].includes(event.code) ? .05 : -.05;
+    axis.value = Math.max(-1,Math.min(1,Number(axis.value)+delta)).toFixed(2);
+    document.getElementById(axis.id+"-value").textContent = Number(axis.value).toFixed(2);
+    return;
+  }
   if (event.code !== "Space" && event.code !== "Enter") return;
   event.preventDefault();
   if (!event.repeat) beginInput();
@@ -386,8 +445,10 @@ inputHold.addEventListener("keyup",event=>{
 });
 inputHold.addEventListener("blur",releaseInput);
 window.addEventListener("blur",releaseInput);
-window.addEventListener("pagehide",releaseInput);
-document.addEventListener("visibilitychange",()=>{ if (document.hidden) releaseInput(); });
+window.addEventListener("pagehide",()=>{ releaseInput(); cancelArmWait("画面を離れたためARMを取り消しました。"); });
+document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) { releaseInput(); cancelArmWait("画面を離れたためARMを取り消しました。"); }
+});
 async function inputPoll() {
   const generation = inputGeneration;
   const sent = performance.now();
@@ -398,10 +459,17 @@ async function inputPoll() {
     inputPanel.hidden = !data.enabled;
     if (!data.enabled) { inputDisabled=true; inputReady=false; inputToken=null; inputHold.disabled=true; return; }
     inputToken = data.token;
+    inputPhysical = data.scope === "physical";
+    if (inputPhysical) {
+      document.getElementById("input-heading").textContent = "実機手動速度入力";
+      document.getElementById("input-description").textContent = "中立から開始し、押下中のみ入力。矢印キーで調整。解放・離脱・停止操作で入力を破棄します。物理停止の代替ではありません。";
+      document.getElementById("input-limits").textContent = "認定上限：前後 ±"+data.speed_mps+" m/s、旋回 ±"+data.yaw_rad_s+" rad/s、入力期限 "+data.age_ms+" ms";
+      inputHold.textContent = "押している間だけ手動入力";
+    }
     inputReady = data.enabled && !document.hidden;
     inputHold.disabled = !inputReady;
     if (inputSession && !data.active) releaseInput();
-    inputStatus.textContent = data.active ? "試験セッション有効" : "入力なし";
+    inputStatus.textContent = data.active ? (inputPhysical ? "手動入力セッション有効" : "試験セッション有効") : "入力なし";
     inputValue.textContent = data.value ? "前後 "+data.value.forward.toFixed(2)
       +" / 旋回 "+data.value.turn.toFixed(2)+" / #"+data.value.sequence : "—";
   } catch (_) {

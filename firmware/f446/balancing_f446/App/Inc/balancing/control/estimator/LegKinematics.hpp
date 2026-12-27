@@ -42,6 +42,7 @@ struct LegKinematicsConfig {
     LegMotorTransform motor{};
     LegFixtureGeometry fixture{};
     LegGeometryModel model{LegGeometryModel::Fixture}; ///< 既存動作を既定に維持
+    bool geometryVerified{false}; ///< 実機CAD・組立分岐・座標の照合結果。数学fixtureには適用しない
 };
 
 struct LegEstimate {

@@ -369,8 +369,8 @@ bool stepYaw(YawPiState& state, const YawPiGains& gains,
 
 } // namespace balance_math
 
-BalanceControl::BalanceControl(const BalanceControlConfig& config) noexcept
-    : config_{config},
+BalanceControl::BalanceControl(const BalanceControlConfig& config,ControlDomain domain) noexcept
+    : config_{config}, domain_{domain},
       positionRefConfigValid_{
           std::isfinite(config_.lqr.max_position_error_m) &&
           config_.lqr.max_position_error_m > 0.0f &&
@@ -390,10 +390,11 @@ BalanceControl::BalanceControl(const BalanceControlConfig& config) noexcept
 bool BalanceControl::initialize(const ControlSnapshot& snapshot) noexcept
 {
     reset();
-    // 装着済みなのに計算モデルが未検証なら、ARM前の初期化を拒否する。
-    // 未装着では関数やverifiedの値に関係なく従来の計算を維持する。
-    const auto& gas = config_.gasCylinder;
-    if (gas.installed && (!gas.verified || !gas.evaluate)) {
+    // 構築時の形式検査は計算開始後だけでなくARM前にも適用する。
+    // 上位がmodelVerifiedを誤ってtrueにしても、無効ゲイン等で
+    // RS06有効化セッションを開始させない。未装着ばねの扱いは従来通り。
+    // 起動時の用途と推定値の由来が異なる場合、目標を捕捉しない。
+    if (!configValid_ || snapshot.fixtureOnly!=(domain_==ControlDomain::Fixture)) {
         return false;
     }
     const auto measured = legFeedback(snapshot);
@@ -438,7 +439,8 @@ std::optional<float> BalanceControl::advancePositionReference(
 std::optional<BalanceControlOutput> BalanceControl::compute(
     const ControlSnapshot& snapshot, const BalanceReference& reference) noexcept
 {
-    if (!configValid_ || !legReference_.valid || snapshot.elapsed.count() <= 0) {
+    if (!configValid_ || !legReference_.valid || snapshot.elapsed.count() <= 0 ||
+        snapshot.fixtureOnly!=(domain_==ControlDomain::Fixture)) {
         reset();
         return std::nullopt;
     }
@@ -528,7 +530,7 @@ std::optional<BalanceControlOutput> BalanceControl::compute(
         joints, {leftNm, rightNm},
         balance.wheel_total_nm, yaw.delta_nm,
         base.saturated || yaw.saturated,
-        yaw.integral_frozen, true
+        yaw.integral_frozen, domain_==ControlDomain::Fixture
     };
 }
 

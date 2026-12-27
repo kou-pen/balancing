@@ -183,6 +183,57 @@ int main(int argc,char** argv){
         std::cout<<"PASS F303 logic-only CAN status, ON rejection, stop and ADC error\n";
         return 0;
     }
+    if(argc==2 && std::string(argv[1])=="power-bench"){
+        using namespace balancing::protocol;
+        // 人工の校正/閾値とGPIOレジスタ。実基板・負荷には接続しない。
+        resetFixture();activeFixture=true;
+        auto cfg=powerBenchConfig();
+        CHECK(cfg.application.controller.manualStartOnly && !cfg.application.powerPinsVerified);
+        cfg.application={{true,1.0F,2000,10000,3000,3000,1000,5000},
+            {true,{0,4095,0.125F,0},{0,4095,0.125F,0},{0,4095,0.25F,-10},
+             40,52,40,54,10,2000,3000},ResetCause::AbnormalOrUnknown,true};
+        cfg.canEnabled=true;cfg.txDeadlineMs=5;cfg.watchdog={true,true,32,124};
+        cfg.batteryResetFlags=RCC_CSR_PORRSTF|RCC_CSR_PINRSTF;
+        cfg=powerBenchConfig(cfg);
+        rcc.CSR=*cfg.batteryResetFlags;
+        ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
+        activeTimer=&timer;
+        balancing_f303_capture_reset_flags();
+        CHECK(startF303Runtime(cfg,&adc,&timer,&can));
+        auto step=[&](std::uint16_t bus=384){
+            ++tick;DWT->CYCCNT+=72000;
+            for(unsigned i=0;i<3;++i) if(pendingTx&(1u<<i)) terminalTx|=3u<<(i*8);
+            pendingTx=0;
+            dma[0]=40;dma[1]=384;dma[2]=bus;
+            HAL_ADC_ConvHalfCpltCallback(&adc);
+            HAL_TIM_PeriodElapsedCallback(&timer);balancing_f303_poll();
+        };
+        auto request=[&](PowerRequestKind kind,std::uint16_t id){
+            fifo.push_back(*encodePowerRequest({NodeId::Pi,kind,id}));
+        };
+        for(unsigned i=0;i<10;++i){step(0);CHECK((b.ODR&enables)==0);}
+        CHECK(called("watchdog") && called("refresh"));
+        request(PowerRequestKind::On,1);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
+        step();step();step();CHECK((b.ODR&enables)==enables);
+        step();CHECK((b.ODR&enables)==GPIO_PIN_6);
+        step();step();step();CHECK((b.ODR&enables)==GPIO_PIN_6);
+        // ON報告はBUS CHECK完了後。物理導通を証明する試験ではない。
+        for(unsigned i=0;i<110;++i)step();
+        CHECK(std::any_of(sent.begin(),sent.end(),[](const auto& f){
+            const auto s=decodePowerStatus(f);return s&&s->state==WirePowerState::On;
+        }));
+        b.IDR &= ~GPIO_PIN_7;step();CHECK((b.ODR&enables)==0);
+        b.IDR |= GPIO_PIN_7;
+        for(unsigned i=0;i<10;++i){step();CHECK((b.ODR&enables)==0);}
+        request(PowerRequestKind::On,2);step();CHECK((b.ODR&enables)==GPIO_PIN_5);
+        request(PowerRequestKind::Off,3);step();CHECK((b.ODR&enables)==0);
+        for(unsigned i=0;i<10;++i){step();CHECK((b.ODR&enables)==0);}
+        request(PowerRequestKind::On,4);step();CHECK((b.ODR&enables)==GPIO_PIN_5);
+        HAL_ADC_ErrorCallback(&adc);CHECK((b.ODR&enables)==0);
+        step();step();CHECK((b.ODR&enables)==0);
+        std::cout<<"PASS F303 manual power bench full sequence, no automatic start/restart, OFF and ADC fault\n";
+        return 0;
+    }
     if(argc==2 && std::string(argv[1])=="active"){
         using namespace balancing::protocol;
         // 全値は既存SILの人工fixture。製品設定は空のまま。

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "raspberry_pi/src/balancing_web"))
-from balancing_web.manual_input_test import ManualInputTest
+from balancing_web.manual_input_test import ManualInputTest, PhysicalMotionLimits
 
 
 class TestManualInput(unittest.TestCase):
@@ -87,6 +87,58 @@ class TestManualInput(unittest.TestCase):
             self.input.update(key, 1, 2, 0)
         self.now = .25
         self.assertFalse(self.input.snapshot()["active"])
+
+
+class TestPhysicalInput(unittest.TestCase):
+    def test_explicit_limits_and_scaling(self):
+        for args in ((0, 1, 100), (1, float("inf"), 100), (1, 1, 0),
+                     (True, 1, 100), (1, 1, True), (1e40, 1, 100)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                PhysicalMotionLimits(*args)
+        limits = PhysicalMotionLimits(.8, 1.6, 150)
+        self.assertEqual(limits.scale(.5, -.25), (.4, -.4))
+
+    def test_neutral_loss_stop_and_no_replay(self):
+        clock = [0.]
+        allowed = [True]
+        samples = []
+        session = PhysicalMotionLimits(.8, 1.6, 150).input_session(lambda: allowed[0], lambda: clock[0])
+        key = session.open()
+        with self.assertRaises(ValueError):
+            session.update(key, 1, 1, 0)
+        session.update(key, 1, 0, 0)
+        session.update(key, 2, .5, -.25)
+        session.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(samples[-1][1:], (.5, -.25))
+        session.update(key, 3, .6, .3)
+        allowed[0] = False
+        session.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(samples[-1][1:], (0., 0.))
+        self.assertFalse(session.snapshot()["active"])
+        allowed[0] = True
+        with self.assertRaises(ValueError):
+            session.update(key, 4, .1, 0)
+        new = session.open()
+        session.update(new, 1, 0, 0)
+        session.update(new, 2, .1, 0)
+        session.cancel()
+        session.publish_pending(lambda *v: samples.append(v))
+        session.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 3)
+        self.assertEqual(samples[-1][1:], (0., 0.))
+
+    def test_approved_age_caps_session_and_pending(self):
+        clock = [0.]
+        samples = []
+        session = PhysicalMotionLimits(.8, 1.6, 80).input_session(lambda: True, lambda: clock[0])
+        key = session.open()
+        session.update(key, 1, 0, 0)
+        session.update(key, 2, .1, 0)
+        clock[0] = .08
+        session.publish_pending(lambda *v: samples.append(v))
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(samples[-1][1:], (0., 0.))
+        self.assertFalse(session.snapshot()["active"])
 
 
 if __name__ == "__main__":
