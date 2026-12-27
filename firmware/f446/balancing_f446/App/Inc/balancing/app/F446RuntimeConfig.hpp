@@ -93,6 +93,12 @@ constexpr F446RuntimeConfig usbBenchRuntimeConfig() noexcept
     c.application.communication = {100000, 100000, 200000, 10, 10000, 4, 0xC000, false};
     // 途絶100ms、中立保持500ms、1m/s・1rad/s、中立幅0.1、変化率1/s。
     c.application.operatorConfig = {100000, 500000, 1.0f, 1.0f, 0.1f, 0.1f, 1.0f, 1.0f, true};
+    // 状態表示（DISARMED、ARMING、BALANCING、FAULTの順）。緑点灯、青点滅、青点灯、赤点滅。
+    // ブザーは鳴らさない。出力ピンは起動時に結合する。
+    c.application.indicator = {{{{false, true, false, 0, 0},
+                                 {false, false, true, 0, 250000},
+                                 {false, false, true, 0, 0},
+                                 {true, false, false, 0, 250000}}}, true};
     return c;
 }
 inline constexpr F446RuntimeConfig productionRuntimeConfig = usbBenchRuntimeConfig();

@@ -605,7 +605,15 @@ bool balancing_app_init(void)
     if (balancing::applicationCan2Link()) return true;
     const auto& config=balancing::productionRuntimeConfig;
     if (!balancing::validRuntimeConnections(config)) return false;
+#if defined(BALANCING_F446_USB_BENCH) && (defined(__arm__) || defined(__thumb__))
+    // 試験用のみRGBを結合する。3色はHighで点灯を実基板で確認済み。ブザーは未結合。
+    auto profile=config.application;
+    profile.indicatorOutput=balancing::makeF446IndicatorOutput({true,true,true,true},true);
+    profile.indicatorOutput.pins[3]={};
+    return balancing::application.init(profile,config.selfDefinedCan2);
+#else
     return balancing::application.init(config.application,config.selfDefinedCan2);
+#endif
 }
 
 /* タイマ番号をCAN回収前に記録。主ループからだけ呼ぶ。 */
