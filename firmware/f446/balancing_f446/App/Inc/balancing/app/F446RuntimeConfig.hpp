@@ -66,8 +66,35 @@ struct F446RuntimeConfig {
     PhysicalDriveOutputConfig output{};
 };
 
+#ifdef BALANCING_F446_USB_BENCH
+/** @brief DualSense接続確認専用。駆動・CAN指令・IWDG・IMUは未設定のまま。
+ * @warning 値は公開情報に基づく未実測の候補。製品設定へ転記しない。
+ * VBUSは基板のTPS2553が常時供給するため、切替え関数は何もしない。
+ * @spec{PROTO-PS5-001}
+ */
+constexpr F446RuntimeConfig usbBenchRuntimeConfig() noexcept
+{
+    F446RuntimeConfig c{};
+    auto& hid = c.application.usb.hid;
+    hid.reportId = 0x01;
+    hid.length = 64;
+    hid.forward = HidAxis{2, 0, 128, 255, true, 1.0f};
+    hid.yaw = HidAxis{3, 0, 128, 255, true, 1.0f}; // 左旋回が正。右スティック左(0)を正にする
+    hid.options = HidButton{9, 0x20};
+    hid.circle = HidButton{8, 0x40};
+    hid.verified = true;
+    c.application.usb.reportTimeoutUs = 100000;
+    c.application.usb.armHoldUs = 1000000;
+    c.application.usb.disarmHoldUs = 500000;
+    c.usbHost = {0x054C, 0x0CE6, 3, 0x84, 64, 4, 64, 100000, true};
+    c.usbBoard = {nullptr, [](void*, bool) noexcept { return true; }, 5000000, 1000000, 5, true};
+    return c;
+}
+inline constexpr F446RuntimeConfig productionRuntimeConfig = usbBenchRuntimeConfig();
+#else
 // CAD、取付、通信先、VBUS、保護期限の根拠が揃うまで空。
 inline constexpr F446RuntimeConfig productionRuntimeConfig{};
+#endif
 
 /** @brief 起動前に機能間の接続設定を照合する。HALや実機安全判定とは独立。
  * @spec{BOARD-F446-001}
