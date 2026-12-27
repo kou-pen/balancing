@@ -26,6 +26,7 @@
 - **制御要素別の補足**: [姿勢フィルタ](design/attitude-filter.md) ／ [脚運動学](design/leg-kinematics.md) ／ [固定脚長PD・Roll PD](design/leg-pd-roll.md) ／ [Yaw PI配分](design/yaw-pi.md)
 - **Raspberry Pi 個別要素**: [ROS 2型定義](design/pi-ros-interfaces.md) ／ [CAN受信ノード](design/pi-ros-receive.md) ／ [操作受付](design/pi-ros-operation.md) ／ [手動twist_mux](design/pi-manual-mux.md) ／ [Webモニター](design/pi-web-monitor.md) ／ [rosbag2記録](design/pi-web-recording.md) ／ [Web明示操作](design/pi-web-operation.md) ／ [Web手動速度入力](design/pi-web-input-test.md)
 - **オフライン設計シミュレータ・CAD物理台帳**: [物理モデル・LQR設計Web](research/simulation-web.md) ／ [ゲインスケジュール検討](research/gain-scheduling-web.md) ／ [リアルタイム非線形倒立Web](research/realtime-balance-web.md) ／ [離散線形シミュレータ](research/linear-simulation.md) ／ [六節リンク統合・感度検討](research/sixbar-integration-candidate.md) ／ [演算軽量化・LUT検討](research/f446-computation-optimization.md) ／ [物理パラメータ収集票](research/physical-parameter-survey.md) ／ [CADアセンブリ質量台帳](research/cad-assembly-masses-20261210.md) ／ [ABS脚リンク質量・慣性台帳](research/abs-leg-mass-properties-20261210.md) ／ [過去の物理パラメータ調査](research/historical-physical-parameters.md)
+- **3Dシミュレータ（未認定）**: [3D LIVE ARENA](design/spatial-live-arena.md) ／ [3D動力学・路面走行Web](design/spatial-balance-web.md)
 
 ---
 
