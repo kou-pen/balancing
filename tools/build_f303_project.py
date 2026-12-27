@@ -77,7 +77,7 @@ def verify_metadata():
     assert "balancing_f303_start(&hadc1, &htim2, &hcan)" in main
     assert "balancing_f303_poll();" in main
     assert "runF303CanCycle(*application, canPort, input, result," in bridge
-    assert "applyBoard, canCommitAllowed, forceOff, &applied)" in bridge
+    assert "applyBoard, canCommitAllowed, forceOff, &applied,\n        requestedStop);" in bridge
     startup = (PROJECT / "App/Src/balancing/power/F303Startup.cpp").read_text()
     assert "startF303Runtime(productionConfig,adc,timer,can)" in bridge
     assert "startF303Peripherals(config" in bridge

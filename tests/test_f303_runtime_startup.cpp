@@ -28,7 +28,7 @@ std::uint32_t primask{},tick{};
 std::vector<std::string> calls;
 std::string failure;
 bool dmaRunning{},timerRunning{},skipDmaStart{},activeFixture{};
-bool lateTick{},liveBusOff{};
+bool lateTick{},liveBusOff{},lateEstop{},lateTps{};
 std::optional<balancing::CanFrame> lateRx;
 std::deque<balancing::CanFrame> fifo;
 std::vector<balancing::CanFrame> sent;
@@ -48,7 +48,7 @@ void resetFixture() {
     b.IDR=GPIO_PIN_3|GPIO_PIN_4|GPIO_PIN_7;
     e.PR=0; flash.OBR=FLASH_OBR_IWDG_SW; dbg.APB1FZ=0;
     primask=tick=0; fakeDwt={}; fakeCoreDebug={}; SystemCoreClock=72000000u;
-    calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=liveBusOff=false; dma=nullptr;
+    calls.clear(); failure.clear(); dmaRunning=timerRunning=skipDmaStart=activeFixture=lateTick=liveBusOff=lateEstop=lateTps=false; dma=nullptr;
     lateRx.reset(); fifo.clear(); sent.clear(); activeTimer=nullptr; pendingTx=terminalTx=0;
     for(unsigned i=0;i<2;++i){fakeIrqEnabled[i]=true;fakeIrqPending[i]=false;}
 }
@@ -65,6 +65,8 @@ void FakeBsrr::operator=(std::uint32_t word) {
     *odr=(*odr & ~(word>>16)) | (word&0xffffu);
     // BSRR直後、IRQ排他中にもFIFO到着・TIM更新フラグは生じる。
     if(lateRx){fifo.push_back(*lateRx);lateRx.reset();}
+    if(lateEstop){b.IDR&=~GPIO_PIN_7;lateEstop=false;}
+    if(lateTps){b.IDR&=~GPIO_PIN_4;lateTps=false;}
     if(lateTick){activeTimer->flags|=TIM_FLAG_UPDATE;lateTick=false;}
 }
 void FakeBrr::operator=(std::uint32_t value) {
@@ -314,16 +316,37 @@ int main(int argc,char** argv){
         CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Fault);
         request(PowerRequestKind::On,23);for(unsigned i=0;i<400;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
-        // 出力適用の途中でOFFが届くと、適用拒否が非常停止扱いになりFAULTを報告する(現状の挙動)。
-        // 出力は両方Lowで保守側。実機の12/27のOFF後FAULTの候補。
+        // 出力適用の途中でOFFが届いても、非常停止扱いにせずOFF。
+        auto reOn=[&](std::uint16_t id){
+            request(PowerRequestKind::On,id);for(unsigned i=0;i<400;++i)step(battery);
+            CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
+        };
+        auto settle=[&]{for(unsigned i=0;i<3;++i)step(battery);CHECK((b.ODR&enables)==0);};
         lateRx=*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,9});
-        step(battery);CHECK((b.ODR&enables)==0);
-        for(unsigned i=0;i<3;++i)step(battery);
-        CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Fault);
+        step(battery);CHECK((b.ODR&enables)==0);settle();
+        CHECK(lastState()==WirePowerState::Off);
+        reOn(10);
+        // 同じ時点の物理非常停止もOFF。解除しても自動投入しない。
+        lateEstop=true;step(battery);CHECK((b.ODR&enables)==0);settle();
+        CHECK(lastState()==WirePowerState::Off);
+        b.IDR|=GPIO_PIN_7;settle();CHECK(lastState()==WirePowerState::Off);
+        reOn(11);
+        // TPS異常やCAN非常停止が重なる場合は、従来どおりFAULT。
+        lateRx=*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,12});lateTps=true;
+        step(battery);b.IDR|=GPIO_PIN_4;settle();
+        CHECK(lastState()==WirePowerState::Fault);
+        reOn(13);
+        lateRx=*encodeEmergencyStop(NodeId::Pi);
+        step(battery);settle();CHECK(lastState()==WirePowerState::Fault);
+        reOn(14);
+        lateRx=*encodeEmergencyStop(NodeId::Pi);lateEstop=true;
+        step(battery);b.IDR|=GPIO_PIN_7;settle();CHECK(lastState()==WirePowerState::Fault);
+        // 後続の記録確認用に、もう一度ONからFAULTへ。
+        reOn(15);lateRx=*encodeEmergencyStop(NodeId::Pi);step(battery);settle();
         // FAULTへ変わった周期は固定後でも残り、適用拒否(完了なし)と判別できる。
         {
             const auto& last=balancing_f303_trace.faultWindow[F303PowerTrace::kWindow-1];
-            CHECK((last.flags&TraceFault) && !(last.flags&TraceCompleted));
+            CHECK(last.flags&TraceFault);
         }
         request(PowerRequestKind::On,10);for(unsigned i=0;i<400;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
