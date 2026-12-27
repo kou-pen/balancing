@@ -1,6 +1,12 @@
 #include "balancing_app_bridge.h"
 #include "balancing/app/ApplicationObservation.hpp"
 #include "balancing/app/F446RuntimeConfig.hpp"
+#ifdef BALANCING_F446_USB_BENCH
+#include "balancing/app/BenchResetHold.hpp"
+#if defined(__arm__) || defined(__thumb__)
+#include "main.h"
+#endif
+#endif
 #include "balancing/device/ImuObservation.hpp"
 
 #include <algorithm>
@@ -186,6 +192,9 @@ public:
      * 静的オブジェクトの初期値だけを確定する。通信初期化やモータ有効化は
      * 本番配線・校正条件が決まるまで追加しない。
      */
+#ifdef BALANCING_F446_USB_BENCH
+    BenchResetHold benchReset_{};
+#endif
     bool init(const Can2ObservationProfile& profile={},bool requireCan2=false) noexcept
     {
         // 起動済みHostを別のApplicationへ暗黙再結合しない。
@@ -453,9 +462,18 @@ public:
                     if (event->connected) (void)control_->usb.connect(event->generation,event->atUs);
                     else (void)control_->usb.disconnect(event->generation,event->atUs);
                 }
-                if (const auto report=control_->usbHost.takeReport())
+                if (const auto report=control_->usbHost.takeReport()) {
                     (void)control_->usb.receive(report->token.generation,report->sequence,
                         report->data.data(),report->length,report->receivedAtUs,*now);
+#if defined(BALANCING_F446_USB_BENCH) && (defined(__arm__) || defined(__thumb__))
+                    // 机上試験専用。駆動未結合のビルドでFAULTから戻すため再起動する。
+                    // CREATE（byte 9の0x10）は公開情報に基づく割当。
+                    if (report->length==64 && report->data[0]==0x01 &&
+                        benchReset_.update(control_->sequence.state()==RobotState::Fault,
+                                           (report->data[9]&0x10)!=0,report->receivedAtUs))
+                        NVIC_SystemReset();
+#endif
+                }
                 observation_.usbHost=control_->usbHost.summary();
             }
         }
@@ -606,9 +624,9 @@ bool balancing_app_init(void)
     const auto& config=balancing::productionRuntimeConfig;
     if (!balancing::validRuntimeConnections(config)) return false;
 #if defined(BALANCING_F446_USB_BENCH) && (defined(__arm__) || defined(__thumb__))
-    // 試験用のみRGBを結合する。3色はHighで点灯を実基板で確認済み。ブザーは未結合。
+    // 試験用のみRGBを結合する。3色はLowで点灯、Highで消灯（実基板で利用者が確認）。ブザーは未結合。
     auto profile=config.application;
-    profile.indicatorOutput=balancing::makeF446IndicatorOutput({true,true,true,true},true);
+    profile.indicatorOutput=balancing::makeF446IndicatorOutput({false,false,false,true},true);
     profile.indicatorOutput.pins[3]={};
     return balancing::application.init(profile,config.selfDefinedCan2);
 #else
