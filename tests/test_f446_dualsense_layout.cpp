@@ -27,7 +27,7 @@ DualSenseHidConfig candidate()
     c.length = 64;
     // 前方（スティックを倒す＝値が小さくなる）を正にするためinverted。
     c.forward = HidAxis{kLy, 0, 128, 255, true, 1.0f};
-    c.yaw = HidAxis{kRx, 0, 128, 255, false, 1.0f};
+    c.yaw = HidAxis{kRx, 0, 128, 255, true, 1.0f};
     c.options = HidButton{kButtons2, kOptions};
     c.circle = HidButton{kButtons1, kCircle};
     c.verified = true; // 試験内の明示承認。実機設定の検証を意味しない。
@@ -64,10 +64,10 @@ int main()
     d = codec.decode(report(255, 128).data(), 64);
     assert(d && std::fabs(d->speedMps + 1.0f) < 1e-6f);
 
-    // 右スティックの左右がYaw。
-    d = codec.decode(report(128, 255).data(), 64);
-    assert(d && std::fabs(d->yawRadS - 1.0f) < 1e-6f);
+    // 右スティックの左右がYaw。左旋回が正なので、左（値0）で正、右（255）で負。
     d = codec.decode(report(128, 0).data(), 64);
+    assert(d && std::fabs(d->yawRadS - 1.0f) < 1e-6f);
+    d = codec.decode(report(128, 255).data(), 64);
     assert(d && std::fabs(d->yawRadS + 1.0f) < 1e-6f);
 
     // 実機の静止値は127〜129付近でばらつく。復号値はごく小さいが0とは限らない
