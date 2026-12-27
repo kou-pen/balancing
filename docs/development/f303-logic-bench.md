@@ -87,7 +87,7 @@ Piではphysical_power_benchを選択した場合に限り、F303単体の新鮮
 | IWDG | 100 ms公称(分周4、reload 999) | F303のLSIは30〜50 kHzで実力80〜133 ms |
 | CAN TX期限 | 10 ms | 実測根拠なし |
 
-DC-DCのみを接続した構成が対象。RS06やC620を追加すると差が2 Vを超えてFAULTになる可能性があるため、追加前に消費電流を測り閾値を再評価する。電池接続のリセット組合せは未設定のため起動状態はFAULTで、正常な観測中の明示POWER_ONで解除・投入する。ホスト試験はbalancing_f303_runtime_approved_bench_tests。実機の投入・遮断は未確認。
+DC-DCのみを接続した構成が対象。RS06やC620を追加すると差が2 Vを超えてFAULTになる可能性があるため、追加前に消費電流を測り閾値を再評価する。電源投入の起動（`RCC_CSR=0x0C800000`、POR+PIN+V18PWR。2026-12-27に実基板で1回測定）はOFF、それ以外のリセットはFAULTで始まる。どちらも明示POWER_ONまで投入しない。電源の瞬断が電源投入として記録された場合もOFFになる。ホスト試験はbalancing_f303_runtime_approved_bench_tests。実機の投入・遮断は未確認。
 
 ### 投入診断記録(2026-12-27)
 
