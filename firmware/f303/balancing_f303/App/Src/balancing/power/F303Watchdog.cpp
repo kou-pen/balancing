@@ -27,8 +27,10 @@ void F303Watchdog::captureResetFlags() noexcept {
 }
 
 ResetCause F303Watchdog::resetCause(std::optional<std::uint32_t> batteryFlags) const noexcept {
-    constexpr std::uint32_t normal = RCC_CSR_PORRSTF | RCC_CSR_PINRSTF;
-    constexpr std::uint32_t abnormal = RCC_CSR_V18PWRRSTF | RCC_CSR_OBLRSTF |
+    // V18PWRRSTFは実基板の電源投入でPORと同時に立つ（2026-12-27測定）。
+    // POR必須と完全一致は維持し、許可パターンに含めた場合だけ正常扱いにする。
+    constexpr std::uint32_t normal = RCC_CSR_PORRSTF | RCC_CSR_PINRSTF | RCC_CSR_V18PWRRSTF;
+    constexpr std::uint32_t abnormal = RCC_CSR_OBLRSTF |
         RCC_CSR_SFTRSTF | RCC_CSR_IWDGRSTF | RCC_CSR_WWDGRSTF | RCC_CSR_LPWRRSTF;
     // POR/PDRだけでバッテリー接続と電源降下を区別できるとは限らない。
     // 許可済みの実機パターンがない限り、電源投入意図を作らない。

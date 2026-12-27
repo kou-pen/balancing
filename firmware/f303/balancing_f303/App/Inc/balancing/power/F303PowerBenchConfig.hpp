@@ -47,6 +47,9 @@ constexpr F303RuntimeConfig approvedPowerBenchConfig() noexcept {
     config.txDeadlineMs = 10;
     // LSI公称40 kHz(30〜50 kHz): (999+1)x4/40 kHz = 100 ms(80〜133 ms)。
     config.watchdog = {true, true, 4, 999};
+    // 実基板の電源投入で読んだPOR+PIN+V18PWR。一致した起動はOFF、それ以外はFAULT。
+    // 単体試験は自動投入しないため、OFFでも明示ONまで出力しない。
+    config.batteryResetFlags = std::optional<std::uint32_t>{0x0C800000U};
     return powerBenchConfig(config);
 }
 
