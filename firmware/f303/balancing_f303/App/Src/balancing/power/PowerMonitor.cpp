@@ -43,7 +43,7 @@ bool PowerMonitor::validConfig(const PowerMonitorConfig& config_) noexcept {
 }
 
 PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState state,
-                                        std::uint64_t nowUs) noexcept {
+                                        std::uint64_t nowUs, bool stopRequested) noexcept {
     // Controllerが所有する状態だけを参照する。Monitor自身はFAULTを保持しない。
     const bool active = state == PowerState::Precharge || state == PowerState::On;
     const bool stateValid = active || state == PowerState::Off || state == PowerState::Fault;
@@ -86,7 +86,7 @@ PowerObservation PowerMonitor::evaluate(const PowerAdcSample& s, PowerState stat
     const bool voltageOk = out.batteryVoltageV >= config_.minBatteryV &&
         out.batteryVoltageV <= config_.maxBatteryV &&
         out.driveBusVoltageV <= config_.maxBusV &&
-        (state != PowerState::On || out.busVoltageReady);
+        (state != PowerState::On || stopRequested || out.busVoltageReady);
 
     const bool overcurrent = std::fabs(out.currentA) > config_.maxAbsCurrentA;
     bool currentOk = !overcurrent;

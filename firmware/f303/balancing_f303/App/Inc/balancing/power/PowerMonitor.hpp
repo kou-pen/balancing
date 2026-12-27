@@ -72,10 +72,12 @@ public:
      * @param state Controllerが所有する現在状態。Monitorは状態遷移しない。
      * @param nowUs 単調時計 [us]。未来、逆行、期限切れは無効。
      * @return 物理量と有効性、保護判定。バス電圧範囲判定。ハード異常は別入力。
+     * @param stopRequested CAN OFF/非常停止の周期。ON中のバス電圧下限だけを適用しない。
      * @spec{BOARD-F303-001}
      */
     PowerObservation evaluate(const PowerAdcSample& sample, PowerState state,
-                              std::uint64_t nowUs) noexcept;
+                              std::uint64_t nowUs,
+                              bool stopRequested = false) noexcept;
     /** @brief 固定校正・保護閾値の成立を起動時に検査。
      * @spec{BOARD-F303-001}
      */

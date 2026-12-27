@@ -96,7 +96,9 @@ PowerOutput PowerController::step(const PowerInputs& in, std::uint64_t nowUs) no
     }
     const bool active = stage_ == Stage::Charging || stage_ == Stage::Overlap || stage_ == Stage::BusCheck || stage_ == Stage::On;
     // ONの電圧差上限はプリチャージと独立。負荷時の正常電圧降下を推測しない。
-    const bool onDifferenceFault=stage_==Stage::On && observed &&
+    // 要求された停止の周期は、遮断で下がり始めたバス電圧を異常にしない。
+    const bool stopRequested = in.command == PowerCommand::Off || !in.estopOk;
+    const bool onDifferenceFault=!stopRequested && stage_==Stage::On && observed &&
         config_.maxOnVoltageDifferenceV>0 &&
         std::fabs(in.batteryVoltageV-in.driveBusVoltageV)>config_.maxOnVoltageDifferenceV;
     if (active && (!observed || observationGap || onDifferenceFault)) {

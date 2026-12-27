@@ -18,7 +18,10 @@ CycleResult Application::runCycle(const CycleInput& input, ApplyBoardOutput appl
     if (!seenCycle_ || input.nowUs > lastCycleUs_) lastCycleUs_ = input.nowUs;
     seenCycle_ = true;
 
-    const auto observation = monitor_.evaluate(input.adc, result.power.state, input.nowUs);
+    // CAN OFFはIRQで先に両出力を落とすため、同じ周期のバス電圧低下は想定内。
+    const bool stopRequested = !input.estopOk || input.shutdownCommand == PowerCommand::Off;
+    const auto observation = monitor_.evaluate(input.adc, result.power.state, input.nowUs,
+                                               stopRequested);
     PowerInputs in{};
     in.estopOk = input.estopOk;
     // 未検証の出力接続や分類不能なIRQ遮断では電源投入を許さない。
