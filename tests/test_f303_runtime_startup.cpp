@@ -296,6 +296,24 @@ int main(int argc,char** argv){
         CHECK(lastState()==WirePowerState::Off);
         request(PowerRequestKind::On,8);for(unsigned i=0;i<400;++i)step(battery);
         CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
+        // 実機同様、OFFの周期でバスが約38 V、下限34 V未満まで下がってもOFF。
+        for(const std::uint16_t dropped:{std::uint16_t{2470},std::uint16_t{1900}}){
+            request(PowerRequestKind::Off,20);HAL_CAN_RxFifo0MsgPendingCallback(&can);
+            step(dropped);for(unsigned i=0;i<3;++i)step(0);
+            CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Off);
+            request(PowerRequestKind::On,21);for(unsigned i=0;i<400;++i)step(battery);
+            CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
+            b.IDR&=~GPIO_PIN_7;step(dropped);for(unsigned i=0;i<3;++i)step(0);
+            CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Off);
+            b.IDR|=GPIO_PIN_7;step(0);
+            request(PowerRequestKind::On,22);for(unsigned i=0;i<400;++i)step(battery);
+            CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
+        }
+        // 停止要求のない同じ低下は、従来どおりFAULT。
+        step(2470);for(unsigned i=0;i<3;++i)step(0);
+        CHECK((b.ODR&enables)==0 && lastState()==WirePowerState::Fault);
+        request(PowerRequestKind::On,23);for(unsigned i=0;i<400;++i)step(battery);
+        CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
         // 出力適用の途中でOFFが届くと、適用拒否が非常停止扱いになりFAULTを報告する(現状の挙動)。
         // 出力は両方Lowで保守側。実機の12/27のOFF後FAULTの候補。
         lateRx=*encodePowerRequest({NodeId::Pi,PowerRequestKind::Off,9});
