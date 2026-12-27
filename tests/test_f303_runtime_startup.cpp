@@ -283,6 +283,17 @@ int main(int argc,char** argv){
         CHECK((b.ODR&enables)==GPIO_PIN_6 && onReported());
         // 診断記録はメイン要求から64周期後に固定し、投入の瞬間を残す。
         CHECK(balancing_f303_trace.frozen && balancing_f303_trace.count==F303PowerTrace::kSize);
+        // ON中のCAN OFFは両出力を切り、FAULTではなくOFFを報告する。
+        auto lastState=[&]{
+            std::optional<WirePowerState> state;
+            for(const auto& f:sent) if(const auto st=decodePowerStatus(f)) state=st->state;
+            return state;
+        };
+        request(PowerRequestKind::Off,7);for(unsigned i=0;i<3;++i)step(battery);
+        CHECK((b.ODR&enables)==0);
+        CHECK(lastState()==WirePowerState::Off);
+        request(PowerRequestKind::On,8);for(unsigned i=0;i<400;++i)step(battery);
+        CHECK((b.ODR&enables)==GPIO_PIN_6 && lastState()==WirePowerState::On);
         // 111 count(約4.97 A)は維持、112 count(約5.02 A)は2サンプル目で遮断。
         for(unsigned i=0;i<20;++i)step(battery,111);
         CHECK((b.ODR&enables)==GPIO_PIN_6);
