@@ -1,4 +1,5 @@
 #include "balancing/power/F303Startup.hpp"
+#include "balancing/power/F303PowerBenchConfig.hpp"
 #include "balancing/power/F303Clock.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing_f303_bridge.h"
@@ -232,6 +233,62 @@ int main(int argc,char** argv){
         HAL_ADC_ErrorCallback(&adc);CHECK((b.ODR&enables)==0);
         step();step();CHECK((b.ODR&enables)==0);
         std::cout<<"PASS F303 manual power bench full sequence, no automatic start/restart, OFF and ADC fault\n";
+        return 0;
+    }
+    if(argc==2 && std::string(argv[1])=="approved-bench"){
+        using namespace balancing::protocol;
+        // 承認済みPowerBench設定そのものを起動経路へ通す。ADC値は12/27の実測相当の人工入力。
+        resetFixture();activeFixture=true;
+        constexpr auto cfg=approvedPowerBenchConfig();
+        static_assert(cfg.application.controller.manualStartOnly && !cfg.batteryResetFlags);
+        static_assert(cfg.application.controller.maxVoltageDifferenceV==5.0F &&
+                      cfg.application.monitor.maxAbsCurrentA==5.0F);
+        ADC_HandleTypeDef adc;TIM_HandleTypeDef timer;CAN_HandleTypeDef can;can.Instance=CAN;
+        activeTimer=&timer;
+        balancing_f303_capture_reset_flags();
+        CHECK(startF303Runtime(cfg,&adc,&timer,&can));
+        constexpr std::uint16_t battery=3003;   // 約46.1 V
+        auto step=[&](std::uint16_t bus,std::uint16_t imon=0){
+            ++tick;DWT->CYCCNT+=72000;
+            for(unsigned i=0;i<3;++i) if(pendingTx&(1u<<i)) terminalTx|=3u<<(i*8);
+            pendingTx=0;
+            dma[0]=imon;dma[1]=battery;dma[2]=bus;
+            HAL_ADC_ConvHalfCpltCallback(&adc);
+            HAL_TIM_PeriodElapsedCallback(&timer);balancing_f303_poll();
+        };
+        auto request=[&](PowerRequestKind kind,std::uint16_t id){
+            fifo.push_back(*encodePowerRequest({NodeId::Pi,kind,id}));
+        };
+        auto onReported=[&]{
+            const bool on=std::any_of(sent.begin(),sent.end(),[](const auto& f){
+                const auto s=decodePowerStatus(f);return s&&s->state==WirePowerState::On;
+            });
+            return on;
+        };
+        for(unsigned i=0;i<10;++i){step(0);CHECK((b.ODR&enables)==0);}
+        CHECK(called("watchdog") && called("refresh"));
+        // 差が約6 Vの間はメインを要求しない。
+        request(PowerRequestKind::On,1);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
+        for(unsigned i=0;i<200;++i)step(2600);
+        CHECK((b.ODR&enables)==GPIO_PIN_5);
+        // 41.9 V(差約4.2 V)が50 ms続くと重複区間へ進む。
+        unsigned ms=0;
+        while((b.ODR&enables)!=enables && ms<100){step(2715);++ms;}
+        CHECK((b.ODR&enables)==enables && ms>=50);
+        for(unsigned i=0;i<300;++i)step(battery);
+        CHECK((b.ODR&enables)==GPIO_PIN_6 && onReported());
+        // 111 count(約4.97 A)は維持、112 count(約5.02 A)は2サンプル目で遮断。
+        for(unsigned i=0;i<20;++i)step(battery,111);
+        CHECK((b.ODR&enables)==GPIO_PIN_6);
+        step(battery,112);CHECK((b.ODR&enables)==GPIO_PIN_6);
+        step(battery,112);CHECK((b.ODR&enables)==0);
+        // バスが30 V相当で止まれば、期限内にメインを要求せず遮断する。
+        for(unsigned i=0;i<10;++i)step(0);
+        request(PowerRequestKind::On,2);step(0);CHECK((b.ODR&enables)==GPIO_PIN_5);
+        for(unsigned i=0;i<1990;++i){step(1944);CHECK((b.ODR&enables)==GPIO_PIN_5);}
+        for(unsigned i=0;i<20;++i)step(1944);
+        CHECK((b.ODR&enables)==0);
+        std::cout<<"PASS F303 approved power bench config: difference gate, current limit, precharge timeout\n";
         return 0;
     }
     if(argc==2 && std::string(argv[1])=="active"){
