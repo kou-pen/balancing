@@ -37,7 +37,24 @@ struct F303PowerTrace {
     bool armed{};              ///< 投入試行中
     bool mainSeen{};
 
+    // FAULTへ変わるたびの直前の周期。上の固定とは独立に、最後の1回を残す。
+    static constexpr std::uint8_t kWindow = 8;
+    bool wasFault{};
+    std::uint8_t recentNext{};
+    std::uint8_t faultCount{};               ///< FAULTへの遷移回数(飽和)
+    F303TraceEntry recent[kWindow]{};
+    F303TraceEntry faultWindow[kWindow]{};   ///< 古い順。末尾が遷移した周期
+
     void push(const F303TraceEntry& entry) noexcept {
+        recent[recentNext] = entry;
+        recentNext = static_cast<std::uint8_t>((recentNext + 1u) % kWindow);
+        const bool fault = (entry.flags & TraceFault) != 0;
+        if (fault && !wasFault) {
+            for (std::uint8_t i = 0; i < kWindow; ++i)
+                faultWindow[i] = recent[(recentNext + i) % kWindow];
+            if (faultCount != 0xff) ++faultCount;
+        }
+        wasFault = fault;
         const bool precharge = (entry.flags & TracePrecharge) != 0;
         const bool main = (entry.flags & TraceMain) != 0;
         if (!armed && precharge && !main) {
