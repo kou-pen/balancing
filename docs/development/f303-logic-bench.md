@@ -70,8 +70,21 @@ CMakeビルド終了0（job e21148d9ecfd409f）、CTest 111/111（f2dd33a7202442
 
 ユーザー承認の実機移行方針に基づく別ビルド。LogicBench（主電力経路未接続）とは排他。通常FWのPowerController/PowerMonitor/BoardIO、ADC DMA、CAN、1kHz周期、IWDG、物理非常停止、既存プリチャージ・重複・BUS CHECKを共用し、PowerConfig::manualStartOnlyで自動投入だけを禁止する。正常電池接続と判別しても明示POWER_ONまでOFF。未判別リセットは従来通りFAULT。物理ESTOP解除でも自動復帰しない。通常FWの既決自動復帰方針は変更しない。
 
-ビルド構成：PowerBench（BALANCING_F303_POWER_BENCH、NDEBUG）。出力はbuild/f303-cube-project/PowerBench/balancing_f303_power_bench_DO_NOT_FLASH.elf。F303InputBridge.cppのpowerBenchはpowerBenchConfig()の空設定から開始し、主電源・CAN・IWDGは未有効。実機で確認した配線・ADC校正・電源保護閾値・タイミング・IWDG/CAN設定を別途承認・採用した後のみ能動電源試験に使用する。LogicBenchの人工値を転記しない。NDEBUGによりIWDGのデバッガ停止禁止を維持する。
+ビルド構成：PowerBench（BALANCING_F303_POWER_BENCH、NDEBUG）。出力はbuild/f303-cube-project/PowerBench/balancing_f303_power_bench_DO_NOT_FLASH.elf。2026-12-27以降、powerBenchは利用者が承認した暫定設定(F303PowerBenchConfig.hpp、下表)を使う。productionConfigは空のままで、値を転記しない。LogicBenchの人工値を転記しない。NDEBUGによりIWDGのデバッガ停止禁止を維持する。
 
 Piではphysical_power_benchを選択した場合に限り、F303単体の新鮮なOFF/FAULT報告を基に明示POWER_ONを受付。F446の報告を一度でも受理したセッションではONを拒否する（報告失効でも再許可しない）。ARM/CLEAR_FAULT/SELECT_SOURCE/速度入力は禁止、停止3操作は誤接続時も妨げない。通常運転時の両基板状態要求は不変。受信不在は物理切離しの証明ではない。F446・駆動用モータ・通常負荷を物理的に切り離した単体試験系で、独立非常停止と計測器、認定済み試験負荷・電源を使用することが前提。Piだけで単体FWの識別や物理配線を保証しない。通常Web操作の結合は別作業。
 
 人工HALの追加試験：確認済み電池接続フラグでも10周期OFF保持、明示ON後のプリチャージ→重複→BUS CHECK→ON報告、物理停止と解除後OFF、明示再投入とCAN OFF、ADC異常時OFF。IWDG更新を確認。Pi操作ゲートの単体試験はF303のみ新規ON、欠測・応答待ち・ON/PRECHARGE状態・F446観測履歴ありの拒否、停止許可、通常運転条件不変を確認。通常/UBSan CTest各128/128（6fa987f6cd1b4b02、97604f3e934a4e0e）、F303 ARM Debug/Release/LogicBench/PowerBench全構成リンク・ベクタ検査合格（e2d64aa19b1949c8 exit0、19eb82122bc94b74）。実機設定の採用、物理導通、停止時間、実機操作・書込み・通電なし。
+
+### 承認済み暫定設定(2026-12-27、PowerBench限定)
+
+| 項目 | 値 | 根拠・制限 |
+|---|---|---|
+| 電圧閾値・タイミング | 12/21の承認値 | [提案書](f303-power-threshold-proposal-20261221.md) |
+| プリチャージ許容差 | 5.0 V(12/21の2.0 Vから変更) | [DC-DC実測](../verification/f303-dcdc-precharge-20261227.md)の差約4.1 V。約4〜5 Vの差でメインが閉じ、突入電流は未測定 |
+| 電流上限 | 5 A、超過2サンプル(約1 ms)で遮断 | IMONはデータシート式の換算(0.0448 A/count)。未校正、オフセットは±1 A相当 |
+| 電圧換算 | VBAT 0.01535、DRIVE_BUS 0.01543 V/count | 実機2点の暫定値 |
+| IWDG | 100 ms公称(分周4、reload 999) | F303のLSIは30〜50 kHzで実力80〜133 ms |
+| CAN TX期限 | 10 ms | 実測根拠なし |
+
+DC-DCのみを接続した構成が対象。RS06やC620を追加すると差が5 Vを超えてFAULTになる可能性があるため、追加前に消費電流を測り閾値を再評価する。電池接続のリセット組合せは未設定のため起動状態はFAULTで、正常な観測中の明示POWER_ONで解除・投入する。ホスト試験はbalancing_f303_runtime_approved_bench_tests。実機の投入・遮断は未確認。
