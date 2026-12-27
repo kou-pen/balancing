@@ -42,5 +42,6 @@ struct F303CanCycleResult {
 void runF303CanCycle(Application& application, F303CanPort& port,
                      CycleInput& input, F303CanCycleResult& result,
                      ApplyBoardOutput apply, CanCommitAllowed commit,
-                     CanForceOff forceOff, void* context) noexcept;
+                     CanForceOff forceOff, void* context,
+                     QueryRequestedStop requested = nullptr) noexcept;
 } // namespace balancing::power

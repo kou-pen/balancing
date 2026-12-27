@@ -15,7 +15,7 @@ void mergeShutdown(CycleInput& in, PowerCommand incoming) noexcept {
 void runF303CanCycle(Application& application, F303CanPort& port,
                      CycleInput& input, F303CanCycleResult& result,
                      ApplyBoardOutput apply, CanCommitAllowed commit,
-                     CanForceOff forceOff, void* context) noexcept {
+                     CanForceOff forceOff, void* context, QueryRequestedStop requested) noexcept {
     result = {};
     {
         BasepriGuard guard;
@@ -25,7 +25,7 @@ void runF303CanCycle(Application& application, F303CanPort& port,
     }
     if (input.pendingTicks == 0) {
         // 周期なしでは受信バッチを消費せず、次の周期に渡す。
-        result.cycle = application.runCycle(input, apply, context);
+        result.cycle = application.runCycle(input, apply, context, requested);
         return;
     }
     {
@@ -42,7 +42,7 @@ void runF303CanCycle(Application& application, F303CanPort& port,
         else if (input.shutdownPending) port.cancelForShutdown();
     }
 
-    result.cycle = application.runCycle(input, apply, context);
+    result.cycle = application.runCycle(input, apply, context, requested);
     const auto& tx = result.cycle.tx;
     {
         BasepriGuard guard;

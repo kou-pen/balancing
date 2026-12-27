@@ -85,6 +85,11 @@ public:
      * @spec{PROTO-PWR-001}
      */
     bool shutdownPending() const noexcept { return pending_.shutdown != PowerCommand::None; }
+    /** @brief 通信異常や未読受信がなく、保留中の停止がCAN OFFまたはなしの場合true。
+     * @spec{PROTO-PWR-001}
+     */
+    bool onlyOffOrNothingPending() const noexcept;
+    bool offPending() const noexcept { return pending_.shutdown == PowerCommand::Off; }
 
     /** @brief 監視中のTXメールボックスまたは通信回復状態が残っているか。
      * @spec{PROTO-PWR-001}

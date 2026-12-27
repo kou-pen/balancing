@@ -50,6 +50,12 @@ public:
      */
     F303GpioInputs takeInputs() noexcept;
 
+    /** @brief 出力モードが正常でTPS異常がないかを消費せず確認し、非常停止の有無を返す。
+     * @pre IRQ排他中。
+     * @spec{BOARD-F303-001}
+     */
+    bool healthyExceptEstop(bool& estopActive) const noexcept;
+
     /** @brief GPIO要求を一回のBSRR書込みで適用し、前後の安全入力を再確認。
      * @param output BoardIOが生成した論理要求。
      * @param allowed 周期・通信の追加確認。能動要求では必須。

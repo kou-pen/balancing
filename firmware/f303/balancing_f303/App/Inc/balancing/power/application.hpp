@@ -52,6 +52,18 @@ struct CycleResult {
  */
 using ApplyBoardOutput = bool (*)(void* context, const BoardOutput& output) noexcept;
 
+/** @brief 適用拒否の理由が要求された停止だけである場合の内訳。両方falseは異常扱い。
+ * @spec{BOARD-F303-001}
+ */
+struct RequestedStop {
+    bool canOff{};
+    bool estop{};
+};
+/** @brief 適用拒否の直後に、他の異常がないことを接続先が確認して返す。
+ * @spec{BOARD-F303-001}
+ */
+using QueryRequestedStop = RequestedStop (*)(void* context) noexcept;
+
 /** @brief 4モジュールを1 kHzのメインループ処理へ接続する。
  * @spec{BOARD-F303-001}
  */
@@ -66,11 +78,12 @@ public:
      * @param input IRQと排他して取得した周期入力。
      * @param apply 出力接続先。nullptrの場合は周期完了しない。
      * @param context 出力接続先のコンテキスト。
+     * @param requested 適用拒否がCAN OFF/非常停止だけかの確認。nullptrは常に異常扱い。
      * @return 完了とIWDG更新の論理許可。実時間・実GPIOは未検証。
      * @spec{BOARD-F303-001}
      */
     CycleResult runCycle(const CycleInput& input, ApplyBoardOutput apply,
-                         void* context) noexcept;
+                         void* context, QueryRequestedStop requested = nullptr) noexcept;
 
     /** @brief HAL未受付/終端失敗の通知を次周期で再生成する。操作応答は再送しない。
      * @spec{PROTO-PWR-001}

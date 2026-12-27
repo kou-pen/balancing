@@ -79,6 +79,18 @@ bool activeCommitAllowed(void*) noexcept {
            watchdog.state() == balancing::power::F303WatchdogState::Started &&
            !canPort.blocksCommit();
 }
+// 適用拒否の理由がCAN OFF/非常停止だけかを確認する。他の異常があれば両方false。
+balancing::power::RequestedStop requestedStop(void*) noexcept {
+    balancing::power::BasepriGuard guard;
+    canPort.capture();
+    bool estop = false;
+    const bool healthy = boardGpio.healthyExceptEstop(estop) &&
+        canPort.onlyOffOrNothingPending() && tickWindowValid() && !inputError && adcHandle &&
+        !__HAL_ADC_GET_FLAG(adcHandle, ADC_FLAG_OVR) &&
+        watchdog.state() == balancing::power::F303WatchdogState::Started;
+    if (!healthy) return {};
+    return {canPort.offPending(), estop};
+}
 bool applyBoard(void* context, const balancing::power::BoardOutput& output) noexcept {
     if (!context || !boardGpio.apply(output, activeCommitAllowed, nullptr)) return false;
     *static_cast<balancing::power::BoardOutput*>(context) = output;
@@ -249,7 +261,8 @@ extern "C" void balancing_f303_poll(void) {
     balancing::power::BoardOutput applied{};
     balancing::power::F303CanCycleResult result{};
     balancing::power::runF303CanCycle(*application, canPort, input, result,
-        applyBoard, canCommitAllowed, forceOff, &applied);
+        applyBoard, canCommitAllowed, forceOff, &applied,
+        requestedStop);
     (void)watchdog.refreshAfterCycle(result.cycle, input.nowUs, completionStillValid, &applied);
     {
         // 記録だけを行う。出力・状態の判定には使わない。

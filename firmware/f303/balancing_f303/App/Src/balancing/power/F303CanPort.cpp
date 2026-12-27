@@ -129,6 +129,12 @@ F303CanSnapshot F303CanPort::take() noexcept {
     return snapshot;
 }
 
+bool F303CanPort::onlyOffOrNothingPending() const noexcept {
+    return !txUnusable_ && !recovering_ && pending_.shutdown != PowerCommand::EmergencyStop &&
+           can_ && can_->State == HAL_CAN_STATE_LISTENING &&
+           HAL_CAN_GetRxFifoFillLevel(can_, CAN_RX_FIFO0) == 0;
+}
+
 bool F303CanPort::blocksCommit() const noexcept {
     // IRQが保留中でも、読み切れないFIFOに停止がある可能性を無視しない。
     return txUnusable_ || recovering_ || pending_.shutdown != PowerCommand::None ||

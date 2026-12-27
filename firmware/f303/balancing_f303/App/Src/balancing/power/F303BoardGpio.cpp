@@ -46,6 +46,15 @@ F303GpioInputs F303BoardGpio::takeInputs() noexcept {
             static_cast<std::uint16_t>((events | ~levels) & safety)};
 }
 
+bool F303BoardGpio::healthyExceptEstop(bool& estopActive) const noexcept {
+    PrimaskGuard guard;
+    const std::uint32_t levels = GPIOB->IDR;
+    const std::uint32_t events = falling_ | (EXTI->PR & safety);
+    estopActive = (levels & ESTOP_OK_Pin) == 0u || (events & ESTOP_OK_Pin) != 0u;
+    return (GPIOB->MODER & modeMask) == outputMode &&
+           (levels & faults) == faults && (events & faults) == 0u;
+}
+
 bool F303BoardGpio::safetyClear() const noexcept {
     // IRQ禁止は外部信号を止めない。立下りの保留も含めて再確認する。
     return (GPIOB->IDR & safety) == safety && !falling_ &&

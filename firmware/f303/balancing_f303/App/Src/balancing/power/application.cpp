@@ -7,7 +7,7 @@ Application::Application(ApplicationConfig config) noexcept
       powerPinsVerified_(config.powerPinsVerified) {}
 
 CycleResult Application::runCycle(const CycleInput& input, ApplyBoardOutput apply,
-                                  void* context) noexcept {
+                                  void* context, QueryRequestedStop requested) noexcept {
     CycleResult result{};
     result.power = controller_.output();
     // タイマ通知なしでは周期を実行せず、CAN候補やIWDG更新許可を生成しない。
@@ -51,6 +51,14 @@ CycleResult Application::runCycle(const CycleInput& input, ApplyBoardOutput appl
     if (!applied || !result.board.accepted) {
         PowerInputs stop{};
         stop.command = PowerCommand::EmergencyStop;
+        // 周期の途中で届いた停止要求だけが理由なら、非常停止扱いにせず通常のOFFにする。
+        const RequestedStop why = (timingOk && apply && result.board.accepted && requested)
+            ? requested(context) : RequestedStop{};
+        if (why.canOff || why.estop) {
+            stop = in;
+            stop.command = why.canOff ? PowerCommand::Off : PowerCommand::None;
+            if (why.estop) stop.estopOk = false;
+        }
         result.power = controller_.step(stop, input.nowUs);
         result.board = board_.evaluate(result.power, {}, input.nowUs);
         retryNotifications(tx.emergency.has_value(), true);
