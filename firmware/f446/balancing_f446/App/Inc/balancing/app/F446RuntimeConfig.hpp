@@ -67,7 +67,7 @@ struct F446RuntimeConfig {
 };
 
 #ifdef BALANCING_F446_USB_BENCH
-/** @brief DualSense接続確認専用。駆動・CAN指令・IWDG・IMUは未設定のまま。
+/** @brief DualSenseとCAN2の接続確認専用。駆動・電源要求・IWDG・IMUは未設定のまま。
  * @warning 値は公開情報に基づく未実測の候補。製品設定へ転記しない。
  * VBUSは基板のTPS2553が常時供給するため、切替え関数は何もしない。
  * @spec{PROTO-PS5-001}
@@ -88,6 +88,11 @@ constexpr F446RuntimeConfig usbBenchRuntimeConfig() noexcept
     c.application.usb.disarmHoldUs = 500000;
     c.usbHost = {0x054C, 0x0CE6, 3, 0x84, 64, 4, 64, 100000, true};
     c.usbBoard = {nullptr, [](void*, bool) noexcept { return true; }, 5000000, 1000000, 5, true};
+    // 要求期限100ms、基本配信100ms、配信有効200ms、詳細周期10ms以上・期限10s以内。
+    c.selfDefinedCan2 = true;
+    c.application.communication = {100000, 100000, 200000, 10, 10000, 4, 0xC000, false};
+    // 途絶100ms、中立保持500ms、1m/s・1rad/s、中立幅0.1、変化率1/s。
+    c.application.operatorConfig = {100000, 500000, 1.0f, 1.0f, 0.1f, 0.1f, 1.0f, 1.0f, true};
     return c;
 }
 inline constexpr F446RuntimeConfig productionRuntimeConfig = usbBenchRuntimeConfig();
