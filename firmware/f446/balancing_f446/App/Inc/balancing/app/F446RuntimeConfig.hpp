@@ -99,6 +99,9 @@ constexpr F446RuntimeConfig usbBenchRuntimeConfig() noexcept
                                  {false, false, true, 0, 250000},
                                  {false, false, true, 0, 0},
                                  {true, false, false, 0, 250000}}}, true};
+    // BNO055は生値の読出しだけ（期限5ms、要求待ち100ms）。取付変換・校正・姿勢は未設定。
+    c.imu.port = {5000, true};
+    c.imu.sensor = {0, 100000, false};
     return c;
 }
 inline constexpr F446RuntimeConfig productionRuntimeConfig = usbBenchRuntimeConfig();
