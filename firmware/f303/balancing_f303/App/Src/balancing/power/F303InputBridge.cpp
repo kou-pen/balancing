@@ -1,6 +1,7 @@
 #include "balancing_f303_bridge.h"
 #include "balancing/power/F303CanCycle.hpp"
 #include "balancing/power/F303Startup.hpp"
+#include "balancing/power/F303PowerBenchConfig.hpp"
 #include "balancing/power/F303BoardGpio.hpp"
 #include "balancing/power/F303Clock.hpp"
 #include "balancing/power/F303IrqGuard.hpp"
@@ -17,8 +18,8 @@ constexpr balancing::power::F303RuntimeConfig productionConfig{};
 #error "logic and power bench modes are exclusive"
 #endif
 #ifdef BALANCING_F303_POWER_BENCH
-// 実機確認済み設定のみ別途採用する。空のままでは主電源を投入できない。
-constexpr auto powerBench=balancing::power::powerBenchConfig();
+// 承認済みの暫定値は専用ヘッダに置く。製品設定へ転記しない。
+constexpr auto powerBench=balancing::power::approvedPowerBenchConfig();
 static_assert(powerBench.application.controller.manualStartOnly);
 #endif
 #ifdef BALANCING_F303_LOGIC_BENCH
